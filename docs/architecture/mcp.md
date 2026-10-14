@@ -52,6 +52,10 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skysheet-mcp ─�
 7. **结果给数字给全**：值按正确舍入的 Double 给（`DecimalMath.double` 按十进制文字解析；`NSDecimalNumber.doubleValue`
    会把 7354.91 变成 7354.910000000001）。表格块的合计行（有 SUM 公式的最后一行）不算数据，不进统计、不进 SQL 表。
 8. **SQL 只读**：每次现建内存库、装表、`PRAGMA query_only`，只许一条语句、`sqlite3_stmt_readonly`，最多跑 3 秒、回 500 行。
+9. **版本和打包时间从 get_status 给**（`skysheet: {version, built}`）：模型看不到 MCP 握手里的 serverInfo，用户问「什么版本、
+   什么时候的」只能从这里答，不然它会去网上搜（2026-10-14 桌面版的聊天）。版本读 Info.plist 的 CFBundleShortVersionString
+   （和小程序报的 serverInfo 同一个读法，`MCPBridge.appVersion`），打包时间读 build-app.sh 写的 `SkySheetBuildDate`（UTC）；
+   `swift run` 的开发版是 dev、没有打包时间。
 
 ## 四、连接 AI 客户端（设置 ⌘, 的「AI」一节）
 
