@@ -158,4 +158,26 @@ final class ReaderUITests: XCTestCase {
         }
         XCTAssertTrue(app.buttons["file-Arithmetic.xlsx"].exists)
     }
+
+    @MainActor func testOpenWordFixtures() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        for name in ["WordTable", "WordFootnotes", "WordComments", "WordRevisions", "WordStrict"] {
+            let file = name + ".docx"
+            let entry = app.buttons["file-\(file)"]
+            if !entry.isHittable { app.swipeUp() }
+            entry.tap()
+            let close = app.buttons["close-document"]
+            XCTAssertTrue(close.waitForExistence(timeout: 25), app.debugDescription)
+            XCTAssertTrue(app.navigationBars[file].exists || app.staticTexts[file].exists, app.debugDescription)
+            if name == "WordTable" {
+                let screenshot = XCTAttachment(screenshot: app.screenshot())
+                screenshot.name = "SkyFolio Word system preview"
+                screenshot.lifetime = .keepAlways
+                add(screenshot)
+            }
+            close.tap()
+        }
+    }
 }

@@ -75,7 +75,8 @@ PY
   printf '31,93\n' > "$provider_file"
   mkdir -p "$container/Documents"
   cp Fixtures/IronCalc/arithmetic.xlsx "$container/Documents/Arithmetic.xlsx"
-  reader_fixtures=(Preview.md FieldNotes.markdown Signal.png)
+  reader_fixtures=(Preview.md FieldNotes.markdown Signal.png
+                   WordTable.docx WordFootnotes.docx WordComments.docx WordRevisions.docx WordStrict.docx)
   for fixture in "${reader_fixtures[@]}"; do cp "Fixtures/Documents/$fixture" "$container/Documents/$fixture"; done
   # 苹果自己的 Files 先建立副本，选文件那条排在最后，给提供方留出建索引的时间（它偶尔卡死，见下面的判定）。
   # 准备这条不重跑：重跑会再复制出一份。

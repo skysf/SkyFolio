@@ -1,4 +1,5 @@
 import Foundation
+import SkyOPC
 import SkySheetCore
 
 /// xl/worksheets/sheetN.xml：格子、公式、列宽行高、冻结窗格、合并单元格、页签颜色。

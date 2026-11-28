@@ -23,7 +23,7 @@ enum MCPReadTools {
             return MCPToolDefinition(
                 .openFile, title: "Open file",
                 description: """
-                    Opens .xlsx, .csv, .tsv, .md or .markdown in SkyFolio and makes it current for its file type. A window appears \
+                    Opens .xlsx, .csv, .tsv, .md, .markdown, .docx, .dotx or .docm and makes it current for its file type. A window appears \
                     but SkyFolio does not take keyboard focus. Only open paths the user gave you or tools returned. \
                     Opening a file that is already open just makes it current. Returns the same summary as get_status \
                     for that file.
@@ -118,7 +118,7 @@ enum MCPReadTools {
                 description: """
                     Points the user at something: switches the window to the sheet, selects the range, and brings \
                     that window to the front without taking keyboard focus from the app the user is typing in. \
-                    For Markdown, pass document or block to bring the preview forward and scroll to that block. \
+                    Pass document or block to bring a preview forward. Markdown scrolls to the block. Word brings the system preview forward. \
                     Changes no data. Use it at the end to show your results.
                     """,
                 input: MCPSchema.object([

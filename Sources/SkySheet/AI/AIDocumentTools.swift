@@ -201,6 +201,10 @@ enum AIDocumentTools {
         document.windowControllers.first?.window?.orderFrontRegardless()
         makeCurrent(document)
         var result: [String: JSONValue] = ["shown": .string(label(document)), "block": requested.map(JSONValue.string) ?? .null]
+        result["navigation_available"] = .bool(document.markdownPreview != nil)
+        if document.kind == .word {
+            result["message"] = "The Word system preview is in front. Block navigation is unavailable in this preview."
+        }
         addReloadNotice(document, to: &result)
         return .ok(.object(result))
     }

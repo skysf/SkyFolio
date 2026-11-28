@@ -4,6 +4,7 @@ import Foundation
 public enum DocumentKind: String, CaseIterable, Sendable {
     case xlsx, csv
     case markdown = "md"
+    case word = "docx"
 
     public init?(url: URL) {
         guard let kind = Self.allCases.first(where: { $0.extensions.contains(url.pathExtension.lowercased()) }) else {
@@ -17,6 +18,7 @@ public enum DocumentKind: String, CaseIterable, Sendable {
         case .xlsx: ["xlsx"]
         case .csv: ["csv", "tsv"]
         case .markdown: ["md", "markdown"]
+        case .word: ["docx", "dotx", "docm"]
         }
     }
 
@@ -25,7 +27,14 @@ public enum DocumentKind: String, CaseIterable, Sendable {
         case .xlsx: ["org.openxmlformats.spreadsheetml.sheet"]
         case .csv: ["public.comma-separated-values-text", "public.tab-separated-values-text"]
         case .markdown: ["net.daringfireball.markdown"]
+        case .word: ["org.openxmlformats.wordprocessingml.document", "org.openxmlformats.wordprocessingml.template",
+                     "org.openxmlformats.wordprocessingml.document.macroenabled"]
         }
+    }
+
+    public func contentType(for pathExtension: String) -> String? {
+        guard let index = extensions.firstIndex(of: pathExtension.lowercased()) else { return nil }
+        return contentTypes.count == 1 ? contentTypes[0] : contentTypes[index]
     }
 
     public var isWorkbook: Bool { self == .xlsx || self == .csv }

@@ -4,6 +4,8 @@ import SkyFolioTheme
 import SkyDocs
 import SkyMarkdown
 import SkyDocumentPreview
+import SkyWord
+import QuickLook
 import WebKit
 
 @main
@@ -72,8 +74,15 @@ struct DocumentLibrary: View {
     }
 
     private func documentPreview(_ document: MobileDocument) -> some View {
-        MarkdownWebView(document: document, open: { open($0) })
-            .accessibilityIdentifier("markdown-preview")
+        Group {
+            switch document.content {
+            case .markdown(let content):
+                MarkdownWebView(content: content, access: document.access, open: { open($0) })
+                    .accessibilityIdentifier("markdown-preview")
+            case .word:
+                WordSystemPreview(access: document.access).accessibilityIdentifier("word-preview")
+            }
+        }
             .navigationTitle(document.access.url.lastPathComponent)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -93,7 +102,7 @@ struct DocumentLibrary: View {
 
     private func open(_ url: URL, replacingEditor: Bool = false) {
         guard let kind = DocumentKind(url: url) else {
-            problem = String(localized: "Choose an Excel (.xlsx), CSV, TSV or Markdown file.")
+            problem = String(localized: "Choose an Excel, CSV, TSV, Markdown or Word Open XML file.")
             return
         }
         guard replacingEditor || book?.finish() != false else { return }
@@ -107,7 +116,7 @@ struct DocumentLibrary: View {
                     let loaded = try await MobileWorkbook.open(access)
                     if opening == request { book = loaded; document = nil }
                 } else {
-                    let loaded = try await MobileDocument.open(access)
+                    let loaded = try await MobileDocument.open(access, kind: kind)
                     if opening == request { document = loaded; book = nil }
                 }
             } catch { if opening == request { problem = error.localizedDescription } }
@@ -116,28 +125,69 @@ struct DocumentLibrary: View {
 }
 
 private struct MobileDocument: Sendable {
-    let access: DocumentFileAccess
-    let markdown: MarkdownDocumentContent
+    enum Content: Sendable {
+        case markdown(MarkdownDocumentContent)
+        case word(DocumentModel)
+    }
 
-    static func open(_ access: DocumentFileAccess) async throws -> MobileDocument {
+    let access: DocumentFileAccess
+    let content: Content
+
+    static func open(_ access: DocumentFileAccess, kind: DocumentKind) async throws -> MobileDocument {
         try await Task.detached(priority: .userInitiated) {
-            let bytes = try access.read { try DocumentBytes.read($0, limit: MarkdownReader.byteLimit) }
-            return MobileDocument(access: access, markdown: try MarkdownReader.read(bytes))
+            let content: Content
+            if kind == .word {
+                let bytes = try access.read { try DocumentBytes.read($0, limit: DocxReader.byteLimit) }
+                content = .word(try DocxReader.read(bytes))
+            } else {
+                let bytes = try access.read { try DocumentBytes.read($0, limit: MarkdownReader.byteLimit) }
+                content = .markdown(try MarkdownReader.read(bytes))
+            }
+            return MobileDocument(access: access, content: content)
         }.value
     }
 }
 
 private struct MarkdownWebView: UIViewRepresentable {
-    let document: MobileDocument
+    let content: MarkdownDocumentContent
+    let access: DocumentFileAccess
     let open: (URL) -> Void
 
     func makeCoordinator() -> MarkdownPreview { MarkdownPreview(openDocument: open) }
 
     func makeUIView(context: Context) -> WKWebView {
         let preview = context.coordinator
-        preview.load(document.markdown, from: document.access.url)
+        preview.load(content, from: access.url)
         return preview.view
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {}
+}
+
+private struct WordSystemPreview: UIViewControllerRepresentable {
+    let access: DocumentFileAccess
+
+    func makeCoordinator() -> Coordinator { Coordinator(access: access) }
+
+    func makeUIViewController(context: Context) -> QLPreviewController {
+        let controller = QLPreviewController()
+        controller.dataSource = context.coordinator
+        controller.delegate = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ controller: QLPreviewController, context: Context) {}
+
+    final class Coordinator: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
+        // 系统视图在更新正文页时也需要访问授权路径。
+        let access: DocumentFileAccess
+        init(access: DocumentFileAccess) { self.access = access }
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {
+            access.url as NSURL
+        }
+        func previewController(_ controller: QLPreviewController, editingModeFor previewItem: any QLPreviewItem) -> QLPreviewItemEditingMode {
+            .disabled
+        }
+    }
 }

@@ -85,7 +85,7 @@ enum AIWorkbookTools {
         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
         guard FileManager.default.fileExists(atPath: url.path) else { throw AIToolError("There is no file at \(url.path).") }
         guard DocumentKind(url: url) != nil || url.pathExtension.lowercased() == "txt" else {
-            throw AIToolError("SkyFolio opens .xlsx, .csv, .tsv, .md and .markdown files.")
+            throw AIToolError("SkyFolio opens .xlsx, .csv, .tsv, .md, .markdown and Word Open XML (.docx, .dotx, .docm) files.")
         }
         let (opened, _) = try await NSDocumentController.shared.openDocument(withContentsOf: url, display: true)
         if let document = opened as? ReadOnlyDocument {

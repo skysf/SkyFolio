@@ -91,7 +91,8 @@ struct MarkdownSource {
         guard number > 0, (last ?? number) < starts.count else { return "" }
         let start = starts[number - 1]
         var end = starts[last ?? number]
-        while end > start, bytes[end - 1] == 10 || bytes[end - 1] == 13 { end -= 1 }
+        if end > start, bytes[end - 1] == 10 { end -= 1 }
+        if end > start, bytes[end - 1] == 13 { end -= 1 }
         return String(decoding: bytes[start..<end], as: UTF8.self)
     }
 }

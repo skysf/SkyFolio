@@ -85,6 +85,45 @@ func readerChecks() async {
         checkEqual(try Data(contentsOf: bookURL), bookBytes, "opening and showing a workbook leaves it intact")
         AIWorkbooks.open.forEach { $0.close() }
 
+        Checks.currentGroup = "reader: system Word preview and MCP"
+        for name in ["WordTable", "WordFootnotes", "WordComments", "WordRevisions", "WordStrict"] {
+            let fixture = fixtureURL("Documents/\(name).docx")
+            let wordURL = directory.appendingPathComponent("\(name).docx")
+            let original = try Data(contentsOf: fixture)
+            try FileManager.default.copyItem(at: fixture, to: wordURL)
+            let word = await tool(.openFile, ["path": .string(wordURL.path)])
+            checkEqual(word["kind"]?.stringValue, "docx")
+            checkEqual(word["editable"]?.boolValue, false)
+            guard let reader = AIDocumentTools.current as? WordDocument else { fail("Word opened with the wrong document type"); break }
+            checkEqual(reader.wordPreview?.previewItem?.previewItemURL?.standardizedFileURL, wordURL.standardizedFileURL,
+                       "Quick Look is previewing the original file")
+            let context = await tool(.describeDocument)
+            checkEqual(context["user_is_on"]?.isNull, true, "Quick Look has no block position")
+            switch name {
+            case "WordTable":
+                let table = await tool(.readDocument, ["table": "t1"])
+                checkEqual(table["rows"]?.arrayValue?.last?.arrayValue?.last?.stringValue, "Bottom right")
+                let found = await tool(.findInDocument, ["document": .string(wordURL.path), "query": "Bottom right"])
+                checkEqual(found["matches"]?.arrayValue?.first?["block"]?.stringValue, "t1")
+                let show = await tool(.show, ["block": "t1"])
+                checkEqual(show["navigation_available"]?.boolValue, false)
+            case "WordFootnotes", "WordComments", "WordRevisions":
+                let extra: JSONValue = ["WordFootnotes": "footnotes", "WordComments": "comments", "WordRevisions": "revisions"][name]!
+                let read = await tool(.readDocument, ["include": .array([extra])])
+                let annotations = read["annotations"]?.arrayValue ?? []
+                checkEqual(annotations.first?["kind"]?.stringValue, extra.stringValue)
+                if name == "WordRevisions" {
+                    let body = read["blocks"]?.arrayValue?.first?["text"]?.stringValue ?? ""
+                    check(body.contains("| 2 |") && !body.contains("| 1 |"), "Word shows the accepted content of the revised cell")
+                    checkEqual(annotations.last?["text"]?.stringValue, "1", "deleted Word text is available as a revision")
+                }
+            default: break
+            }
+            reader.close()
+            checkEqual(try Data(contentsOf: wordURL), original, "Word file unchanged after opening, preview and MCP")
+        }
+        Checks.currentGroup = "reader: external reload and continuation"
+
         let backup = BackupStore(root: directory.appendingPathComponent("Backups"))
         try Data("# Reloaded".utf8).write(to: url)
         try document.reload(from: url, backups: backup)

@@ -1,14 +1,15 @@
 # SkyFolio（原 SkySheet）方案：Word 和 Markdown、改名、给别人用
 
 > 2026-11-15 起草，**2026-11-16 作者全部拍板**。决定已经写进设计文档（`docs/plans/2026-10-08-skysheet-design.md`，下称「设计」）
-> 和 CLAUDE.md（第十一节）；这份方案留着做法、理由和实测。还没做的都是计划，按第十节的里程碑一步步做。
+> 和 CLAUDE.md（第十一节）；这份方案留着做法、理由和实测。各里程碑的交付和验收见第十节，当前开发顺序见 `TODO.md`。
 > 实验都在仓库外的临时目录里做，用的是自己造的文件，没碰作者的任何文件，做完删了（第十三节）。网上查的东西都写了出处（文末）。
 > 下文用 SkyFolio 指这个 App；还没改名的现状照旧叫 SkySheet。
 > 2026-11-24 保存方式更新。用户编辑提交后自动保存，每个操作在本机历史中可恢复。后续 Markdown 编辑也沿用这个原则，早期资料中的手动保存描述保留为当时的记录。
+> 2026-11-29 作者更新优先级。先交付 Markdown 只读，再交付 Word 只读。Word 验收以 Microsoft Word 生成的 `.docx` 为主，M10 面向所有人发布。
 
 ## 决定一览
 
-全部已定。拍板日期：11-15 = 2026-11-15，11-16 = 2026-11-16。
+拍板日期均为 2026 年。
 
 | # | 问题 | 决定 | 没选的 | 理由 | 拍板 |
 | --- | --- | --- | --- | --- | --- |
@@ -29,22 +30,20 @@
 | 15 | 隐私 | 不加崩溃报告和统计。SkyFolio 自己完全不联网；README 和第一次打开时说清楚 AI 读到的内容去了哪里 | 自己做崩溃上报 | 表格里是财务数据，崩溃报告可能带出格子内容；要服务器、要管别人的数据 | 11-16 |
 | 16 | 界面中文 | 现在不排，设计第 22 条不变 | 给别人用时加 | 作者定 | 11-16 |
 | 17 | 搬进来的开源代码怎么管 | 设计第 7 条改成：不通过包管理器引用；许可证和 AGPL-3.0 兼容的代码可以复制进 `ThirdParty/<项目>/`，带原许可证和出处（`SOURCE.md`），一个项目一个 target，从此自己维护；搬之前审一遍，发版前核上游的安全修复（11.1 节） | 加包管理器依赖；一律自己写 | 代码都在仓库里，看得见、改得了，不会被上游的更新带着走，构建也不联网 | 11-16 |
-| 18 | 顺序 | M5 收尾（含正在修的几批 bug）→ M6 改名 → M7 Markdown 只读和共用底层 → M8 Word → M9 Markdown 编辑（含 AI 改）→ M10 给别人用 | 先给别人用，再做 Word 和 md | 作者定。改名要动约 120 个文件，和修 bug 的分支同时做会到处冲突；名字要在别人装之前定；md 比 Word 简单，先用它把共用的部分做出来 | 11-16 |
-
-还要作者告诉我们的事实（不是决定）：平时的 Word 文件是什么软件出的（Word、WPS、腾讯文档、Pages），M8 的测试样例要照着造；
-以后给谁用（几个朋友，还是公开给任何人），M10 的 README 写多细跟着它。
+| 18 | 顺序 | 近期先做 M7 Markdown 只读 → M8 Word 只读。M5 的表格打磨和 M6 的仓库改名单独排。M9 Markdown 编辑之后是 M10 公开发布 | — | App 名和 MCP 服务已经改好。Markdown 先搭共用的文档模型和工具，Word 接着复用 | 11-29 |
 
 ## 一、为什么要做这些
 
 - 作者要同一个 App 能开更多种文件、每种有自己的界面，不像 Office 分成好几个 App。这一轮做 Word 和 Markdown，PPT 以后。
   它已经不只是表格，所以整体改名为 SkyFolio（第七节）。
-- 以后要给别人用：推翻设计第一节的「只给作者自己用」。先不公证、继续自签名，更新靠 GitHub Releases，所以第一次打开怎么点、
-  README、隐私说明都要写清楚（第八节）。这一步排在最后（第十节）。
-- 现在在哪：M4 完成（v0.3.1），M5 打磨中（性能那一块 PR #10 已合，另有几批 bug 正在修）。M5 的验收「作者日常用一周没卡壳」还没到。
+- 以后向所有人开放。第一次安装、打开文件和连接 AI 的步骤，以及文档内容如何经 MCP 交给 AI，都要写进 README（第八节）。发布渠道见 `docs/release.md`。
+- 项目近况见 `AGENTS.md`，当前开发顺序和待验收项目见 `TODO.md`。
 
 ## 二、Word 和 Markdown：做到什么程度
 
 ### 2.1 Word（.docx）
+
+M8 以 Microsoft Word 生成的 `.docx` 作为验收基准，样例用自造内容，放在 `Fixtures/`。
 
 | 内容 | AI 读到什么（`DocxReader`，M8） | 界面上（Quick Look，M8） | 换成 docx-preview 以后 |
 | --- | --- | --- | --- |
@@ -110,7 +109,7 @@ B 是给 TextEdit 自己的 docx 往返用的：`textutil` 生成的 docx（全�
 
 ### 3.2 定下来的做法
 
-- **显示**：M8 用 Quick Look（`import Quartz`，窗口里放一个 `QLPreviewView`，`previewItem` 设成文件）。渲染在系统的独立进程里，只读。
+- **显示**：M8 在 Mac 用 Quick Look（`import Quartz`，窗口里放一个 `QLPreviewView`，`previewItem` 设成文件）。iPad、iPhone 使用系统文档预览，与 Mac 共用 Microsoft Word 验收样例。
   做不到按段高亮、跳到 AI 说的那一段，`show` 对 Word 只把窗口摆到前面，结果里明说「Word 里还不能指到某一段」。
 - **给 AI 读**：自己写 `DocxReader`（Swift），照 mammoth.js 的读法：样式继承出标题；numbering 出列表层级和编号文字；`gridSpan`、`vMerge`
   出跨列跨行；脚注、尾注、批注、超链接、文本框；`w:sdt` 内容控件、`mc:AlternateContent`、`w:ins` / `w:del`；符号字体转 Unicode。
@@ -326,22 +325,24 @@ Tools by need:
 ### 6.1 一个 App 管几种文件
 
 - Info.plist 的 `CFBundleDocumentTypes` 加两类：docx（`org.openxmlformats.wordprocessingml.document`，加 template、macroenabled，角色 Viewer）
-  和 md（`net.daringfireball.markdown`，角色 Editor），`LSHandlerRank` 照旧 Alternate（不抢 Word、Pages、Typora、VS Code 的默认打开）。
+  和 md（`net.daringfireball.markdown`，M7 用 Viewer，M9 改 Editor），`LSHandlerRank` 照旧 Alternate（不抢 Word、Pages、Typora、VS Code 的默认打开）。
   这几个 UTI 本机（macOS 26）系统都声明了；macOS 15 上没核实，md 那个再写一份 `UTImportedTypeDeclarations` 兜底（重复声明无害）。
 - 三个文档类，各自的窗口：
   - `WorkbookDocument`（xlsx、csv）：不动，表格窗口。
-  - `MarkdownDocument`（md）：原文加 md4c 解析出的模型；窗口是预览（WKWebView）和原文编辑器（4.3 节）；保存走六道保险。
+  - `MarkdownDocument`（md）：原文加 md4c 解析出的模型。M7 用 WKWebView 预览，M9 加原文编辑器和六道保存保险（4.3、4.4 节）。
   - `WordDocument`（docx）：`DocxReader` 读出的只读模型给 AI；窗口先是 `QLPreviewView`，以后换成 WKWebView 加 docx-preview。
 - 一张登记表（`DocumentKind`）：扩展名、UTI、用哪个文档类、哪个读法、能不能改、哪组 AI 工具。`open_file`、打开面板、`get_status`、
   自检（Info.plist 和登记表对得上）都看它，加一种文件只改这一处。
-- 只读要在文档类里做死：Word 窗口里 ⌘S、另存为、复原这些菜单不亮，`data(ofType:)` 直接报错。
+- 2026-11-29 核对 `main`：Mac 的打开菜单和 MCP `open_file` 都走 `NSDocumentController`，移动端的 `WorkbookLibrary` 用 `fileImporter` 和 `onOpenURL`。
+  从这些入口按文件种类分流，移动端沿用现有的文件授权路径。文档预览和工作簿编辑各用自己的状态。
+- 只读由文档类保证。Mac 的只读文档禁用 ⌘S、另存为和复原，`data(ofType:)` 返回只读错误。
 
 ### 6.2 模块
 
 | 模块 | 以后 | 为什么 |
 | --- | --- | --- |
 | `SkyZip` | 不动 | docx 和 xlsx 是同一种包装 |
-| `SkyOPC`（新） | 从 `SkySheetFiles/Package` 挪出 `OPCPackage`、`XMLScanner`，改成 public，错误换成通用的 `PackageError` | `DocxReader`、以后的 PPT 读包、读关系、读 XML 都用这一份 |
+| `SkyOPC`（新） | M8 从 `SkySheetFiles/Package` 挪出 `OPCPackage`、`XMLScanner`，改成 public，错误换成通用的 `PackageError` | Word 接入时有第二个调用方，和工作簿共用包、关系和 XML 读取 |
 | `SkySheetCore`、`SkySheetFiles`、`SkySheetDisplay` | 名字不改，是表格引擎；`SkySheetFiles` 依赖 `SkyOPC`；`TextEncodingSniffer` 挪到共用的地方（md 也要认编码） | 不复制第二份 |
 | `SkyDocs`（新） | 文档模型（块、行内、表格、脚注、批注、修订）、块编号、目录、查找、读给 AI 的文字、表格按格子、md 的 HTML。只用 Foundation | Word、md、PPT 共用；和 AppKit 无关，自检能测 |
 | `SkyWord`（新） | `DocxReader` | |
@@ -433,17 +434,15 @@ M6 动手时再数一次）。
 - GitHub 上把 `skysf/SkySheet` 改成 `skysf/SkyFolio`。GitHub 会把网页、git、API 的旧地址自动转到新仓库；**以后不能再建一个叫 SkySheet 的仓库**，
   建了转发就断（GitHub 文档的说法，这个会话没抓到原文，改之前再看一眼「Renaming a repository」）。本机顺手 `git remote set-url` 改成新地址。
   开着的 PR、分支保护、必过的检查 `check-all` 都跟着仓库走。本机的文件夹（`…/SkyStudio_APP_Master/SkySheet`）可以不改。
-- 什么时候：M6，在 M5 和正在修的几批 bug 都合进 main 之后。一个 PR，分两个提交（机械的改名；迁移和它的自检）。改名要动约 120 个文件，
-  和修 bug 的分支同时做会到处冲突。
+- App 名、bundle id 和 MCP 服务名已经改好（PR #23）。M6 的 GitHub 仓库改名单独安排，M7 和 M8 可以先做。
 
 ## 平台与分发
 
 第八、九节。
 
-## 八、给别人用（M10）
+## 八、公开发布（M10）
 
-推翻设计第一节的「只给作者自己用」；排在最后一个里程碑。另有 Codex 在单独排查「换一个人、换一台机器、换一份文件就出事」的 bug，
-这里引到的风险点到为止，都放进 M10 的验收里实测。
+2026-11-29 作者确认向所有人开放。M10 的验收以第一次接触 SkyFolio 的用户为准，从下载、打开样例到连接 AI 都能照说明独立完成。发布渠道见 `docs/release.md`。
 
 ### 8.1 签名：先不公证，第一次打开怎么点
 
@@ -527,7 +526,7 @@ DMG 里的「首次打开必读」已经有这几步，照着更新）：
 
 ## 九、平台
 
-2026-11-24 作者更新目标，SkyFolio 面向 Apple 芯片 Mac、iPad 和 iPhone，日后在 App Store 分发。Mac 使用现有 AppKit 界面，iPad 和 iPhone 共用一个适配不同宽度的移动端界面。工作簿和文档引擎、图标与界面配色三端共享。本机照旧用命令行工具，移动端 SDK 在 CI 上使用。第八节的自签名和 GitHub 下载描述现有 Mac 分发方式。
+2026-11-24 作者更新目标，SkyFolio 面向 Apple 芯片 Mac、iPad 和 iPhone。Mac 使用现有 AppKit 界面，iPad 和 iPhone 共用一个适配不同宽度的移动端界面。工作簿和文档引擎、图标与界面配色三端共享。本机照旧用命令行工具，移动端 SDK 在 CI 上使用。发布渠道见 `docs/release.md`。
 
 ## 十、里程碑
 
@@ -535,16 +534,16 @@ DMG 里的「首次打开必读」已经有这几步，照着更新）：
 | --- | --- | --- | --- | --- |
 | M5 打磨（进行中） | 已有的打磨，加正在修的几批 bug；Codex 顺带把 IronCalc 的 calc_tests 和 numfmt 的数字格式用例搬进来当测试数据（第十二节） | 作者日常用一周没卡壳（不改） | — | v0.4.0 |
 | M6 改名 SkyFolio | 正式 App 名、bundle id、MCP 服务名和本机干净安装；仓库改名单独进行 | 在作者的 Mac 上验证正式版打开、自动保存、恢复与 Codex 连接；清理旧版专属数据；`check-all` 绿 | 本机安装与仓库改名分步交付 | v0.5.0 |
-| M7 Markdown 只读和共用底层 | `SkyOPC` 挪出来；md4c 搬进 `ThirdParty/`；`SkyDocs`、`SkyMarkdown`；预览窗口（WKWebView，页面脚本关、网络拦）；`describe_document`、`read_document`、`find_in_document`，`get_status`、`open_file`、`show` 的扩展；读过的段落画竖线；截图模式能截文档 | 几份自己造的 md 和作者自己的 md（副本）显示对；喂畸形输入（随机字节、超长行、深嵌套）不崩；AI 按章节读、引用块编号，界面点得过去；总说明 ≤ 2,048；`ThirdParty/` 守卫过；`check-all` 绿 | 约 4,500–5,500 行（含自检，不含 md4c），和 M4（4,382 行）差不多 | v0.6.0 |
-| M8 Word 只读 | `QLPreviewView` 显示；`DocxReader`；文档工具对 docx 生效（`show` 只摆窗口） | 一组造出来的 docx（Word、WPS、腾讯文档、Pages 各导出一份，内容是编的）：Quick Look 显示对；`DocxReader` 读出的文字、表格（含合并）、脚注、批注、修订和预期逐项相同；作者自己的 docx（副本）走一遍；docx 一个字节都不写 | 约 2,500–3,500 行（含自检），和 PR #9（3,225 行）差不多 | v0.7.0 |
+| M7 Markdown 只读和共用底层 | md4c 搬进 `ThirdParty/`；`SkyDocs`、`SkyMarkdown`；预览窗口（WKWebView，页面脚本关、网络拦）；`describe_document`、`read_document`、`find_in_document`，`get_status`、`open_file`、`show` 的扩展；读过的段落画竖线；截图模式能截文档 | 同一组 Markdown 样本在 Mac、iPad、iPhone 显示正确，原文件逐字节一致；喂畸形输入（随机字节、超长行、深嵌套）不崩；AI 按章节读、引用块编号，界面点得过去；总说明 ≤ 2,048；`ThirdParty/` 守卫过；`check-all` 绿 | 约 4,500–5,500 行（含自检，不含 md4c），和 M4（4,382 行）差不多 | v0.6.0 |
+| M8 Word 只读 | 系统文档预览；抽出 `SkyOPC`；接入 `DocxReader`，复用只读文档工具（`show` 摆出预览窗口） | 一组 Microsoft Word 生成的 `.docx`（自造内容）在三端预览；`DocxReader` 读出的文字、表格（含合并）、脚注、批注、修订和预期逐项相同；作者自己的 docx（副本）走一遍；原文件逐字节一致 | 约 2,500–3,500 行（含自检），和 PR #9（3,225 行）差不多 | v0.7.0 |
 | M9 Markdown 编辑（用户和 AI） | 原文编辑器和着色、三种看法、六道保险、恢复副本；`edit_document`、`undo` 对 md；改过的地方标淡紫 | 4.4 节的往返自检全过；AI 改的标出来、能撤销、和用户打字不打架（`expect`）、不按 ⌘S 不落盘；崩溃恢复、别的程序同时改了的四种选择都走一遍；总说明量过 ≤ 2,048 | 约 3,000–3,500 行（含自检），和 M3（3,819 行）差不多 | v0.8.0 |
-| M10 给别人用 | 第一次打开的引导和 README（中英文、截图）、认出 translocation、隐私说明、发版清单、`CFBundleVersion` 递增、`THIRD-PARTY-NOTICES` 和关于窗口里的第三方许可 | 新建一个 macOS 用户（没有作者的证书、没有任何配置），用浏览器从 Release 下载，照 README：放行、打开 loan.xlsx 和一份 md、一份 docx、连两家 AI、问一个典型问题，不用作者帮；再发一个小版本照 README 升级一次。8.1 节那几件没验证的事在这里实测、记下来 | Swift 300–500 行，文档为主。和 PR #7、#8 加起来差不多 | v0.9.0（第一次给别人用） |
-| 以后（没排期） | Word 换 docx-preview（AI 读到哪段就高亮哪段，3.3 节）；PPT；公证；Word 表格的专门导入工具；中文界面 | — | — | — |
+| M10 公开发布 | 第一次打开的引导和 README（中英文、截图）、认出 translocation、隐私说明、发版清单、`CFBundleVersion` 递增、`THIRD-PARTY-NOTICES` 和关于窗口里的第三方许可 | 新建一个 macOS 用户，从 Release 下载并照 README 安装，打开 loan.xlsx 和一份 md、一份 docx、连两家 AI、问一个典型问题，再照 README 升级一次并验证文件夹权限 | Swift 300–500 行，文档为主。和 PR #7、#8 加起来差不多 | v0.9.0（面向所有人） |
+| 以后（没排期） | Word 换 docx-preview（AI 读到哪段就高亮哪段，3.3 节）；PPT；Word 表格的专门导入工具；中文界面 | — | — | — |
 
 - 规模的依据：各里程碑合进 main 时 `Sources/` 的增减行数（M1 5,935、M2 2,675、M3 3,819、M4 4,382、PR #7 604、PR #9 3,225、PR #10 2,985），
   和这份方案估的新代码量对着比。时间：过去每个里程碑的开发在一到两天（git 记录：M1–M3 都在 10-08，M4 在 10-09，PR #10 在 11-14、11-15），
   规模相近的新里程碑大概也是这样，作者走真机清单的时间另算（推测）。
-- 顺序是作者 2026-11-16 定的（决定一览第 18 条）。
+- 开发顺序以决定一览第 18 条和 `TODO.md` 第一节为准。
 
 ## 十一、写进设计文档和 CLAUDE.md 的改动
 

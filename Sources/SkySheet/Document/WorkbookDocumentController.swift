@@ -9,12 +9,15 @@ import SkyDocs
 /// 要成为 NSDocumentController.shared，得在任何地方碰 shared 之前建好（AppDelegate.applicationWillFinishLaunching）。
 final class WorkbookDocumentController: NSDocumentController {
     override func typeForContents(of url: URL) throws -> String {
-        if let kind = DocumentKind(url: url), !kind.isWorkbook { return kind.contentTypes[0] }
+        if let kind = DocumentKind(url: url), !kind.isWorkbook {
+            return kind.contentType(for: url.pathExtension) ?? kind.contentTypes[0]
+        }
         return try super.typeForContents(of: url)
     }
 
     override func documentClass(forType typeName: String) -> AnyClass? {
         if DocumentKind.markdown.contentTypes.contains(typeName) { return MarkdownDocument.self }
+        if DocumentKind.word.contentTypes.contains(typeName) { return WordDocument.self }
         if let registered = super.documentClass(forType: typeName) { return registered }
         // 后台自检的可执行程序没有 App 包，打开工作簿仍走同一个文档控制器。
         if [DocumentKind.xlsx, .csv].contains(where: { $0.contentTypes.contains(typeName) }) { return WorkbookDocument.self }

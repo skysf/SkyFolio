@@ -1,15 +1,17 @@
 import AppKit
+import Quartz
 import SkyDocs
 import SkyDocumentPreview
 import SkyMarkdown
 import SkySheetFiles
+import SkyWord
 
 /// AppKit 管打开与窗口。文档内容、外部变更和 MCP 都从同一份已读快照取值。
 class ReadOnlyDocument: NSDocument {
     struct Snapshot: Sendable {
         let bytes: Data
-        let markdown: MarkdownDocumentContent
-        var model: DocumentModel { markdown.model }
+        let model: DocumentModel
+        let markdown: MarkdownDocumentContent?
     }
 
     // NSDocument 默认同步读；打开以后，快照只在主线程上换。
@@ -18,6 +20,7 @@ class ReadOnlyDocument: NSDocument {
     private(set) var reloadError: String?
     var reportedReload: Date?
     private(set) var markdownPreview: MarkdownPreview?
+    private(set) var wordPreview: QLPreviewView?
     var readBlocks: Set<String> = [] { didSet { markdownPreview?.markRead(readBlocks) } }
     var kind: DocumentKind { .markdown }
 
@@ -25,7 +28,8 @@ class ReadOnlyDocument: NSDocument {
 
     nonisolated func load(_ url: URL) throws -> Snapshot {
         let bytes = try DocumentBytes.read(url, limit: MarkdownReader.byteLimit)
-        return Snapshot(bytes: bytes, markdown: try MarkdownReader.read(bytes))
+        let content = try MarkdownReader.read(bytes)
+        return Snapshot(bytes: bytes, model: content.model, markdown: content)
     }
 
     override func read(from url: URL, ofType typeName: String) throws {
@@ -46,14 +50,23 @@ class ReadOnlyDocument: NSDocument {
     override func makeWindowControllers() {
         guard let url = fileURL, let snapshot else { return }
         let controller = NSViewController()
-        let preview = MarkdownPreview { target in
-            NSDocumentController.shared.openDocument(withContentsOf: target, display: true) { _, _, error in
-                if let error { NSApp.presentError(error) }
+        if let markdown = snapshot.markdown {
+            let preview = MarkdownPreview { target in
+                NSDocumentController.shared.openDocument(withContentsOf: target, display: true) { _, _, error in
+                    if let error { NSApp.presentError(error) }
+                }
             }
+            markdownPreview = preview
+            controller.view = preview.view
+            preview.load(markdown, from: url)
+        } else if let preview = QLPreviewView(frame: .zero, style: .normal) {
+            preview.autostarts = true
+            preview.previewItem = url as NSURL
+            wordPreview = preview
+            controller.view = preview
+        } else {
+            controller.view = NSTextField(labelWithString: String(localized: "The system preview is unavailable."))
         }
-        markdownPreview = preview
-        controller.view = preview.view
-        preview.load(snapshot.markdown, from: url)
         let window = NSWindow(contentViewController: controller)
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.setContentSize(NSSize(width: 840, height: 680))
@@ -79,9 +92,20 @@ class ReadOnlyDocument: NSDocument {
         reloadedAt = Date()
         reloadError = nil
         readBlocks = []
-        markdownPreview?.load(updated.markdown, from: url)
+        if let markdown = updated.markdown { markdownPreview?.load(markdown, from: url) }
+        wordPreview?.refreshPreviewItem()
     }
 }
 
 @objc(MarkdownDocument)
 final class MarkdownDocument: ReadOnlyDocument {}
+
+@objc(WordDocument)
+final class WordDocument: ReadOnlyDocument {
+    override var kind: DocumentKind { .word }
+
+    nonisolated override func load(_ url: URL) throws -> Snapshot {
+        let bytes = try DocumentBytes.read(url, limit: DocxReader.byteLimit)
+        return Snapshot(bytes: bytes, model: try DocxReader.read(bytes), markdown: nil)
+    }
+}

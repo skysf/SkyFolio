@@ -1,4 +1,5 @@
 import Foundation
+import SkyOPC
 import SkySheetCore
 
 /// 读进来的 xlsx：工作簿模型，加上原来那个包。保存时没改过的部分从原包照抄（设计 7.2 节）。
@@ -52,6 +53,11 @@ public enum XLSXReader {
     }
 
     public static func readDocument(_ data: Data) throws(XLSXError) -> XLSXDocument {
+        do { return try readPackage(data) }
+        catch { throw XLSXError(error) }
+    }
+
+    private static func readPackage(_ data: Data) throws(PackageError) -> XLSXDocument {
         let package = try OPCPackage(data: data)
         let workbookPath = try workbookPartName(in: package)
         let workbookPart = WorkbookPart()
@@ -140,12 +146,12 @@ public enum XLSXReader {
     }
 
     /// 包的根关系里 officeDocument 指向的部件；没写关系的不规范文件退到约定的 xl/workbook.xml。
-    private static func workbookPartName(in package: OPCPackage) throws(XLSXError) -> String {
+    private static func workbookPartName(in package: OPCPackage) throws(PackageError) -> String {
         if let target = try package.relationships(of: "").first(where: { $0.hasType("officeDocument") })?.target,
            package.has(target) {
             return target
         }
-        guard package.has("xl/workbook.xml") else { throw XLSXError.missingPart("xl/workbook.xml") }
+        guard package.has("xl/workbook.xml") else { throw PackageError.missingPart("xl/workbook.xml") }
         return "xl/workbook.xml"
     }
 }

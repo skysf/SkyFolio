@@ -14,7 +14,7 @@ public enum MCPInstructions {
     SkyFolio opens spreadsheets and read-only documents on the user's Mac. For spreadsheets: \
     get_status (open workbooks, sheets, the user's selection) or open_file; describe_sheet to learn the layout; \
     read_range, query (SQL) or evaluate to get numbers; put results in a new sheet with add_sheet and write_cells; \
-    show to point the user at them. For Markdown, use describe_document, read_document and find_in_document.
+    show to point the user at them. For Markdown and Word, use describe_document, read_document and find_in_document.
 
     Rules:
     - Original sheets are read-only. Results go in new sheets (add_sheet). To change original data, add_sheet \

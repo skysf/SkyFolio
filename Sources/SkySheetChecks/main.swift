@@ -27,7 +27,13 @@ if CommandLine.arguments.contains("--financial-regressions") {
 
 if CommandLine.arguments.contains("--readers") {
     markdownChecks()
+    wordChecks()
     mcpChecks()
+    xlsxReadChecks()
+    namespaceChecks()
+    exactTextChecks()
+    xlsxWriteChecks()
+    csvRegressionChecks()
     finishChecks()
 }
 
@@ -62,6 +68,7 @@ safetyStoreChecks()
 aiCoreChecks()
 aiSafetyChecks()
 markdownChecks()
+wordChecks()
 mcpChecks()
 claudeCodeConfigChecks()
 claudeDesktopConfigChecks()

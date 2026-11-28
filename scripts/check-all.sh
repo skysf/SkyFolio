@@ -40,6 +40,15 @@ step() {
   return 1
 }
 
+check_vendored_sources() {
+  local source
+  for source in ThirdParty/*/; do
+    [ -f "${source}LICENSE" ] && [ -f "${source}SOURCE.md" ] || return 1
+  done
+  # 编译已经使用本地 targets，这里核对包清单里没有远程依赖。
+  swift package dump-package | python3 -c 'import json, sys; sys.exit(bool(json.load(sys.stdin)["dependencies"]))'
+}
+
 if [ "${MODE}" = "ui" ]; then
   # check-ui.sh 自己编（scratch path 是 .build/ui-checks），不依赖 core 那份编译。
   step "SkySheet UI checks (offscreen)" scripts/check-ui.sh
@@ -57,6 +66,7 @@ else
 
   # 作者的真实表格只在本机（设计第 19 条）。
   step "SampleData 没有进仓库" test -z "$(git ls-files SampleData)"
+  step "第三方源码有许可证、出处且无需远程依赖" check_vendored_sources
 fi
 
 if [ -n "${FAILED}" ]; then
