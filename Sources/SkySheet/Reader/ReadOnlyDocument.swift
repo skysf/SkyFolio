@@ -16,6 +16,7 @@ class ReadOnlyDocument: NSDocument {
 
     // NSDocument 默认同步读；打开以后，快照只在主线程上换。
     nonisolated(unsafe) private(set) var snapshot: Snapshot?
+    private var reloadTask: Task<Void, Never>?
     private(set) var reloadedAt: Date?
     private(set) var reloadError: String?
     var reportedReload: Date?
@@ -75,22 +76,60 @@ class ReadOnlyDocument: NSDocument {
         addWindowController(NSWindowController(window: window))
     }
 
-    nonisolated override func presentedItemDidChange() {
+    nonisolated override func presentedItemDidMove(to newURL: URL) {
+        super.presentedItemDidMove(to: newURL)
         Task { @MainActor [weak self] in
-            guard let self, let url = fileURL, !windowControllers.isEmpty else { return }
-            do { try reload(from: url) }
-            catch { reloadError = error.localizedDescription }
+            guard let self else { return }
+            // Finder 移动后的地址也用于 Quick Look 和 Markdown 的相对链接。
+            reloadTask?.cancel()
+            markdownPreview?.relocate(to: newURL)
+            wordPreview?.previewItem = newURL as NSURL
         }
     }
 
-    func reload(from url: URL, backups: BackupStore = BackupStore()) throws {
+    override func close() {
+        reloadTask?.cancel()
+        super.close()
+    }
+
+    nonisolated override func presentedItemDidChange() {
+        Task { @MainActor [weak self] in self?.scheduleReload() }
+    }
+
+    private func scheduleReload() {
+        guard let url = fileURL, !windowControllers.isEmpty else { return }
+        reloadTask?.cancel()
+        reloadTask = Task { @MainActor [weak self] in
+            do { try await self?.reload(from: url) }
+            catch is CancellationError {}
+            catch { if !Task.isCancelled { self?.reloadError = error.localizedDescription } }
+        }
+    }
+
+    func reload(from url: URL, backups: BackupStore = BackupStore()) async throws {
         guard let previous = snapshot else { return }
-        let updated = try load(url)
+        // 文件协调、解析和备份放在后台。只有与这个窗口仍匹配的结果才替换快照。
+        let job = Task.detached(priority: .utility) { [weak self] () throws -> Snapshot in
+            guard let self else { throw CancellationError() }
+            try Task.checkCancellation()
+            var failure: NSError?
+            var read: Result<Snapshot, any Error> = .failure(CocoaError(.fileReadUnknown))
+            NSFileCoordinator(filePresenter: self).coordinate(readingItemAt: url, options: [], error: &failure) { file in
+                read = Result { try self.load(file) }
+            }
+            if let failure { throw failure }
+            let updated = try read.get()
+            try Task.checkCancellation()
+            if previous.bytes != updated.bytes { try backups.backUp(previous.bytes, of: url) }
+            return updated
+        }
+        let updated = try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
+        try Task.checkCancellation()
+        guard fileURL?.standardizedFileURL == url.standardizedFileURL, snapshot?.bytes == previous.bytes else { return }
+        reloadError = nil
         guard previous.bytes != updated.bytes else { return }
-        try backups.backUp(previous.bytes, of: url)
         snapshot = updated
         reloadedAt = Date()
-        reloadError = nil
         readBlocks = []
         if let markdown = updated.markdown { markdownPreview?.load(markdown, from: url) }
         wordPreview?.refreshPreviewItem()

@@ -36,6 +36,8 @@ func readerChecks() async {
         let position = await preview.position()
         check(position?.block != nil, "app script gets the block with content JavaScript disabled")
         check(!preview.view.configuration.defaultWebpagePreferences.allowsContentJavaScript, "document scripts disabled")
+        let workbookRound = AISession.shared.roundID
+        let workbookPhase = AISession.shared.phase
         let outline = await tool(.describeDocument)
         checkEqual(outline["outline"]?.arrayValue?.first?["title"]?.stringValue, "Harbor Ledger")
         let section = await tool(.readDocument, ["section": "Tide Log"])
@@ -47,6 +49,8 @@ func readerChecks() async {
         let found = await tool(.findInDocument, ["query": "eastern pier"])
         checkEqual(found["matches"]?.arrayValue?.count, 1)
         check(document.readBlocks.contains("t1"), "the AI round marks read blocks")
+        checkEqual(AISession.shared.roundID, workbookRound, "document reads keep the workbook undo round")
+        checkEqual(AISession.shared.phase, workbookPhase, "document reads do not start a workbook write round")
         _ = await tool(.show, ["block": "t1"])
         let marked = try await preview.view.callAsyncJavaScript("""
             return Array.from(document.querySelectorAll(".ai-selected.ai-read")).map(e => e.dataset.block);
@@ -72,6 +76,40 @@ func readerChecks() async {
             notes.close()
         }
         checkEqual(try Data(contentsOf: notesURL), notesBytes, "UTF-16 .markdown bytes unchanged")
+        let link = directory.appendingPathComponent("Alias.markdown")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: notesURL)
+        checkEqual(try DocumentBytes.read(link, limit: notesBytes.count), notesBytes, "regular files can be opened through a symlink")
+
+        let folder = directory.appendingPathComponent("LinkedImages")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let signal = directory.appendingPathComponent("Signal.png")
+        try FileManager.default.copyItem(at: signal, to: folder.appendingPathComponent("港口 灯.png"))
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("Other.png"), withDestinationURL: signal)
+        let assets = folder.appendingPathComponent("Images.md")
+        try Data("![same folder](<港口 灯.png>) ![other folder](../Signal.png) ![link outside](Other.png)".utf8).write(to: assets)
+        _ = await tool(.openFile, ["path": .string(assets.path)])
+        if let current = AIDocumentTools.current, let web = current.markdownPreview {
+            let end = ContinuousClock.now + .seconds(12)
+            while await web.position() == nil, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(40)) }
+            let widths = try await web.view.callAsyncJavaScript("""
+                return Array.from(document.images).map(img => img.naturalWidth);
+                """, arguments: [:], in: nil, contentWorld: .defaultClient) as? [Int]
+            checkEqual(widths, [24, 0, 0], "Unicode paths load; parent-directory images and escaping symlinks require a click")
+            _ = try await web.view.callAsyncJavaScript("""
+                document.querySelector('a[href="skyfolio-image-link://document/i2"]').click();
+                """, arguments: [:], in: nil, contentWorld: .defaultClient)
+            let imageDeadline = ContinuousClock.now + .seconds(4)
+            var requestedWidth: Int?
+            repeat {
+                requestedWidth = try await web.view.callAsyncJavaScript("""
+                    return document.querySelector('[data-block="i2"] img').naturalWidth;
+                    """, arguments: [:], in: nil, contentWorld: .defaultClient) as? Int
+                if requestedWidth == 24 { break }
+                try await Task.sleep(for: .milliseconds(40))
+            } while ContinuousClock.now < imageDeadline
+            checkEqual(requestedWidth, 24, "an explicit click can load the relative image")
+            current.close()
+        }
 
         let bookURL = directory.appendingPathComponent("Workbook.xlsx")
         try FileManager.default.copyItem(at: fixtureURL("IronCalc/arithmetic.xlsx"), to: bookURL)
@@ -126,7 +164,7 @@ func readerChecks() async {
 
         let backup = BackupStore(root: directory.appendingPathComponent("Backups"))
         try Data("# Reloaded".utf8).write(to: url)
-        try document.reload(from: url, backups: backup)
+        try await document.reload(from: url, backups: backup)
         checkEqual(document.snapshot?.model.title, "Reloaded")
         guard let saved = backup.backups(of: url).first else { fail("missing previous content backup"); return }
         checkEqual(try Data(contentsOf: saved), original, "reload backs up the exact previous bytes")

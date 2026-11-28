@@ -73,7 +73,7 @@ final class AIToolRouter {
             let workbook = ["workbook", "sheet", "range"].contains(where: arguments.has)
             let document = ["document", "block"].contains(where: arguments.has)
             guard !workbook || !document else { throw AIToolError("Show a sheet or a document in one call.") }
-            if document || !workbook { return try AIDocumentTools.show(arguments) }
+            if document || (!workbook && !AIDocumentTools.open.isEmpty) { return try AIDocumentTools.show(arguments) }
             return try AIWorkbookTools.show(arguments)
         case .saveCopy: return try AIWorkbookTools.saveCopy(arguments)
         case .addSheet: return try AIWriteTools.addSheet(arguments)

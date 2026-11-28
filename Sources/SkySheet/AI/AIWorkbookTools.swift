@@ -102,7 +102,7 @@ enum AIWorkbookTools {
     /// 切到那张 sheet、选中那块，把窗口摆到最前面但不抢键盘（orderFrontRegardless 不激活 App）。
     static func show(_ arguments: AIToolArguments) throws -> AIToolResult {
         let context = try AIWorkbooks.context(arguments)
-        let index = try context.sheetIndex(try arguments.requiredString("sheet"))
+        let index = try arguments.string("sheet").map(context.sheetIndex) ?? context.session.sheetIndex
         context.session.showSheet(index)
         if let text = try arguments.string("range") {
             context.session.select(try AIFormat.range(text).range)

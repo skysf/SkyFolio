@@ -125,12 +125,19 @@ final class WordElement {
     func child(_ name: String) -> WordElement? { children.first { $0.isWord && $0.name == name } }
     func wordChildren(_ name: String) -> [WordElement] { children.filter { $0.isWord && $0.name == name } }
 
+    static func onOff(_ value: String) -> Bool { !["false", "off", "0"].contains(value) }
+
     func firstDescendant(where matches: (WordElement) -> Bool) -> WordElement? {
         if matches(self) { return self }
         for child in children {
             if let found = child.firstDescendant(where: matches) { return found }
         }
         return nil
+    }
+
+    func forEachDescendant(where matches: (WordElement) -> Bool, _ visit: (WordElement) throws -> Void) rethrows {
+        if matches(self) { try visit(self); return }
+        for child in children { try child.forEachDescendant(where: matches, visit) }
     }
 
     /// 修订或附注可能包含多个 run。按文档次序取直接文字，并保留制表和换行。
@@ -146,7 +153,8 @@ final class WordElement {
             default: break
             }
         }
-        let separator = ["body", "comment", "footnote", "endnote", "tc", "tr", "tbl"].contains(name) ? "\n" : ""
+        let blocks = children.contains { $0.isWord && ["p", "tbl", "tc", "tr"].contains($0.name) }
+        let separator = blocks ? "\n" : ""
         return children.map { $0.literalText(accepted: accepted) }.filter { !$0.isEmpty }.joined(separator: separator)
     }
 }

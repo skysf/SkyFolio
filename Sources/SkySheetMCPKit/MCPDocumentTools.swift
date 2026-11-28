@@ -10,14 +10,19 @@ enum MCPDocumentTools {
             return MCPToolDefinition(
                 .describeDocument, title: "Describe document",
                 description: """
-                    Gives the title, heading hierarchy with block ids and source lines, table dimensions, annotation                     counts, and unreadable content types in an open document. Use it before reading a long document.
+                    Gives the title, heading hierarchy with block ids and source lines, table dimensions, annotation \
+                    counts, and unreadable content types in an open document. Use it before reading a long document.
                     """,
                 input: MCPSchema.object(["document": document]), readOnly: true)
         case .readDocument:
             return MCPToolDefinition(
                 .readDocument, title: "Read document",
                 description: """
-                    Reads document text with stable block ids for the open version. Use section to include its                     subsections, from/to for an inclusive block range, or table to get the cells and merges. Every page                     has about 20,000 characters. Pass the returned next with the same selection and include options                     to continue; for tables pass next_row as start_row. Use a table's block id with from/to to read                     its text if any cells were truncated. Merged coordinates and start_row are zero-based.
+                    Reads document text with stable block ids for the open version. Use section to include its \
+                    subsections, from/to for an inclusive block range, or table to get the cells and merges. Every page \
+                    has about 20,000 characters. Pass the returned next with the same selection and include options \
+                    to continue; for tables pass next_row as start_row. Use a table's block id with from/to to read \
+                    its text if any cells were truncated. Merged coordinates and start_row are zero-based.
                     """,
                 input: MCPSchema.object([
                     "document": document,
@@ -34,7 +39,8 @@ enum MCPDocumentTools {
             return MCPToolDefinition(
                 .findInDocument, title: "Find in document",
                 description: """
-                    Finds text in an open document or across all open documents if document is omitted. Returns                     up to 100 excerpts with file paths and block ids. Matching is case-insensitive by default.
+                    Finds text in an open document or across all open documents if document is omitted. Returns \
+                    up to 100 excerpts with file paths and block ids. Matching is case-insensitive by default.
                     """,
                 input: MCPSchema.object([
                     "document": document,

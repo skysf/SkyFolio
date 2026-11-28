@@ -159,11 +159,25 @@ final class ReaderUITests: XCTestCase {
         XCTAssertTrue(app.buttons["file-Arithmetic.xlsx"].exists)
     }
 
+    @MainActor func testOpenMarkdownFromDocumentURL() throws {
+        continueAfterFailure = false
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).markdown")
+        let original = Data("# External field notes\n".utf8)
+        try original.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let app = XCUIApplication()
+        app.open(url)
+        let heading = app.webViews.firstMatch.staticTexts["External field notes"].firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 25), app.debugDescription)
+        app.buttons["close-document"].tap()
+        XCTAssertEqual(try Data(contentsOf: url), original)
+    }
+
     @MainActor func testOpenWordFixtures() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
-        for name in ["WordTable", "WordFootnotes", "WordComments", "WordRevisions", "WordStrict"] {
+        for name in ["WordComments", "WordFootnotes", "WordRevisions", "WordStrict", "WordTable"] {
             let file = name + ".docx"
             let entry = app.buttons["file-\(file)"]
             if !entry.isHittable { app.swipeUp() }

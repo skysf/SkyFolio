@@ -28,7 +28,7 @@ struct WordStyles {
         for style in root?.wordChildren("style") ?? [] where style["type"] == "paragraph" {
             guard let id = style["styleId"] else { continue }
             styles[id] = style
-            if style["default"] == "1" { defaultParagraph = id }
+            if style["default"].map(WordElement.onOff) == true { defaultParagraph = id }
         }
         self.styles = styles
         self.defaultParagraph = defaultParagraph
@@ -77,7 +77,7 @@ struct WordNumbering {
             default: " "
             }
             restart = node.child("lvlRestart")?.val.flatMap(Int.init)
-            legal = node.child("isLgl") != nil
+            legal = WordDocumentReader.enabled(node.child("isLgl"))
         }
     }
 

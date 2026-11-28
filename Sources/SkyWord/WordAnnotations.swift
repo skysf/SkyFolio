@@ -39,9 +39,9 @@ final class WordAnnotations {
         return id
     }
 
-    func revision(_ change: String, node: WordElement, text: String, block: String) {
+    func revision(_ change: String, node: WordElement, text: String, block: String?) {
         revisions.append(DocumentAnnotation(id: "r\(revisions.count + 1)", kind: .revisions, text: text,
-                                            anchors: [block], author: node["author"], date: node["date"], change: change))
+                                            anchors: block.map { [$0] } ?? [], author: node["author"], date: node["date"], change: change))
     }
 
     func materialize(_ parts: [DocumentAnnotation.Kind: WordElement], unreadable: inout Set<String>) -> [DocumentAnnotation] {

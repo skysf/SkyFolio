@@ -44,7 +44,9 @@ enum AIDocumentTools {
         return current
     }
 
-    static func clearReadMarks() { open.forEach { $0.readBlocks = [] } }
+    static func clearReadMarks() {
+        for document in open where !document.readBlocks.isEmpty { document.readBlocks = [] }
+    }
 
     static func summary(_ document: ReadOnlyDocument, current: Bool, withPosition: Bool = true) async -> [String: JSONValue] {
         let position = withPosition ? await document.markdownPreview?.position() : nil
@@ -218,7 +220,6 @@ enum AIDocumentTools {
 
     private static func mark(_ ids: Set<String>, in document: ReadOnlyDocument) {
         guard !ids.isEmpty, document.markdownPreview != nil else { return }
-        AISession.shared.beginRead()
         document.readBlocks.formUnion(ids)
     }
 }

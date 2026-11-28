@@ -90,54 +90,69 @@ final class WordDocumentReader {
                 builder.fill(slot, text: text, markdown: tableMarkdown(table), table: table)
             case "sdt":
                 if let content = node.child("sdtContent") { try appendBlocks(content, story: story) }
-            case "customXml", "ins", "moveTo":
-                if let change = Self.change(for: node.name) {
-                    let slot = builder.reserve(.paragraph)
-                    annotations.revision(change, node: node, text: node.literalText(), block: builder.id(at: slot))
-                    builder.fill(slot, text: "")
-                }
+            case "customXml":
                 try appendBlocks(node, story: story)
+            case "ins", "moveTo":
+                flushParagraph()
+                let first = builder.count
+                // 插入修订指向实际插入的块。移除的文本留在修订里，正文不增设空块。
+                try appendBlocks(node, story: story)
+                if let change = Self.change(for: node.name) {
+                    annotations.revision(change, node: node, text: node.literalText(accepted: true),
+                                         block: first < builder.count ? builder.id(at: first) : lastBlockID)
+                }
             case "del", "moveFrom":
-                let slot = builder.reserve(.paragraph)
-                annotations.revision(Self.change(for: node.name)!, node: node, text: node.literalText(), block: builder.id(at: slot))
-                builder.fill(slot, text: "")
+                flushParagraph()
+                if let change = Self.change(for: node.name) {
+                    annotations.revision(change, node: node, text: node.literalText(), block: lastBlockID)
+                }
+                commentsInsideRemoved(node, block: lastBlockID, story: story)
             case "altChunk":
                 flushParagraph()
                 let slot = builder.reserve(.unsupported)
                 builder.fill(slot, text: unsupported("embedded external or alternate content"))
             case "commentRangeStart", "commentRangeEnd":
-                if let id = node["id"] {
-                    if node.name == "commentRangeStart" { story.activeComments.insert(id) }
-                    else { story.activeComments.remove(id) }
-                }
+                applyCommentMarkup(node, block: nil, story: story)
             default: break
             }
         }
     }
 
+    private var lastBlockID: String? {
+        builder.count > 0 ? builder.id(at: builder.count - 1) : nil
+    }
+
     private func paragraph(_ node: WordElement, story: Story) throws {
-        let pPr = node.child("pPr")
-        let properties = styles.properties(pPr)
+        let properties = paragraphProperties(node)
         let level = properties.outline.flatMap { (0...8).contains($0) ? $0 + 1 : nil }
         let prior = outstandingParagraph
         let slot = prior?.slot ?? builder.reserve(level == nil ? .paragraph : .heading)
-        let id = builder.id(at: slot)
-        var text = prior?.text ?? Text(numbering.prefix(properties))
-        text.append(try contents(node, block: id, story: story))
-        let levelForBlock = prior == nil ? level : prior?.level
+        let paragraph = try paragraphContent(node, properties: properties, initial: prior?.text,
+                                             block: builder.id(at: slot), story: story)
+        outstandingParagraph = (slot, paragraph.text, prior == nil ? level : prior?.level)
+        if !paragraph.joinsNext { flushParagraph() }
+    }
+
+    func paragraphProperties(_ node: WordElement) -> WordStyles.Properties {
+        styles.properties(node.child("pPr"))
+    }
+
+    func paragraphContent(_ node: WordElement, properties: WordStyles.Properties, initial: Text?, block: String,
+                          story: Story) throws -> (text: Text, joinsNext: Bool) {
+        var text = initial ?? Text(numbering.prefix(properties))
+        text.append(try contents(node, block: block, story: story))
+        let pPr = node.child("pPr")
         if let change = pPr?.child("pPrChange") {
-            annotations.revision("paragraph_format", node: change, text: text.plain, block: id)
+            annotations.revision("paragraph_format", node: change, text: text.plain, block: block)
         }
         let mark = pPr?.child("rPr")
-        if let insert = mark?.child("ins") { annotations.revision("paragraph_insertion", node: insert, text: "", block: id) }
+        if let insert = mark?.child("ins") { annotations.revision("paragraph_insertion", node: insert, text: "", block: block) }
         if let delete = mark?.child("del") {
             // 删掉段落标记时，Word 的最终文本接到下一段。
-            annotations.revision("paragraph_deletion", node: delete, text: "", block: id)
-            outstandingParagraph = (slot, text, levelForBlock)
-        } else {
-            outstandingParagraph = (slot, text, levelForBlock)
-            flushParagraph()
+            annotations.revision("paragraph_deletion", node: delete, text: "", block: block)
+            return (text, true)
         }
+        return (text, false)
     }
 
     private func flushParagraph() {

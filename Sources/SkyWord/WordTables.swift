@@ -15,31 +15,32 @@ extension WordDocumentReader {
         var rows: [[String]] = [], spans: [CellSpan] = []
         var previous: [Int: Int] = [:]
         var headers = 0
-        for row in children("tr", in: node) {
+        try visitChildren("tr", in: node, block: block, story: story) { row in
             try checkTime()
             let properties = row.child("trPr")
             if let deletion = properties?.child("del") {
                 annotations.revision("row_deletion", node: deletion, text: row.literalText(), block: block)
-                continue
+                commentsInsideRemoved(row, block: block, story: story)
+                return
             }
             if let insertion = properties?.child("ins") {
-                annotations.revision("row_insertion", node: insertion, text: row.literalText(), block: block)
+                annotations.revision("row_insertion", node: insertion, text: row.literalText(accepted: true), block: block)
             }
             if let change = properties?.child("trPrChange") {
-                annotations.revision("row_format", node: change, text: row.literalText(), block: block)
+                annotations.revision("row_format", node: change, text: row.literalText(accepted: true), block: block)
             }
             if headers == rows.count, Self.enabled(properties?.child("tblHeader")) { headers += 1 }
             let rowIndex = rows.count
             var column = try gridValue(properties?.child("gridBefore"), default: 0, limit: columnLimit)
             var values = Array(repeating: "", count: column)
             var active: [Int: Int] = [:]
-            for cell in children("tc", in: row) {
+            try visitChildren("tc", in: row, block: block, story: story) { cell in
                 let properties = cell.child("tcPr")
                 let span = try gridValue(properties?.child("gridSpan"), default: 1, limit: columnLimit)
                 guard span > 0, column + span <= columnLimit else { throw DocumentReadError.tooLarge }
                 let vertical = properties?.child("vMerge").map { $0.val ?? "continue" }
                 if let change = properties?.child("tcPrChange") {
-                    annotations.revision("cell_format", node: change, text: cell.literalText(), block: block)
+                    annotations.revision("cell_format", node: change, text: cell.literalText(accepted: true), block: block)
                 }
                 if vertical == "continue", let index = previous[column], spans[index].columns == span {
                     spans[index].rows += 1
@@ -60,10 +61,11 @@ extension WordDocumentReader {
             guard values.count + after <= columnLimit else { throw DocumentReadError.tooLarge }
             values.append(contentsOf: repeatElement("", count: after))
             width = max(width, values.count)
+            // 先核对完整网格的大小，再保留行或用空格补齐。
+            guard rows.count + 1 <= 500_000 / max(1, width) else { throw DocumentReadError.tooLarge }
             rows.append(values)
             previous = active
         }
-        guard rows.count <= 500_000 / max(1, width) else { throw DocumentReadError.tooLarge }
         let padded = rows.map { $0 + repeatElement("", count: width - $0.count) }
         return DocumentTable(rows: padded, headerRows: headers, merged: spans.compactMap {
             guard $0.rows > 1 || $0.columns > 1 else { return nil }
@@ -74,28 +76,44 @@ extension WordDocumentReader {
     /// 用于表格单元格、页眉、页脚和文本框，保留段落分隔。嵌套表格在该位置展开供 AI 阅读。
     func cellText(_ container: WordElement, block: String, story: Story) throws -> String {
         var lines: [String] = []
-        for child in container.children where child.isWord {
+        var pending: Text?
+        for child in container.children {
+            if WordNamespaces.math.contains(child.namespace) { lines.append(unsupported("Word equation")) }
+            guard child.isWord else { continue }
+            if child.name == "p" {
+                let paragraph = try paragraphContent(child, properties: paragraphProperties(child), initial: pending,
+                                                    block: block, story: story)
+                pending = paragraph.joinsNext ? paragraph.text : nil
+                if !paragraph.joinsNext { lines.append(paragraph.text.plain) }
+                continue
+            }
+            if ["commentRangeStart", "commentRangeEnd", "commentReference"].contains(child.name) {
+                applyCommentMarkup(child, block: block, story: story)
+                continue
+            }
+            if let previous = pending { lines.append(previous.plain); pending = nil }
             switch child.name {
-            case "p": lines.append(try contents(child, block: block, story: story).plain)
             case "tbl":
                 let nested = try table(child, block: block, story: story)
                 lines.append(nested.rows.map { $0.joined(separator: " | ") }.joined(separator: "\n"))
             case "sdt":
-                if let content = child.child("sdtContent") {
-                    lines.append(try cellText(content, block: block, story: story))
-                }
+                if let content = child.child("sdtContent") { lines.append(try cellText(content, block: block, story: story)) }
             case "ins", "moveTo", "del", "moveFrom":
+                let kept = child.name == "ins" || child.name == "moveTo"
                 if let change = Self.change(for: child.name) {
-                    annotations.revision(change, node: child, text: child.literalText(), block: block)
+                    annotations.revision(change, node: child, text: child.literalText(accepted: kept), block: block)
                 }
-                if child.name == "ins" || child.name == "moveTo" {
+                if kept {
                     lines.append(try cellText(child, block: block, story: story))
+                } else {
+                    commentsInsideRemoved(child, block: block, story: story)
                 }
             case "customXml": lines.append(try cellText(child, block: block, story: story))
             case "altChunk": lines.append(unsupported("embedded external or alternate content"))
             default: break
             }
         }
+        if let pending { lines.append(pending.plain) }
         return lines.joined(separator: "\n")
     }
 
@@ -110,12 +128,33 @@ extension WordDocumentReader {
         return lines.joined(separator: "\n")
     }
 
-    private func children(_ name: String, in node: WordElement) -> [WordElement] {
-        node.children.filter(\.isWord).flatMap { child -> [WordElement] in
-            if child.name == name { return [child] }
-            if child.name == "sdt", let content = child.child("sdtContent") { return children(name, in: content) }
-            if ["customXml", "ins", "moveTo"].contains(child.name) { return children(name, in: child) }
-            return []
+    private func visitChildren(_ name: String, in node: WordElement, block: String, story: Story,
+                               _ visit: (WordElement) throws -> Void) throws {
+        // 顺序走，表格层级里的批注边界能在随后的单元格和段落生效。
+        for child in node.children where child.isWord {
+            if child.name == name {
+                try visit(child)
+                continue
+            }
+            switch child.name {
+            case "commentRangeStart", "commentRangeEnd", "commentReference":
+                applyCommentMarkup(child, block: block, story: story)
+            case "sdt":
+                if let content = child.child("sdtContent") { try visitChildren(name, in: content, block: block, story: story, visit) }
+            case "customXml":
+                try visitChildren(name, in: child, block: block, story: story, visit)
+            case "ins", "moveTo", "del", "moveFrom":
+                let kept = child.name == "ins" || child.name == "moveTo"
+                if let change = Self.change(for: child.name) {
+                    annotations.revision(change, node: child, text: child.literalText(accepted: kept), block: block)
+                }
+                if kept {
+                    try visitChildren(name, in: child, block: block, story: story, visit)
+                } else {
+                    commentsInsideRemoved(child, block: block, story: story)
+                }
+            default: break
+            }
         }
     }
 

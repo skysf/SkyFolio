@@ -12,8 +12,12 @@ extension WordDocumentReader {
         if WordNamespaces.math.contains(node.namespace) { return Text(unsupported("Word equation")) }
         guard node.isWord else { return Text() }
         if let change = Self.change(for: node.name) {
-            annotations.revision(change, node: node, text: node.literalText(), block: block)
-            if node.name == "del" || node.name == "moveFrom" { return Text() }
+            let removed = node.name == "del" || node.name == "moveFrom"
+            annotations.revision(change, node: node, text: node.literalText(accepted: !removed), block: block)
+            if removed {
+                commentsInsideRemoved(node, block: block, story: story)
+                return Text()
+            }
             return try inlineChildren(node, block: block, story: story)
         }
         switch node.name {
@@ -61,10 +65,7 @@ extension WordDocumentReader {
             value.markdown = "[^\(id)]"
             return value
         case "commentRangeStart", "commentRangeEnd", "commentReference":
-            guard let id = node["id"] else { return Text() }
-            annotations.anchor(id, kind: .comments, block: block)
-            if node.name == "commentRangeStart" { story.activeComments.insert(id) }
-            if node.name == "commentRangeEnd" { story.activeComments.remove(id) }
+            applyCommentMarkup(node, block: block, story: story)
             return Text()
         case "drawing", "pict", "object":
             return try drawing(node, block: block, story: story)
@@ -79,20 +80,46 @@ extension WordDocumentReader {
         }
     }
 
-    private func drawing(_ node: WordElement, block: String, story: Story) throws -> Text {
-        if let box = node.firstDescendant(where: { $0.isWord && $0.name == "txbxContent" }) {
-            return Text(try cellText(box, block: block, story: story))
+    func applyCommentMarkup(_ node: WordElement, block: String?, story: Story) {
+        guard let id = node["id"] else { return }
+        if let block { annotations.anchor(id, kind: .comments, block: block) }
+        if node.name == "commentRangeStart" { story.activeComments.insert(id) }
+        if node.name == "commentRangeEnd" { story.activeComments.remove(id) }
+    }
+
+    func commentsInsideRemoved(_ node: WordElement, block: String?, story: Story) {
+        for child in node.children where child.isWord {
+            if ["commentRangeStart", "commentRangeEnd", "commentReference"].contains(child.name) {
+                applyCommentMarkup(child, block: block, story: story)
+            } else {
+                commentsInsideRemoved(child, block: block, story: story)
+            }
         }
+    }
+
+    private func drawing(_ node: WordElement, block: String, story: Story) throws -> Text {
+        var boxes: [String] = []
+        try node.forEachDescendant(where: { $0.isWord && $0.name == "txbxContent" }) {
+            boxes.append(try cellText($0, block: block, story: story))
+        }
+        if !boxes.isEmpty { return Text(boxes.joined(separator: "\n")) }
         if node.name == "object" { return Text(unsupported("embedded object")) }
         if let data = node.firstDescendant(where: { $0.name == "graphicData" })?.attributes["uri"] {
             if data.hasSuffix("/chart") { return Text(unsupported("chart")) }
             if data.hasSuffix("/diagram") { return Text(unsupported("SmartArt")) }
             if !data.hasSuffix("/picture") { return Text(unsupported("drawing")) }
         }
-        let properties = node.firstDescendant { ["docPr", "cNvPr", "imagedata"].contains($0.name) }?.attributes
-        let alt = (properties?["descr"] ?? properties?["title"] ?? properties?["o:title"] ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if node.name == "pict", properties == nil { return Text(unsupported("legacy drawing")) }
+        func altText(_ properties: WordElement) -> String? {
+            ["descr", "title", "o:title"].lazy.compactMap {
+                properties.attributes[$0]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            }.first { !$0.isEmpty }
+        }
+        let labels = ["docPr", "cNvPr", "imagedata"]
+        let described = node.firstDescendant { labels.contains($0.name) && altText($0) != nil }
+        let alt = described.flatMap(altText) ?? ""
+        if node.name == "pict", described == nil, node.firstDescendant(where: { labels.contains($0.name) }) == nil {
+            return Text(unsupported("legacy drawing"))
+        }
         let slot = builder.reserve(.image)
         let id = builder.id(at: slot)
         let description = alt.isEmpty ? "[Image \(id)]" : "[Image \(id): \(alt)]"
@@ -111,6 +138,6 @@ extension WordDocumentReader {
 
     static func enabled(_ element: WordElement?) -> Bool {
         guard let element else { return false }
-        return !["false", "off", "0"].contains(element.val ?? "1")
+        return WordElement.onOff(element.val ?? "1")
     }
 }

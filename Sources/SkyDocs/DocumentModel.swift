@@ -102,7 +102,7 @@ public struct DocumentModel: Sendable {
     /// 到下一个同级或上级标题为止，包含子章节。
     public func section(at index: Int) -> Range<Int> {
         guard let level = blocks[index].level else { return index..<(index + 1) }
-        let end = blocks[(index + 1)...].firstIndex { ($0.level ?? Int.max) <= level } ?? blocks.count
+        let end = blocks[(index + 1)...].firstIndex { ($0.level ?? Int.max) <= level || $0.kind == .header || $0.kind == .footer } ?? blocks.count
         return index..<end
     }
 }
@@ -119,6 +119,8 @@ public struct DocumentBuilder {
         slots.append(("\(kind.prefix)\(counts[kind.prefix, default: 0])", kind, nil))
         return slots.count - 1
     }
+
+    public var count: Int { slots.count }
 
     public func id(at slot: Int) -> String { slots[slot].id }
 

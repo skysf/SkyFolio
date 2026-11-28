@@ -127,7 +127,7 @@ struct DocumentLibrary: View {
 private struct MobileDocument: Sendable {
     enum Content: Sendable {
         case markdown(MarkdownDocumentContent)
-        case word(DocumentModel)
+        case word
     }
 
     let access: DocumentFileAccess
@@ -138,7 +138,8 @@ private struct MobileDocument: Sendable {
             let content: Content
             if kind == .word {
                 let bytes = try access.read { try DocumentBytes.read($0, limit: DocxReader.byteLimit) }
-                content = .word(try DocxReader.read(bytes))
+                _ = try DocxReader.read(bytes)
+                content = .word
             } else {
                 let bytes = try access.read { try DocumentBytes.read($0, limit: MarkdownReader.byteLimit) }
                 content = .markdown(try MarkdownReader.read(bytes))

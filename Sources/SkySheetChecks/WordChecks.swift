@@ -54,12 +54,21 @@ func wordChecks() {
         checkEqual(model.blocks.filter { $0.text.contains("Inspect") || $0.text.contains("Measure") }.map(\.text),
                    ["3. Inspect", "  3.a) Measure", "4. Inspect again"])
         let table = model.blocks.first { $0.id == "t1" }?.table
-        checkEqual(table?.rows, [["Beacon", "", "Depth"], ["", "", "Four"]])
+        checkEqual(table?.rows, [["Beacon", "", "Depth"], ["", "", "Four\n[Unreadable: Word equation]"]])
         checkEqual(table?.headerRows, 1)
         checkEqual(table?.merged, [.init(row: 0, column: 0, rows: 2, columns: 2)])
-        checkEqual(model.annotations.first { $0.kind == .comments }?.anchors, ["b1", "b2"])
+        let comments = model.annotations.filter { $0.kind == .comments }
+        checkEqual(comments.first?.anchors, ["b1", "b2"])
+        checkEqual(comments.last?.anchors, ["b4", "t1"], "a comment ending in the table does not leak into later text")
+        check(model.annotations.contains { $0.kind == .revisions && $0.anchors == ["t1"] && $0.text.contains("Four") },
+              "table row insertion is preserved as a revision")
         checkEqual(model.annotations.first { $0.kind == .endnotes }?.text, "Synthetic endnote.")
-        checkEqual(model.annotations.first { $0.kind == .revisions }?.text, "former")
+        check(model.annotations.contains { $0.kind == .revisions && $0.text == "former" }, "inline deletion")
+        let inserted = model.blocks.first { $0.text == "An inserted paragraph." }
+        let blockRevision = model.annotations.first { $0.kind == .revisions && $0.text == "An inserted paragraph." }
+        checkEqual(blockRevision?.anchors.first, inserted?.id)
+        check(!model.blocks.contains { $0.kind == .paragraph && $0.text.isEmpty }, "revision wrappers add no empty body blocks")
+        check(!model.section(at: 0).contains(where: { model.blocks[$0].kind == .footer }), "section ends before the footer")
         check(model.blocks.contains { $0.markdown.contains("[Estuary](<https://example.invalid/>)") }, "external relationship is read as text")
         check(model.blocks.contains { $0.kind == .footer && $0.text == "Synthetic footer" }, "footer")
         checkEqual(model.unreadable, ["Word equation"])
@@ -102,18 +111,19 @@ private func structuredWordFixture() throws -> Data {
         <d:document xmlns:d="\(word)" xmlns:rel="\(relationships)" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
         <d:body>
         <d:p><d:pPr><d:pStyle d:val="MyHeading"/></d:pPr><d:commentRangeStart d:id="91"/><d:r><d:t>Estuary audit</d:t></d:r></d:p>
-        <d:p><d:pPr><d:numPr><d:ilvl d:val="0"/><d:numId d:val="2"/></d:numPr></d:pPr><d:r><d:t>Inspect</d:t></d:r><d:commentRangeEnd d:id="91"/></d:p>
+        <d:p><d:pPr><d:numPr><d:ilvl d:val="0"/><d:numId d:val="2"/></d:numPr></d:pPr><d:r><d:t>Inspect</d:t></d:r><d:del d:author="A. Reader"><d:commentRangeEnd d:id="91"/></d:del></d:p>
         <d:p><d:pPr><d:numPr><d:ilvl d:val="1"/><d:numId d:val="2"/></d:numPr></d:pPr><d:r><d:t>Measure</d:t></d:r></d:p>
-        <d:p><d:pPr><d:numPr><d:ilvl d:val="0"/><d:numId d:val="2"/></d:numPr></d:pPr><d:r><d:t>Inspect again</d:t></d:r></d:p>
+        <d:p><d:pPr><d:numPr><d:ilvl d:val="0"/><d:numId d:val="2"/></d:numPr></d:pPr><d:commentRangeStart d:id="92"/><d:r><d:t>Inspect again</d:t></d:r></d:p>
         <d:tbl>
         <d:tblGrid><d:gridCol/><d:gridCol/><d:gridCol/></d:tblGrid>
         <d:tr><d:trPr><d:tblHeader/></d:trPr><d:tc><d:tcPr><d:gridSpan d:val="2"/><d:vMerge d:val="restart"/></d:tcPr>
         <d:p><d:r><d:t>Beacon</d:t></d:r></d:p></d:tc><d:tc><d:p><d:r><d:t>Depth</d:t></d:r></d:p></d:tc></d:tr>
-        <d:tr><d:tc><d:tcPr><d:gridSpan d:val="2"/><d:vMerge/></d:tcPr><d:p/></d:tc>
-        <d:tc><d:p><d:r><d:t>Four</d:t></d:r></d:p></d:tc></d:tr>
+        <d:ins d:author="A. Reader"><d:tr><d:tc><d:tcPr><d:gridSpan d:val="2"/><d:vMerge/></d:tcPr><d:p/></d:tc>
+        <d:tc><d:p><d:r><d:t>Four</d:t></d:r></d:p><m:oMathPara/></d:tc></d:tr></d:ins><d:commentRangeEnd d:id="92"/>
         </d:tbl>
         <d:p><d:hyperlink rel:id="web"><d:r><d:t>Estuary</d:t></d:r></d:hyperlink><d:r><d:endnoteReference d:id="5"/></d:r>
         <d:del d:author="A. Reader"><d:r><d:delText>former</d:delText></d:r></d:del><m:oMath><m:r/></m:oMath></d:p>
+        <d:ins d:author="A. Reader"><d:p><d:r><d:t>An inserted paragraph.</d:t></d:r></d:p></d:ins>
         </d:body></d:document>
         """)
     try add("formats/styles.xml", """
@@ -127,7 +137,8 @@ private func structuredWordFixture() throws -> Data {
         </d:abstractNum><d:num d:numId="2"><d:abstractNumId d:val="1"/></d:num></d:numbering>
         """)
     try add("stories/review.xml", """
-        <d:comments xmlns:d="\(word)"><d:comment d:id="91" d:author="A. Reader"><d:p><d:r><d:t>Read both paragraphs.</d:t></d:r></d:p></d:comment></d:comments>
+        <d:comments xmlns:d="\(word)"><d:comment d:id="91" d:author="A. Reader"><d:p><d:r><d:t>Read both paragraphs.</d:t></d:r></d:p></d:comment>
+        <d:comment d:id="92" d:author="A. Reader"><d:p><d:r><d:t>Read the table.</d:t></d:r></d:p></d:comment></d:comments>
         """)
     try add("stories/end.xml", """
         <d:endnotes xmlns:d="\(word)"><d:endnote d:id="5"><d:p><d:r><d:t>Synthetic endnote.</d:t></d:r></d:p></d:endnote></d:endnotes>

@@ -42,6 +42,7 @@ final class AISession {
     @ObservationIgnored private var lastAIRevision: [ObjectIdentifier: Int] = [:]
     /// 撤销栈顶上连着几步是 AI 的（用户一改就从头数）：AI 的 undo 最多撤这么多步，撤不到用户的活。
     @ObservationIgnored private var aiSteps: [ObjectIdentifier: Int] = [:]
+    @ObservationIgnored private var lastCall: ContinuousClock.Instant?
     @ObservationIgnored private var idleTask: Task<Void, Never>?
 
     private init() {}
@@ -53,12 +54,27 @@ final class AISession {
 
     func noteCall(client: String?) {
         if let client, !client.isEmpty { clientName = AIAuthorship.brand(ofClient: client) }
+        let now = ContinuousClock.now
+        // 文档已读标记按调用间隔清空，不动工作簿已完成的一轮和撤销快照。
+        if let lastCall, now - lastCall >= .seconds(Self.roundIdleSeconds) {
+            AIDocumentTools.clearReadMarks()
+        }
+        lastCall = now
         if phase == .working { scheduleRoundEnd() }
     }
 
     /// 要改一个工作簿之前调：没在一轮里就开一轮（上一轮的高亮清掉）；这一轮第一次改这个工作簿就先存一份快照。
     func beginChange(in session: SheetSession) {
-        beginRound()
+        if phase != .working {
+            roundID = UUID()
+            for weak in sessions.values { weak.session?.aiTouched = [:] }
+            snapshots = [:]
+            rounds = [:]
+            sessions = [:]
+            touched = []
+            changeCount = 0
+            phase = .working
+        }
         let key = ObjectIdentifier(session)
         if snapshots[key] == nil {
             snapshots[key] = session.workbook
@@ -66,24 +82,6 @@ final class AISession {
             sessions[key] = WeakSession(session: session)
         }
         scheduleRoundEnd()
-    }
-
-    func beginRead() {
-        beginRound()
-        scheduleRoundEnd()
-    }
-
-    private func beginRound() {
-        guard phase != .working else { return }
-        roundID = UUID()
-        for weak in sessions.values { weak.session?.aiTouched = [:] }
-        AIDocumentTools.clearReadMarks()
-        snapshots = [:]
-        rounds = [:]
-        sessions = [:]
-        touched = []
-        changeCount = 0
-        phase = .working
     }
 
     /// 改完了：记一处，高亮改到的格子（sheet 编号 → 格子），记下这时的改动次数。`revisionBefore` 是改之前的改动次数：

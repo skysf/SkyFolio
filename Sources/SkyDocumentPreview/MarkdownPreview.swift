@@ -1,6 +1,4 @@
 import Foundation
-import ImageIO
-import UniformTypeIdentifiers
 import WebKit
 import SkyDocs
 import SkyMarkdown
@@ -18,6 +16,8 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
     private var sourceURL: URL?
     private var links: [String: String] = [:]
     private var navigation: WKNavigation?
+    private var pageHTML: String?
+    private var restoredWebContent = false
     private var ready = false
     private var readBlocks: Set<String> = []
     private var selected: String?
@@ -37,14 +37,27 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
 
     public func load(_ content: MarkdownDocumentContent, from url: URL) {
         sourceURL = url
-        images.sourceURL = url
-        images.paths = content.images
+        images.reset(source: url, paths: content.images)
         links = content.links
-        ready = false
         selected = nil
         readBlocks = []
         scrollTarget = nil
-        navigation = view.loadHTMLString(Self.page(content.bodyHTML), baseURL: nil)
+        pageHTML = Self.page(content.bodyHTML)
+        restoredWebContent = false
+        loadPage()
+    }
+
+    public func relocate(to url: URL) {
+        sourceURL = url
+        images.relocate(to: url)
+        scrollTarget = selected
+        loadPage()
+    }
+
+    private func loadPage() {
+        guard let pageHTML else { return }
+        ready = false
+        navigation = view.loadHTMLString(pageHTML, baseURL: nil)
     }
 
     public func markRead(_ ids: Set<String>) {
@@ -88,6 +101,15 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
         guard navigation === self.navigation else { return }
         ready = true
         updateMarks()
+        updateImages()
+    }
+
+    public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        ready = false
+        guard !restoredWebContent else { return }
+        restoredWebContent = true
+        scrollTarget = selected
+        loadPage()
     }
 
     public func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -98,8 +120,14 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
             return
         }
         decisionHandler(.cancel)
-        guard action.navigationType == .linkActivated, url.scheme == "skyfolio-link", url.host == "document",
-              let destination = links[url.lastPathComponent], let parsed = URLComponents(string: destination) else { return }
+        guard action.navigationType == .linkActivated, url.host == "document" else { return }
+        let slot = url.lastPathComponent
+        if url.scheme == "skyfolio-image-link", images.request(slot) {
+            updateImages(requested: slot)
+            return
+        }
+        guard url.scheme == "skyfolio-link", let destination = links[slot],
+              let parsed = URLComponents(string: destination, encodingInvalidCharacters: true) else { return }
         if let scheme = parsed.scheme?.lowercased(), ["http", "https"].contains(scheme),
            parsed.host?.isEmpty == false, let external = parsed.url {
             #if os(macOS)
@@ -111,6 +139,20 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
                   DocumentKind(url: relative) == .markdown {
             openDocument(relative)
         }
+    }
+
+    private func updateImages(requested: String? = nil) {
+        view.callAsyncJavaScript("""
+            for (const node of document.querySelectorAll(".local-image")) {
+                const img = node.querySelector("img");
+                if (!img) continue;
+                if (img.complete && img.naturalWidth) img.dataset.ready = "true";
+                if (node.dataset.block === requested && !img.naturalWidth) {
+                    img.addEventListener("load", () => { img.dataset.ready = "true"; }, {once: true});
+                    img.src = img.src.split("?")[0] + "?requested=1";
+                }
+            }
+            """, arguments: ["requested": requested as Any? ?? NSNull()], in: nil, in: .defaultClient, completionHandler: nil)
     }
 
     private func updateMarks() {
@@ -147,7 +189,10 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
         .table-scroll{overflow-x:auto} table{border-collapse:collapse;min-width:min(320px,100%)}
         th,td{border:1px solid var(--muted);padding:6px 10px;min-width:3em}
         th{background:var(--panel)} .align-left{text-align:left} .align-right{text-align:right} .align-center{text-align:center}
-        img{max-width:100%;height:auto} .image-placeholder{background:var(--panel);padding:2px 5px}
+        img{max-width:100%;height:auto} .image-placeholder,[data-image-fallback]{background:var(--panel);padding:2px 5px}
+        .local-image img{display:none}
+        .local-image img[data-ready="true"]{display:inline}
+        .local-image img[data-ready="true"]+[data-image-fallback]{display:none}
         .footnotes{border-top:1px solid var(--muted);margin-top:30px;padding-top:10px;font-size:.93em}
         .note-number{float:inline-start;margin-inline-end:.6em}
         [data-block]{scroll-margin:20px}
@@ -155,36 +200,4 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
         </style></head><body>\(body)</body></html>
         """
     }
-}
-
-private enum PreviewPath {
-    static func resolve(_ value: String, relativeTo document: URL) -> URL? {
-        guard let parsed = URLComponents(string: value), parsed.scheme == nil, parsed.host == nil,
-              !parsed.path.isEmpty, !parsed.path.hasPrefix("/"), !parsed.path.contains("\0") else { return nil }
-        return document.deletingLastPathComponent().appendingPathComponent(parsed.path).standardizedFileURL
-    }
-}
-
-@MainActor
-private final class PreviewImages: NSObject, WKURLSchemeHandler {
-    var sourceURL: URL?
-    var paths: [String: String] = [:]
-
-    func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
-        guard let request = task.request.url, request.host == "local", let sourceURL,
-              let value = paths[request.lastPathComponent], let url = PreviewPath.resolve(value, relativeTo: sourceURL),
-              let bytes = try? DocumentBytes.read(url.resolvingSymlinksInPath(), limit: 8 * 1024 * 1024),
-              let image = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let identifier = CGImageSourceGetType(image), let type = UTType(identifier as String),
-              [UTType.png, .jpeg, .gif, .webP, .heic, .tiff, .bmp].contains(type),
-              let mime = type.preferredMIMEType else {
-            task.didFailWithError(URLError(.resourceUnavailable))
-            return
-        }
-        task.didReceive(URLResponse(url: request, mimeType: mime, expectedContentLength: bytes.count, textEncodingName: nil))
-        task.didReceive(bytes)
-        task.didFinish()
-    }
-
-    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
 }

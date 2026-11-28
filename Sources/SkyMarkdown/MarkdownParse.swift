@@ -229,12 +229,17 @@ final class MarkdownParse {
             }
             let id = builder.id(at: slot)
             let alt = MarkdownHTML.escape(frame.text)
-            let url = URLComponents(string: frame.image ?? "")
+            let destination = frame.image ?? ""
+            let url = URLComponents(string: destination, encodingInvalidCharacters: true)
+            let insideLink = stack.contains { $0.tag == "a" }
             if url?.scheme == nil, url?.host == nil, url?.path.isEmpty == false, url?.path.hasPrefix("/") == false {
-                html = "<img\(attributes) src=\"skyfolio-image://local/\(id)\" alt=\"\(alt)\">"
-            } else if let scheme = url?.scheme?.lowercased(), ["http", "https"].contains(scheme), url?.host != nil {
+                let label = alt.isEmpty ? MarkdownHTML.escape(String(localized: "Show local image")) : alt
+                let fallback = insideLink ? "<span data-image-fallback>\(label)</span>"
+                    : "<a data-image-fallback href=\"skyfolio-image-link://document/\(id)\">\(label)</a>"
+                html = "<span\(attributes) class=\"local-image\"><img src=\"skyfolio-image://local/\(id)\" alt=\"\(alt)\">\(fallback)</span>"
+            } else if let scheme = url?.scheme?.lowercased(), ["http", "https"].contains(scheme), url?.host != nil, !insideLink {
                 let label = frame.text.isEmpty ? String(localized: "Open remote image") : frame.text
-                html = "<a\(attributes) class=\"image-placeholder\" href=\"\(MarkdownHTML.escape(linkURL(frame.image!)))\">\(MarkdownHTML.escape(label))</a>"
+                html = "<a\(attributes) class=\"image-placeholder\" href=\"\(MarkdownHTML.escape(linkURL(destination)))\">\(MarkdownHTML.escape(label))</a>"
             } else {
                 html = "<span\(attributes) class=\"image-placeholder\">\(alt)</span>"
             }
