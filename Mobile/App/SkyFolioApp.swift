@@ -186,7 +186,8 @@ private struct WordSystemPreview: UIViewControllerRepresentable {
         func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {
             access.url as NSURL
         }
-        func previewController(_ controller: QLPreviewController, editingModeFor previewItem: any QLPreviewItem) -> QLPreviewItemEditingMode {
+        nonisolated func previewController(_ controller: QLPreviewController,
+                                          editingModeFor previewItem: any QLPreviewItem) -> QLPreviewItemEditingMode {
             .disabled
         }
     }
