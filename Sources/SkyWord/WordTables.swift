@@ -78,7 +78,11 @@ extension WordDocumentReader {
         var lines: [String] = []
         var pending: Text?
         for child in container.children {
-            if WordNamespaces.math.contains(child.namespace) { lines.append(unsupported("Word equation")) }
+            if WordNamespaces.math.contains(child.namespace) {
+                if let previous = pending { lines.append(previous.plain); pending = nil }
+                lines.append(unsupported("Word equation"))
+                continue
+            }
             guard child.isWord else { continue }
             if child.name == "p" {
                 let paragraph = try paragraphContent(child, properties: paragraphProperties(child), initial: pending,

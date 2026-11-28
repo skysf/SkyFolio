@@ -59,11 +59,15 @@ public enum DocumentBytes {
     public static func read(_ url: URL, limit: Int) throws -> Data {
         guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
         // 检查实际打开的描述符，软链接可以正常打开，管道和设备不会让读操作卡住。
-        let descriptor = url.withUnsafeFileSystemRepresentation { path in
-            path.map { open($0, O_RDONLY | O_NONBLOCK | O_CLOEXEC) } ?? -1
+        let opened = url.withUnsafeFileSystemRepresentation { path -> (descriptor: Int32, error: Int32)? in
+            guard let path else { return nil }
+            let descriptor = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+            return (descriptor, descriptor < 0 ? errno : 0)
         }
+        guard let opened else { throw CocoaError(.fileReadUnsupportedScheme, userInfo: [NSURLErrorKey: url]) }
+        let descriptor = opened.descriptor
         guard descriptor >= 0 else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSURLErrorKey: url])
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(opened.error), userInfo: [NSURLErrorKey: url])
         }
         let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         defer { try? file.close() }
