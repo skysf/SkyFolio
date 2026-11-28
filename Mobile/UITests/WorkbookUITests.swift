@@ -1,4 +1,5 @@
 import XCTest
+import Vision
 
 final class WorkbookUITests: XCTestCase {
     @MainActor private func browseToLocalFiles(in app: XCUIApplication) -> XCUIElement {
@@ -173,7 +174,7 @@ final class ReaderUITests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), original)
     }
 
-    @MainActor func testOpenWordFixtures() {
+    @MainActor func testOpenWordFixtures() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
@@ -186,12 +187,33 @@ final class ReaderUITests: XCTestCase {
             XCTAssertTrue(close.waitForExistence(timeout: 25), app.debugDescription)
             XCTAssertTrue(app.navigationBars[file].exists || app.staticTexts[file].exists, app.debugDescription)
             if name == "WordTable" {
-                let screenshot = XCTAttachment(screenshot: app.screenshot())
+                let screenshot = XCTAttachment(screenshot: try renderedWordTable(in: app))
                 screenshot.name = "SkyFolio Word system preview"
                 screenshot.lifetime = .keepAlways
                 add(screenshot)
             }
             close.tap()
         }
+    }
+
+    @MainActor private func renderedWordTable(in app: XCUIApplication) throws -> XCUIScreenshot {
+        // 系统预览异步生成正文。只看到标题栏时截图会得到白页，所以等能读到样例的表格文字。
+        let deadline = Date().addingTimeInterval(25)
+        var shot = app.screenshot()
+        var text = ""
+        repeat {
+            if let image = shot.image.cgImage {
+                let request = VNRecognizeTextRequest()
+                try VNImageRequestHandler(cgImage: image).perform([request])
+                text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+                if text.localizedCaseInsensitiveContains("Top left") || text.localizedCaseInsensitiveContains("Bottom right") {
+                    return shot
+                }
+            }
+            Thread.sleep(forTimeInterval: 0.4)
+            shot = app.screenshot()
+        } while Date() < deadline
+        XCTFail("Quick Look did not render the Word table. Recognized text: \(text)")
+        return shot
     }
 }
