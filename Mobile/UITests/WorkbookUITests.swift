@@ -144,3 +144,18 @@ final class WorkbookUITests: XCTestCase {
         XCTAssertTrue((b1.value as? String ?? "").isEmpty)
     }
 }
+
+final class ReaderUITests: XCTestCase {
+    @MainActor func testOpenMarkdownFixtures() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        for (file, heading) in [("Preview.md", "Harbor Ledger"), ("FieldNotes.markdown", "Field Notes")] {
+            app.buttons["file-\(file)"].tap()
+            let preview = app.webViews.firstMatch
+            XCTAssertTrue(preview.staticTexts[heading].firstMatch.waitForExistence(timeout: 25), app.debugDescription)
+            app.buttons["close-document"].tap()
+        }
+        XCTAssertTrue(app.buttons["file-Arithmetic.xlsx"].exists)
+    }
+}

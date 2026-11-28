@@ -58,16 +58,7 @@ final class AISession {
 
     /// 要改一个工作簿之前调：没在一轮里就开一轮（上一轮的高亮清掉）；这一轮第一次改这个工作簿就先存一份快照。
     func beginChange(in session: SheetSession) {
-        if phase != .working {
-            roundID = UUID()
-            for case let weak in sessions.values { weak.session?.aiTouched = [:] }
-            snapshots = [:]
-            rounds = [:]
-            sessions = [:]
-            touched = []
-            changeCount = 0
-            phase = .working
-        }
+        beginRound()
         let key = ObjectIdentifier(session)
         if snapshots[key] == nil {
             snapshots[key] = session.workbook
@@ -75,6 +66,24 @@ final class AISession {
             sessions[key] = WeakSession(session: session)
         }
         scheduleRoundEnd()
+    }
+
+    func beginRead() {
+        beginRound()
+        scheduleRoundEnd()
+    }
+
+    private func beginRound() {
+        guard phase != .working else { return }
+        roundID = UUID()
+        for weak in sessions.values { weak.session?.aiTouched = [:] }
+        AIDocumentTools.clearReadMarks()
+        snapshots = [:]
+        rounds = [:]
+        sessions = [:]
+        touched = []
+        changeCount = 0
+        phase = .working
     }
 
     /// 改完了：记一处，高亮改到的格子（sheet 编号 → 格子），记下这时的改动次数。`revisionBefore` 是改之前的改动次数：

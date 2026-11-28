@@ -1,4 +1,5 @@
 import AppKit
+import SkyDocs
 import SkySheetCore
 import SkySheetFiles
 import SkySheetMCPKit
@@ -7,14 +8,21 @@ import SkySheetMCPKit
 
 @MainActor
 enum AIWorkbookTools {
-    static func status() -> AIToolResult {
+    static func status() async -> AIToolResult {
         let documents = AIWorkbooks.open
         let info = app
         // 旧客户端按 skysheet 取版本，新客户端使用与文稿类型无关的 app 键。
         var result: [String: JSONValue] = ["app": info, "skysheet": info, "workbooks": []]
-        if documents.isEmpty {
-            result["next_step"] = "No workbook is open. Ask the user which file to use, then call open_file."
-        } else {
+        let currentDocument = AIDocumentTools.current
+        var readers: [JSONValue] = []
+        for document in AIDocumentTools.open {
+            readers.append(.object(await AIDocumentTools.summary(document, current: document === currentDocument)))
+        }
+        result["documents"] = .array(readers)
+        if documents.isEmpty, readers.isEmpty {
+            result["next_step"] = "No file is open. Ask the user which file to use, then call open_file."
+        }
+        if !documents.isEmpty {
             let current = try? AIWorkbooks.context(AIToolArguments([:])).document
             result["workbooks"] = .array(documents.map { summary($0, current: $0 === current) })
         }
@@ -76,10 +84,14 @@ enum AIWorkbookTools {
         let path = try arguments.requiredString("path")
         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
         guard FileManager.default.fileExists(atPath: url.path) else { throw AIToolError("There is no file at \(url.path).") }
-        guard ["xlsx", "csv", "tsv", "txt"].contains(url.pathExtension.lowercased()) else {
-            throw AIToolError("SkyFolio opens .xlsx, .csv and .tsv files; \(url.lastPathComponent) is not one of them.")
+        guard DocumentKind(url: url) != nil || url.pathExtension.lowercased() == "txt" else {
+            throw AIToolError("SkyFolio opens .xlsx, .csv, .tsv, .md and .markdown files.")
         }
         let (opened, _) = try await NSDocumentController.shared.openDocument(withContentsOf: url, display: true)
+        if let document = opened as? ReadOnlyDocument {
+            AIDocumentTools.makeCurrent(document)
+            return .ok(.object(await AIDocumentTools.summary(document, current: true, withPosition: false)))
+        }
         guard let document = opened as? WorkbookDocument else { throw AIToolError("SkyFolio could not open that file.") }
         AIWorkbooks.makeCurrent(document)
         return .ok(summary(document, current: true))

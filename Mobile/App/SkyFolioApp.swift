@@ -1,16 +1,20 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import SkyFolioTheme
-import SkySheetFiles
+import SkyDocs
+import SkyMarkdown
+import SkyDocumentPreview
+import WebKit
 
 @main
 struct SkyFolioApp: App {
-    var body: some Scene { WindowGroup { WorkbookLibrary().tint(FolioTheme.accent.color) } }
+    var body: some Scene { WindowGroup { DocumentLibrary().tint(FolioTheme.accent.color) } }
 }
 
-struct WorkbookLibrary: View {
+struct DocumentLibrary: View {
     @Environment(\.scenePhase) private var phase
     @State private var book: MobileWorkbook?
+    @State private var document: MobileDocument?
     @State private var localFiles: [URL] = []
     @State private var picker = false
     @State private var opening: UUID?
@@ -24,16 +28,18 @@ struct WorkbookLibrary: View {
                         if book.finish() { self.book = nil; refresh() }
                     }, openDocument: { open($0, replacingEditor: true) })
                     .id(ObjectIdentifier(book))
+                } else if let document {
+                    documentPreview(document).id(ObjectIdentifier(document.access))
                 } else {
                     List {
                         Button { picker = true } label: {
-                            Label(String(localized: "Open Workbook…"), systemImage: "folder")
+                            Label(String(localized: "Open File…"), systemImage: "folder")
                         }.accessibilityIdentifier("open-workbook")
                         if !localFiles.isEmpty {
                             Section(String(localized: "On This Device")) {
                                 ForEach(localFiles, id: \.self) { url in
                                     Button { open(url) } label: {
-                                        Label(url.lastPathComponent, systemImage: "tablecells")
+                                        Label(url.lastPathComponent, systemImage: DocumentKind(url: url)?.isWorkbook == true ? "tablecells" : "doc.text")
                                     }.accessibilityIdentifier("file-\(url.lastPathComponent)")
                                 }
                             }
@@ -58,39 +64,80 @@ struct WorkbookLibrary: View {
         .onOpenURL { url in if url.isFileURL { open(url) } }
         .onChange(of: phase) { _, next in
             if next == .background { book?.finishInBackground() }
-            if next == .active, book == nil { refresh() }
+            if next == .active, book == nil, document == nil { refresh() }
         }
-        .alert(String(localized: "Couldn't Open Workbook"), isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+        .alert(String(localized: "Couldn't Open File"), isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button(String(localized: "OK")) {}
         } message: { Text(problem ?? "") }
+    }
+
+    private func documentPreview(_ document: MobileDocument) -> some View {
+        MarkdownWebView(document: document, open: { open($0) })
+            .accessibilityIdentifier("markdown-preview")
+            .navigationTitle(document.access.url.lastPathComponent)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Close")) { self.document = nil; refresh() }
+                        .accessibilityIdentifier("close-document")
+                }
+            }
     }
 
     private func refresh() {
         localFiles = ((try? FileManager.default.contentsOfDirectory(at: .documentsDirectory, includingPropertiesForKeys: nil,
                                                                      options: [.skipsHiddenFiles])) ?? [])
-            .filter(Self.supports)
+            .filter { DocumentKind(url: $0) != nil }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
 
-    private static func supports(_ url: URL) -> Bool {
-        ["xlsx", "csv", "tsv"].contains(url.pathExtension.lowercased())
-    }
-
     private func open(_ url: URL, replacingEditor: Bool = false) {
-        guard Self.supports(url) else {
-            problem = String(localized: "Choose an Excel (.xlsx), CSV or TSV workbook.")
+        guard let kind = DocumentKind(url: url) else {
+            problem = String(localized: "Choose an Excel (.xlsx), CSV, TSV or Markdown file.")
             return
         }
         guard replacingEditor || book?.finish() != false else { return }
         let request = UUID()
-        let access = WorkbookFileAccess(url)
+        let access = DocumentFileAccess(url)
         opening = request
         Task {
             defer { if opening == request { opening = nil } }
             do {
-                let loaded = try await MobileWorkbook.open(access)
-                if opening == request { book = loaded }
+                if kind.isWorkbook {
+                    let loaded = try await MobileWorkbook.open(access)
+                    if opening == request { book = loaded; document = nil }
+                } else {
+                    let loaded = try await MobileDocument.open(access)
+                    if opening == request { document = loaded; book = nil }
+                }
             } catch { if opening == request { problem = error.localizedDescription } }
         }
     }
+}
+
+private struct MobileDocument: Sendable {
+    let access: DocumentFileAccess
+    let markdown: MarkdownDocumentContent
+
+    static func open(_ access: DocumentFileAccess) async throws -> MobileDocument {
+        try await Task.detached(priority: .userInitiated) {
+            let bytes = try access.read { try DocumentBytes.read($0, limit: MarkdownReader.byteLimit) }
+            return MobileDocument(access: access, markdown: try MarkdownReader.read(bytes))
+        }.value
+    }
+}
+
+private struct MarkdownWebView: UIViewRepresentable {
+    let document: MobileDocument
+    let open: (URL) -> Void
+
+    func makeCoordinator() -> MarkdownPreview { MarkdownPreview(openDocument: open) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let preview = context.coordinator
+        preview.load(document.markdown, from: document.access.url)
+        return preview.view
+    }
+
+    func updateUIView(_ view: WKWebView, context: Context) {}
 }

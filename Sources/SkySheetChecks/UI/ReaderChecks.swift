@@ -1,0 +1,111 @@
+import AppKit
+import SkyDocs
+import SkySheetFiles
+import SkySheetMCPKit
+import WebKit
+
+@MainActor
+func readerChecks() async {
+    Checks.currentGroup = "reader: opening, MCP and WebKit"
+    do {
+        let directory = try makeTemporaryDirectory()
+        let fixtures = ["Preview.md", "FieldNotes.markdown", "Signal.png"]
+        for name in fixtures {
+            try FileManager.default.copyItem(at: fixtureURL("Documents/" + name), to: directory.appendingPathComponent(name))
+        }
+        func tool(_ tool: MCPToolName, _ arguments: JSONValue = [:], error: Bool = false) async -> JSONValue {
+            let result = await AIToolRouter.shared.handle(.init(tool: tool.rawValue, arguments: arguments, client: "check"))
+            let text = result["content"]?.arrayValue?.first?["text"]?.stringValue ?? ""
+            checkEqual(result["isError"]?.boolValue, error, "\(tool) returned \(text)")
+            if error { return .string(text) }
+            return (try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))) ?? .null
+        }
+        let url = directory.appendingPathComponent(fixtures[0])
+        let notesURL = directory.appendingPathComponent(fixtures[1])
+        let original = try Data(contentsOf: url)
+        let opened = await tool(.openFile, ["path": .string(url.path)])
+        checkEqual(opened["kind"]?.stringValue, "md")
+        checkEqual(opened["editable"]?.boolValue, false)
+        guard let document = AIDocumentTools.current, let preview = document.markdownPreview else {
+            fail("The normal file entry did not create the Markdown window")
+            return
+        }
+        defer { document.close() }
+        let end = ContinuousClock.now + .seconds(12)
+        while await preview.position() == nil, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(40)) }
+        let position = await preview.position()
+        check(position?.block != nil, "app script gets the block with content JavaScript disabled")
+        check(!preview.view.configuration.defaultWebpagePreferences.allowsContentJavaScript, "document scripts disabled")
+        let outline = await tool(.describeDocument)
+        checkEqual(outline["outline"]?.arrayValue?.first?["title"]?.stringValue, "Harbor Ledger")
+        let section = await tool(.readDocument, ["section": "Tide Log"])
+        check(section["blocks"]?.arrayValue?.contains { $0["id"]?.stringValue == "t1" } == true, "section contains its table")
+        let table = await tool(.readDocument, ["table": "t1"])
+        checkEqual(table["rows"]?.arrayValue?[1].arrayValue?.first?.stringValue, "Beacon")
+        let notes = await tool(.readDocument, ["section": "Harbor Ledger", "include": ["footnotes"]])
+        checkEqual(notes["annotations"]?.arrayValue?.first?["text"]?.stringValue, "Synthetic signal notes.")
+        let found = await tool(.findInDocument, ["query": "eastern pier"])
+        checkEqual(found["matches"]?.arrayValue?.count, 1)
+        check(document.readBlocks.contains("t1"), "the AI round marks read blocks")
+        _ = await tool(.show, ["block": "t1"])
+        let marked = try await preview.view.callAsyncJavaScript("""
+            return Array.from(document.querySelectorAll(".ai-selected.ai-read")).map(e => e.dataset.block);
+            """, arguments: [:], in: nil, contentWorld: .defaultClient) as? [String]
+        checkEqual(marked, ["t1"], "show selects the rendered block")
+        for selector in [#selector(NSDocument.save(_:)), #selector(NSDocument.saveAs(_:)), #selector(NSDocument.revertToSaved(_:))] {
+            let item = NSMenuItem(title: "", action: selector, keyEquivalent: "")
+            check(!document.validateUserInterfaceItem(item), "read-only menu item \(selector)")
+        }
+        _ = await tool(.writeCells, ["document": .string(url.path)], error: true)
+        checkEqual(try Data(contentsOf: url), original, "open, read, search, show and refused write leave the original intact")
+
+        let notesBytes = try Data(contentsOf: notesURL)
+        let openedNotes = await tool(.openFile, ["path": .string(notesURL.path)])
+        checkEqual(openedNotes["title"]?.stringValue, "Field Notes")
+        if let notes = AIDocumentTools.current, let localPreview = notes.markdownPreview {
+            let end = ContinuousClock.now + .seconds(12)
+            while await localPreview.position() == nil, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(40)) }
+            let width = try await localPreview.view.callAsyncJavaScript("""
+                return document.querySelector("img")?.naturalWidth;
+                """, arguments: [:], in: nil, contentWorld: .defaultClient) as? Int
+            checkEqual(width, 24, "local raster image loaded through the private scheme")
+            notes.close()
+        }
+        checkEqual(try Data(contentsOf: notesURL), notesBytes, "UTF-16 .markdown bytes unchanged")
+
+        let bookURL = directory.appendingPathComponent("Workbook.xlsx")
+        try FileManager.default.copyItem(at: fixtureURL("IronCalc/arithmetic.xlsx"), to: bookURL)
+        let bookBytes = try Data(contentsOf: bookURL)
+        _ = await tool(.openFile, ["path": .string(bookURL.path)])
+        check(AIWorkbooks.open.contains { $0.fileURL == bookURL }, "same entry opens a workbook")
+        let status = await tool(.getStatus)
+        checkEqual(status["workbooks"]?.arrayValue?.first?["kind"]?.stringValue, "xlsx")
+        checkEqual(status["documents"]?.arrayValue?.first?["kind"]?.stringValue, "md")
+        _ = await tool(.show, ["sheet": "Sheet1", "range": "B2"])
+        checkEqual(try Data(contentsOf: bookURL), bookBytes, "opening and showing a workbook leaves it intact")
+        AIWorkbooks.open.forEach { $0.close() }
+
+        let backup = BackupStore(root: directory.appendingPathComponent("Backups"))
+        try Data("# Reloaded".utf8).write(to: url)
+        try document.reload(from: url, backups: backup)
+        checkEqual(document.snapshot?.model.title, "Reloaded")
+        guard let saved = backup.backups(of: url).first else { fail("missing previous content backup"); return }
+        checkEqual(try Data(contentsOf: saved), original, "reload backs up the exact previous bytes")
+        let reloaded = await tool(.describeDocument)
+        check(reloaded["notice"]?.stringValue?.contains("block ids") == true, "warns the caller that ids may have changed")
+
+        let longURL = directory.appendingPathComponent("Long.md")
+        let longBody = String(repeating: "复", count: 21_000)
+        try Data(longBody.utf8).write(to: longURL)
+        _ = await tool(.openFile, ["path": .string(longURL.path)])
+        let first = await tool(.readDocument)
+        let next = await tool(.readDocument, ["next": first["next"] ?? .null])
+        let joined = (first["blocks"]?.arrayValue?.first?["text"]?.stringValue ?? "")
+            + (next["blocks"]?.arrayValue?.first?["text"]?.stringValue ?? "")
+        checkEqual(joined.count, longBody.count, "a long block can be read across pages without losing text")
+        check(joined == longBody, "continuation preserves Unicode text")
+        AIDocumentTools.current?.close()
+    } catch {
+        fail("unexpected error: \(error)")
+    }
+}

@@ -11,21 +11,22 @@ enum MCPReadTools {
                 .getStatus, title: "Get status",
                 description: """
                     Gives the version and build date of the SkyFolio running on this Mac (answer questions about them \
-                    from here, not the web), and lists the workbooks open in it. For each: path, whether it has \
+                    from here), and lists open workbooks and documents. For each workbook: path, whether it has \
                     unsaved changes, and its sheets with their role (original data, read-only to you, or an AI sheet \
                     you may edit, with who wrote it) and used range; plus the sheet the user is looking at and their \
                     selection ("this block" or "these numbers" usually means the selection). Call it first. If nothing \
-                    is open, ask the user which file to use, then call open_file.
+                    is open, ask the user which file to use, then call open_file. The separate documents array gives \
+                    titles, file types and read-only preview positions.
                     """,
                 readOnly: true)
         case .openFile:
             return MCPToolDefinition(
                 .openFile, title: "Open file",
                 description: """
-                    Opens an .xlsx, .csv or .tsv file in SkyFolio and makes it the current workbook. A window appears \
+                    Opens .xlsx, .csv, .tsv, .md or .markdown in SkyFolio and makes it current for its file type. A window appears \
                     but SkyFolio does not take keyboard focus. Only open paths the user gave you or tools returned. \
                     Opening a file that is already open just makes it current. Returns the same summary as get_status \
-                    for that workbook.
+                    for that file.
                     """,
                 input: MCPSchema.object(["path": MCPSchema.string("Absolute path, or starting with ~.")],
                                         required: ["path"]))
@@ -117,13 +118,16 @@ enum MCPReadTools {
                 description: """
                     Points the user at something: switches the window to the sheet, selects the range, and brings \
                     that window to the front without taking keyboard focus from the app the user is typing in. \
+                    For Markdown, pass document or block to bring the preview forward and scroll to that block. \
                     Changes no data. Use it at the end to show your results.
                     """,
                 input: MCPSchema.object([
                     "sheet": MCPSchema.sheet,
                     "range": MCPSchema.string("Optional A1 range to select."),
                     "workbook": MCPSchema.workbook,
-                ], required: ["sheet"]),
+                    "document": MCPDocumentTools.document,
+                    "block": MCPSchema.string("Document block id, e.g. b12, t2 or f1."),
+                ]),
                 readOnly: true)
         case .saveCopy:
             return MCPToolDefinition(

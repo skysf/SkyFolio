@@ -1,0 +1,220 @@
+import AppKit
+import SkyDocs
+import SkySheetMCPKit
+
+@MainActor
+enum AIDocumentTools {
+    private static weak var lastUsed: ReadOnlyDocument?
+    static var open: [ReadOnlyDocument] {
+        NSDocumentController.shared.documents.compactMap { $0 as? ReadOnlyDocument }.filter { $0.snapshot != nil }
+    }
+
+    static var current: ReadOnlyDocument? {
+        let documents = open
+        if let lastUsed, documents.contains(where: { $0 === lastUsed }) { return lastUsed }
+        if let front = NSDocumentController.shared.currentDocument as? ReadOnlyDocument,
+           documents.contains(where: { $0 === front }) { return front }
+        return documents.count == 1 ? documents[0] : nil
+    }
+
+    static func label(_ document: ReadOnlyDocument) -> String {
+        document.fileURL?.lastPathComponent ?? document.displayName ?? "Untitled"
+    }
+
+    static func makeCurrent(_ document: ReadOnlyDocument) { lastUsed = document }
+
+    private static func resolve(_ arguments: AIToolArguments) throws -> ReadOnlyDocument {
+        let documents = open
+        guard !documents.isEmpty else { throw AIToolError("No document is open. Use open_file with a path the user provided.") }
+        if let name = try arguments.string("document"), !name.isEmpty {
+            let path = (name as NSString).expandingTildeInPath
+            let matches = documents.filter { document in
+                if path.hasPrefix("/") {
+                    return document.fileURL?.standardizedFileURL == URL(fileURLWithPath: path).standardizedFileURL
+                }
+                return label(document).caseInsensitiveCompare(name) == .orderedSame
+            }
+            guard let document = matches.first, matches.count == 1 else {
+                throw AIToolError(matches.isEmpty ? "No open document matches \(name). See get_status."
+                                  : "Several open documents match \(name). Pass the full path.")
+            }
+            return document
+        }
+        guard let current else { throw AIToolError("Several documents are open. Pass a name or path from get_status.") }
+        return current
+    }
+
+    static func clearReadMarks() { open.forEach { $0.readBlocks = [] } }
+
+    static func summary(_ document: ReadOnlyDocument, current: Bool, withPosition: Bool = true) async -> [String: JSONValue] {
+        let position = withPosition ? await document.markdownPreview?.position() : nil
+        let model = document.snapshot?.model
+        let selection: JSONValue
+        if let position, !position.selectedText.isEmpty {
+            selection = [
+                "blocks": .array(position.selectedBlocks.map(JSONValue.string)),
+                "text": .string(position.selectedText)
+            ]
+        } else {
+            selection = .null
+        }
+        return [
+            "document": .string(label(document)),
+            "path": document.fileURL.map { .string($0.path) } ?? .null,
+            "kind": .string(document.kind.rawValue),
+            "current": .bool(current),
+            "editable": false,
+            "unsaved_changes": false,
+            "title": .string(model?.title ?? label(document)),
+            "blocks": .number(Double(model?.blocks.count ?? 0)),
+            "tables": .number(Double(model?.blocks.count(where: { $0.table != nil }) ?? 0)),
+            "unreadable": .number(Double(model?.unreadable.count ?? 0)),
+            "user_is_on": position?.block.map(JSONValue.string) ?? .null,
+            "selection": selection,
+            "reloaded_at": document.reloadedAt.map { .string($0.ISO8601Format()) } ?? .null,
+            "reload_error": document.reloadError.map(JSONValue.string) ?? .null
+        ]
+    }
+
+    static func describe(_ arguments: AIToolArguments) async throws -> AIToolResult {
+        let document = try resolve(arguments)
+        makeCurrent(document)
+        var result = await summary(document, current: true)
+        guard let model = document.snapshot?.model else { return .ok(.object(result)) }
+        var tables: [JSONValue] = [], headings: [JSONValue] = []
+        var parents: [(id: String, level: Int)] = []
+        for block in model.blocks {
+            if let level = block.level {
+                while let parent = parents.last, parent.level >= level { parents.removeLast() }
+                if headings.count < 500 {
+                    headings.append([
+                        "block": .string(block.id), "title": .string(String(block.text.prefix(250))),
+                        "level": .number(Double(level)), "parent": parents.last.map { .string($0.id) } ?? .null,
+                        "line": block.lines.map { .number(Double($0.lowerBound)) } ?? .null
+                    ])
+                }
+                parents.append((block.id, level))
+            }
+            if let table = block.table, tables.count < 500 {
+                tables.append([
+                    "table": .string(block.id), "rows": .number(Double(table.rows.count)),
+                    "columns": .number(Double(table.columns)), "section": parents.last.map { .string($0.id) } ?? .null
+                ])
+            }
+        }
+        result["outline"] = .array(headings)
+        result["table_list"] = .array(tables)
+        result["outline_truncated"] = .bool(model.blocks.count(where: { $0.level != nil }) > headings.count)
+        result["tables_truncated"] = .bool(model.blocks.count(where: { $0.table != nil }) > tables.count)
+        result["images"] = .number(Double(model.blocks.count(where: { $0.kind == .image })))
+        for kind in DocumentAnnotation.Kind.allCases {
+            result[kind.rawValue] = .number(Double(model.annotations.count(where: { $0.kind == kind })))
+        }
+        result["unreadable_types"] = .array(model.unreadable.map(JSONValue.string))
+        addReloadNotice(document, to: &result)
+        return .ok(.object(result))
+    }
+
+    static func read(_ arguments: AIToolArguments) throws -> AIToolResult {
+        let document = try resolve(arguments)
+        guard let model = document.snapshot?.model else { throw AIToolError("This document is still opening.") }
+        var result: [String: JSONValue] = ["document": .string(label(document))]
+        let includes = try arguments.stringArray("include") ?? []
+        guard let kinds = try? Set(includes.map({ name in
+            guard let kind = DocumentAnnotation.Kind(rawValue: name) else { throw AIToolError(name) }
+            return kind
+        })) else { throw AIToolError("include accepts footnotes, endnotes, comments and revisions.") }
+
+        if let tableID = try arguments.string("table") {
+            guard !["section", "from", "to", "next"].contains(where: arguments.has),
+                  let index = model.index(of: tableID), let table = model.blocks[index].table else {
+                throw AIToolError("Pass a table id from describe_document without a section, block range or next cursor.")
+            }
+            try readTable(table, id: model.blocks[index].id, arguments: arguments, result: &result)
+            mark([model.blocks[index].id], in: document)
+        } else {
+            guard !arguments.has("start_row") else { throw AIToolError("start_row requires a table id.") }
+            let range = try blockRange(arguments, model: model)
+            let page = try readPage(arguments, model: model, range: range, includes: kinds)
+            result["blocks"] = .array(page.items)
+            result["annotations"] = .array(page.annotations)
+            result["next"] = page.next.map(JSONValue.string) ?? .null
+            result["has_revisions"] = .bool(model.annotations.contains { $0.kind == .revisions })
+            mark(page.ids, in: document)
+        }
+        makeCurrent(document)
+        addReloadNotice(document, to: &result)
+        return .ok(.object(result))
+    }
+
+    static func find(_ arguments: AIToolArguments) throws -> AIToolResult {
+        let query = try arguments.requiredString("query")
+        let documents = arguments.has("document") ? [try resolve(arguments)] : open
+        let options: String.CompareOptions = try arguments.bool("case_sensitive") == true ? [.literal] : [.caseInsensitive]
+        let limit = min(100, max(1, try arguments.int("limit") ?? 100))
+        var matches: [JSONValue] = []
+        var notices: [JSONValue] = []
+        for document in documents {
+            guard let model = document.snapshot?.model else { continue }
+            var ids: Set<String> = []
+            func search(_ text: String, id: String) {
+                var offset = text.startIndex
+                while matches.count < limit,
+                      let hit = text.range(of: query, options: options, range: offset..<text.endIndex),
+                      !hit.isEmpty {
+                    let start = text.index(hit.lowerBound, offsetBy: -44, limitedBy: text.startIndex) ?? text.startIndex
+                    let end = text.index(hit.upperBound, offsetBy: 44, limitedBy: text.endIndex) ?? text.endIndex
+                    matches.append([
+                        "document": .string(label(document)), "path": document.fileURL.map { .string($0.path) } ?? .null,
+                        "block": .string(id), "excerpt": .string(String(text[start..<end].prefix(240)))
+                    ])
+                    ids.insert(id)
+                    offset = hit.upperBound
+                }
+            }
+            for block in model.blocks where matches.count < limit {
+                search(block.text.isEmpty ? block.markdown : block.text, id: block.id)
+            }
+            for annotation in model.annotations where matches.count < limit { search(annotation.text, id: annotation.id) }
+            mark(ids, in: document)
+            var notice: [String: JSONValue] = [:]
+            addReloadNotice(document, to: &notice)
+            if !notice.isEmpty {
+                notice["document"] = .string(label(document))
+                notices.append(.object(notice))
+            }
+            if matches.count == limit { break }
+        }
+        if arguments.has("document"), let document = documents.first { makeCurrent(document) }
+        return .ok(["matches": .array(matches), "limit_reached": .bool(matches.count == limit), "notices": .array(notices)])
+    }
+
+    static func show(_ arguments: AIToolArguments) throws -> AIToolResult {
+        let document = try resolve(arguments)
+        let requested = try arguments.string("block")?.lowercased()
+        if let requested, let model = document.snapshot?.model {
+            guard model.index(of: requested) != nil || model.annotations.contains(where: { $0.id == requested }) else {
+                throw AIToolError("No block \(requested) in this document. Use describe_document or read_document.")
+            }
+        }
+        if let requested { document.markdownPreview?.show(requested) }
+        document.windowControllers.first?.window?.orderFrontRegardless()
+        makeCurrent(document)
+        var result: [String: JSONValue] = ["shown": .string(label(document)), "block": requested.map(JSONValue.string) ?? .null]
+        addReloadNotice(document, to: &result)
+        return .ok(.object(result))
+    }
+
+    private static func addReloadNotice(_ document: ReadOnlyDocument, to result: inout [String: JSONValue]) {
+        if let date = document.reloadedAt, date != document.reportedReload {
+            document.reportedReload = date
+            result["notice"] = "This file was reloaded; block ids may have changed. Call describe_document again."
+        }
+    }
+
+    private static func mark(_ ids: Set<String>, in document: ReadOnlyDocument) {
+        guard !ids.isEmpty, document.markdownPreview != nil else { return }
+        AISession.shared.beginRead()
+        document.readBlocks.formUnion(ids)
+    }
+}
