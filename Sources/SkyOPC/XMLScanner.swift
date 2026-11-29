@@ -1,15 +1,24 @@
 import Foundation
 
 /// 收 XML 事件的一方。只有两件事：元素开始；元素结束（带上它直接包含的文字）。
-protocol XMLScanHandler: AnyObject {
+public protocol XMLScanHandler: AnyObject {
     /// 根元素所在的命名空间以外，这个部件还要读哪些命名空间里的元素（custom.xml 的值写在 docPropsVTypes 里）。
     var otherNamespaces: Set<String> { get }
+    /// Word 等部件需要统一自身带前缀的属性，并区分同名的绘图、正文元素。
+    var attributePrefixes: [String: String] { get }
+    func start(_ element: String, namespace: String, attributes: [String: String])
+    func end(_ element: String, namespace: String, text: String)
     func start(_ element: String, attributes: [String: String])
     func end(_ element: String, text: String)
 }
 
-extension XMLScanHandler {
+public extension XMLScanHandler {
     var otherNamespaces: Set<String> { [] }
+    var attributePrefixes: [String: String] { [:] }
+    func start(_ element: String, attributes: [String: String]) {}
+    func end(_ element: String, text: String) {}
+    func start(_ element: String, namespace: String, attributes: [String: String]) { start(element, attributes: attributes) }
+    func end(_ element: String, namespace: String, text: String) { end(element, text: text) }
 }
 
 /// 流式读 XML，xlsx 的每个部件都用它（设计第三节 Package/XMLScanner）。
@@ -26,7 +35,22 @@ extension XMLScanHandler {
 /// `mc:AlternateContent`（标记兼容，ECMA-376 第 3 部分）照兼容规则选一支：第一个 Requires 里的命名空间都认识的
 /// `mc:Choice`，没有就 `mc:Fallback`；选中那一支里的东西按 AlternateContent 原来的位置读，别的支不读。以前整棵跳过，
 /// Fallback 里主命名空间的格子、文字就读丢了（PR #17 第一轮审查第 1 条）。保存时它在 sheet 的顶层原文照抄，没变。
-enum XMLScanner {
+public enum XMLScanner {
+    /// 调用方按文件类型选择预算。既有工作簿沿用原先的读取规则。
+    public struct Limits: Sendable {
+        let depth: Int
+        let events: Int
+        let textBytes: Int
+        let deadline: ContinuousClock.Instant
+
+        public init(depth: Int, events: Int, textBytes: Int, deadline: ContinuousClock.Instant) {
+            self.depth = depth
+            self.events = events
+            self.textBytes = textBytes
+            self.deadline = deadline
+        }
+    }
+
     /// 关系命名空间（过渡版和严格版）：workbook.xml 的 `<sheet r:id>` 靠它连到 sheet 部件。
     static let relationshipNamespaces: Set<String> = [
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
@@ -35,20 +59,23 @@ enum XMLScanner {
     /// 标记兼容（mc:AlternateContent、mc:Choice、mc:Fallback）的命名空间。
     static let compatibilityNamespace = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 
-    static func scan(_ data: Data, part: String, handler: some XMLScanHandler) throws(XLSXError) {
-        let delegate = Delegate(handler: handler)
+    public static func scan(_ data: Data, part: String, handler: some XMLScanHandler,
+                            limits: Limits? = nil) throws(PackageError) {
+        let delegate = Delegate(handler: handler, limits: limits)
         let parser = XMLParser(data: data)
         parser.shouldProcessNamespaces = true
         parser.shouldReportNamespacePrefixes = true
         parser.shouldResolveExternalEntities = false
         parser.delegate = delegate
-        guard parser.parse() else {
-            throw XLSXError.malformedXML(part: part, line: parser.lineNumber,
+        let parsed = parser.parse()
+        if delegate.exceeded { throw .partLimit(part) }
+        guard parsed, limits == nil || delegate.endedDocument else {
+            throw PackageError.malformedXML(part: part, line: parser.lineNumber,
                                          reason: parser.parserError.map { "\($0)" } ?? "unknown error")
         }
     }
 
-    static func localName(_ name: String) -> String {
+    public static func localName(_ name: String) -> String {
         guard let colon = name.lastIndex(of: ":") else { return name }
         return String(name[name.index(after: colon)...])
     }
@@ -66,6 +93,12 @@ enum XMLScanner {
 
         private let handler: any XMLScanHandler
         private let otherNamespaces: Set<String>
+        private let attributePrefixes: [String: String]
+        private let limits: Limits?
+        private var events = 0
+        private var textBytes = 0
+        private(set) var exceeded = false
+        private(set) var endedDocument = false
         /// 每层元素直接包含的文字。`<t xml:space="preserve"> </t>` 里的空格也要原样留着。跳过的元素也占一层：
         /// 它里面的字不能算进外面那一层。
         private var texts: [String] = []
@@ -77,9 +110,25 @@ enum XMLScanner {
         /// 前缀 → 命名空间，按声明的先后压栈（里层的声明盖住外层的）。
         private var prefixes: [String: [String]] = [:]
 
-        init(handler: any XMLScanHandler) {
+        init(handler: any XMLScanHandler, limits: Limits?) {
             self.handler = handler
             otherNamespaces = handler.otherNamespaces
+            attributePrefixes = handler.attributePrefixes
+            self.limits = limits
+        }
+
+        func parserDidEndDocument(_ parser: XMLParser) { endedDocument = true }
+
+        private func allow(_ parser: XMLParser, bytes: Int = 0) -> Bool {
+            guard let limits else { return true }
+            events += 1
+            textBytes += bytes
+            if texts.count > limits.depth || events > limits.events || textBytes > limits.textBytes
+                || (events.isMultiple(of: 256) && ContinuousClock.now > limits.deadline) {
+                exceeded = true
+                parser.abortParsing()
+            }
+            return !exceeded
         }
 
         func parser(_ parser: XMLParser, didStartMappingPrefix prefix: String, toURI namespaceURI: String) {
@@ -93,6 +142,7 @@ enum XMLScanner {
         func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
                     qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
             texts.append("")
+            guard allow(parser, bytes: limits == nil ? 0 : attributeDict.values.reduce(0) { $0 + $1.utf8.count }) else { return }
             let namespace = namespaceURI ?? ""
             if mainNamespace == nil { mainNamespace = namespace }
             if skipping > 0 {
@@ -117,7 +167,7 @@ enum XMLScanner {
                 return
             }
             frames.append(.delivered)
-            handler.start(elementName, attributes: attributes(attributeDict))
+            handler.start(elementName, namespace: namespace, attributes: attributes(attributeDict))
         }
 
         /// Choice 的 Requires：几个前缀，指的命名空间都要认识（这个部件的主命名空间、另外要读的）。
@@ -130,15 +180,13 @@ enum XMLScanner {
         }
 
         func parser(_ parser: XMLParser, foundCharacters string: String) {
-            if !texts.isEmpty {
-                texts[texts.count - 1] += string
-            }
+            guard allow(parser, bytes: limits == nil ? 0 : string.utf8.count) else { return }
+            if skipping == 0, !texts.isEmpty { texts[texts.count - 1] += string }
         }
 
         func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
-            if !texts.isEmpty {
-                texts[texts.count - 1] += String(decoding: CDATABlock, as: UTF8.self)
-            }
+            guard allow(parser, bytes: CDATABlock.count) else { return }
+            if skipping == 0, !texts.isEmpty { texts[texts.count - 1] += String(decoding: CDATABlock, as: UTF8.self) }
         }
 
         func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?,
@@ -149,7 +197,7 @@ enum XMLScanner {
                 return
             }
             guard case .delivered? = frames.popLast() else { return }
-            handler.end(elementName, text: text)
+            handler.end(elementName, namespace: namespaceURI ?? "", text: text)
         }
 
         /// 属性都没有前缀（绝大多数）就直接用，不再抄一份：读十万行的表时每个格子都要抄（2026-11-14）。
@@ -164,8 +212,9 @@ enum XMLScanner {
                     continue
                 }
                 let prefix = String(key[..<colon])
-                if let namespace = prefixes[prefix]?.last, XMLScanner.relationshipNamespaces.contains(namespace) {
-                    result["r:" + key[key.index(after: colon)...]] = value
+                if let namespace = prefixes[prefix]?.last,
+                   let normalized = XMLScanner.relationshipNamespaces.contains(namespace) ? "r" : attributePrefixes[namespace] {
+                    result[normalized + ":" + key[key.index(after: colon)...]] = value
                 } else {
                     foreign.append((key, value))
                 }

@@ -3,14 +3,14 @@
 所有 AI（Claude、Codex 或别的）共用这一份说明；CLAUDE.md 只有一句话，把这份引进来。
 这一页只放每次都得看的几条和一张文档目录，细节按需去对应的文档里找。要改哪方面，就改那份文档，别把细节写回这里，免得它越来越长。
 
-SkyFolio 是给 AI 用的轻量表格 App，读写 xlsx / csv：Mac 版为主，iPhone、iPad 共用同一套核心。Claude Code、Codex 这些 AI
-通过 MCP（`skyfolio`）读表、计算，把结果写进新 sheet；原始数据永远不动。
+SkyFolio 是给 AI 用的轻量文件 App，读写 xlsx / csv，只读预览 Markdown 和 Word。Mac、iPhone、iPad 共用读取核心。
+Claude Code、Codex 等通过 Mac 的 MCP（`skyfolio`）读表和文档，把计算结果写进新 sheet。原始工作表和只读文档保持原样。
 
 ## 开工前
 
 - **待办只记在 `TODO.md`**（作者 2026-11-26 定，别处不另列）：开工前先读；第一次回复作者时，用两三句话提醒他还剩什么没做；
   做完一项就从那里删掉，新发现、暂时不修的问题也记进去。
-- **现在在哪**：M5 打磨中，里程碑见设计第十三节，每完成一个就改这一行。本机装的是 Mac 版 SkyFolio 0.3.12
+- **现在在哪**：M7、M8 只读文档已实现，验收见 TODO.md。M5 仍在打磨，里程碑见设计第十三节。本机装的是 Mac 版 SkyFolio 0.3.12
   （`ai.skylu.skyfolio`，Developer ID 签名、已公证），Codex 通过 `skyfolio-mcp` 连接。
 - **本机和 CI 的分工**（作者 2026-11-26 定）：默认在本机编译，只跑和改动相关的小测试；完整自检、UI 套件、模拟器这些重的放 CI。
   细节见 `docs/development.md`。

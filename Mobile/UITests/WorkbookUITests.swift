@@ -1,4 +1,5 @@
 import XCTest
+import Vision
 
 final class WorkbookUITests: XCTestCase {
     @MainActor private func browseToLocalFiles(in app: XCUIApplication) -> XCUIElement {
@@ -142,5 +143,77 @@ final class WorkbookUITests: XCTestCase {
         app.buttons["file-Arithmetic.xlsx"].tap()
         XCTAssertTrue(b1.waitForExistence(timeout: 10))
         XCTAssertTrue((b1.value as? String ?? "").isEmpty)
+    }
+}
+
+final class ReaderUITests: XCTestCase {
+    @MainActor func testOpenMarkdownFixtures() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        for (file, heading) in [("Preview.md", "Harbor Ledger"), ("FieldNotes.markdown", "Field Notes")] {
+            app.buttons["file-\(file)"].tap()
+            let preview = app.webViews.firstMatch
+            XCTAssertTrue(preview.staticTexts[heading].firstMatch.waitForExistence(timeout: 25), app.debugDescription)
+            app.buttons["close-document"].tap()
+        }
+        XCTAssertTrue(app.buttons["file-Arithmetic.xlsx"].exists)
+    }
+
+    @MainActor func testOpenMarkdownFromDocumentURL() throws {
+        continueAfterFailure = false
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).markdown")
+        let original = Data("# External field notes\n".utf8)
+        try original.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let app = XCUIApplication()
+        app.open(url)
+        let heading = app.webViews.firstMatch.staticTexts["External field notes"].firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 25), app.debugDescription)
+        app.buttons["close-document"].tap()
+        XCTAssertEqual(try Data(contentsOf: url), original)
+    }
+
+    @MainActor func testOpenWordFixtures() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        for name in ["WordComments", "WordFootnotes", "WordRevisions", "WordStrict", "WordTable"] {
+            let file = name + ".docx"
+            let entry = app.buttons["file-\(file)"]
+            if !entry.isHittable { app.swipeUp() }
+            entry.tap()
+            let close = app.buttons["close-document"]
+            XCTAssertTrue(close.waitForExistence(timeout: 25), app.debugDescription)
+            XCTAssertTrue(app.navigationBars[file].exists || app.staticTexts[file].exists, app.debugDescription)
+            if name == "WordTable" {
+                let screenshot = XCTAttachment(screenshot: try renderedWordTable(in: app))
+                screenshot.name = "SkyFolio Word system preview"
+                screenshot.lifetime = .keepAlways
+                add(screenshot)
+            }
+            close.tap()
+        }
+    }
+
+    @MainActor private func renderedWordTable(in app: XCUIApplication) throws -> XCUIScreenshot {
+        // 系统预览异步生成正文。只看到标题栏时截图会得到白页，所以等能读到样例的表格文字。
+        let deadline = Date().addingTimeInterval(25)
+        var shot = app.screenshot()
+        var text = ""
+        repeat {
+            if let image = shot.image.cgImage {
+                let request = VNRecognizeTextRequest()
+                try VNImageRequestHandler(cgImage: image).perform([request])
+                text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+                if text.localizedCaseInsensitiveContains("Top left") || text.localizedCaseInsensitiveContains("Bottom right") {
+                    return shot
+                }
+            }
+            Thread.sleep(forTimeInterval: 0.4)
+            shot = app.screenshot()
+        } while Date() < deadline
+        XCTFail("Quick Look did not render the Word table. Recognized text: \(text)")
+        return shot
     }
 }

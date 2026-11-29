@@ -1,4 +1,5 @@
 import Foundation
+import SkyOPC
 import SkySheetCore
 
 /// 哪些是 AI 的 sheet、是谁写的：记在 `docProps/custom.xml`（设计 7.2 节、9.3 节第 2 条）。每张 AI 的 sheet 一个

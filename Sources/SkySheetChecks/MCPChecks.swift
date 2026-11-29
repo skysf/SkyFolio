@@ -94,7 +94,8 @@ func mcpChecks() {
         let tools = reply(messages, id: 2)?["result"]?["tools"]?.arrayValue ?? []
         checkEqual(tools.compactMap { $0["name"]?.stringValue }, MCPToolName.allCases.map(\.rawValue), "tools/list order")
         let readOnly = tools.filter { $0["annotations"]?["readOnlyHint"]?.boolValue == true }.compactMap { $0["name"]?.stringValue }
-        checkEqual(readOnly, ["get_status", "describe_sheet", "read_range", "query", "evaluate", "export_sheet", "show"],
+        checkEqual(readOnly, ["get_status", "describe_sheet", "read_range", "query", "evaluate", "export_sheet", "show",
+                              "describe_document", "read_document", "find_in_document"],
                    "read-only tools are marked")
         checkEqual(reply(messages, id: "abc")?["result"]?["content"]?.arrayValue?.first?["text"]?.stringValue,
                    "echo:get_status", "tools/call is forwarded and the app's answer comes back")

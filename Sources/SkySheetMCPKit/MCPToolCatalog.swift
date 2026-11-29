@@ -28,6 +28,9 @@ public enum MCPToolName: String, CaseIterable, Sendable {
     case editSheet = "edit_sheet"
     case undo = "undo"
     case saveCopy = "save_copy"
+    case describeDocument = "describe_document"
+    case readDocument = "read_document"
+    case findInDocument = "find_in_document"
 
     public var definition: MCPToolDefinition {
         switch self {
@@ -35,6 +38,8 @@ public enum MCPToolName: String, CaseIterable, Sendable {
             return MCPReadTools.definition(for: self)
         case .addSheet, .writeCells, .formatCells, .editRowsColumns, .editSheet, .undo:
             return MCPWriteTools.definition(for: self)
+        case .describeDocument, .readDocument, .findInDocument:
+            return MCPDocumentTools.definition(for: self)
         }
     }
 

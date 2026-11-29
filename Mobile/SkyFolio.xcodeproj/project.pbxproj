@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		8FDE18C1148037A3F91707B0 /* SkyFolioDocuments in Frameworks */ = {isa = PBXBuildFile; productRef = 8FDE18C1148037A3F91707B1 /* SkyFolioDocuments */; };
 		11BDF51B73BEB6EEE008D5B4 /* WorkbookEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CB41FC25E998B69DC1653C8 /* WorkbookEditor.swift */; };
 		1863AD26841B453D030F1E71 /* BuildFile in Frameworks */ = {isa = PBXBuildFile; productRef = 41DF70E5F99B3A8A6C5D9366 /* SwiftPackageProductDependency */; };
 		26A15D397CC7B667BB88F5B7 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F0FF286CB53DDE367991DF94 /* Foundation.framework */; };
@@ -50,6 +51,7 @@
 				26A15D397CC7B667BB88F5B7 /* Foundation.framework in Frameworks */,
 				1863AD26841B453D030F1E71 /* BuildFile in Frameworks */,
 				B6AA4F6C19711F96B25C8469 /* BuildFile in Frameworks */,
+				8FDE18C1148037A3F91707B0 /* SkyFolioDocuments in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -159,6 +161,7 @@
 			packageProductDependencies = (
 				41DF70E5F99B3A8A6C5D9366 /* SwiftPackageProductDependency */,
 				CE9059C909BDD078759E22B9 /* SwiftPackageProductDependency */,
+				8FDE18C1148037A3F91707B1 /* SkyFolioDocuments */,
 			);
 			productName = SkyFolio;
 			productReference = 363AABDF847764E17C453D75 /* SkyFolio.app */;
@@ -484,6 +487,11 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		8FDE18C1148037A3F91707B1 /* SkyFolioDocuments */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 63F94B0CDF6992BC0E82A489 /* RemoteSwiftPackageReference */;
+			productName = SkyFolioDocuments;
+		};
 		41DF70E5F99B3A8A6C5D9366 /* SwiftPackageProductDependency */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 63F94B0CDF6992BC0E82A489 /* RemoteSwiftPackageReference */;

@@ -42,6 +42,7 @@ final class AISession {
     @ObservationIgnored private var lastAIRevision: [ObjectIdentifier: Int] = [:]
     /// 撤销栈顶上连着几步是 AI 的（用户一改就从头数）：AI 的 undo 最多撤这么多步，撤不到用户的活。
     @ObservationIgnored private var aiSteps: [ObjectIdentifier: Int] = [:]
+    @ObservationIgnored private var lastCall: ContinuousClock.Instant?
     @ObservationIgnored private var idleTask: Task<Void, Never>?
 
     private init() {}
@@ -53,6 +54,12 @@ final class AISession {
 
     func noteCall(client: String?) {
         if let client, !client.isEmpty { clientName = AIAuthorship.brand(ofClient: client) }
+        let now = ContinuousClock.now
+        // 文档已读标记按调用间隔清空，不动工作簿已完成的一轮和撤销快照。
+        if let lastCall, now - lastCall >= .seconds(Self.roundIdleSeconds) {
+            AIDocumentTools.clearReadMarks()
+        }
+        lastCall = now
         if phase == .working { scheduleRoundEnd() }
     }
 
@@ -60,7 +67,7 @@ final class AISession {
     func beginChange(in session: SheetSession) {
         if phase != .working {
             roundID = UUID()
-            for case let weak in sessions.values { weak.session?.aiTouched = [:] }
+            for weak in sessions.values { weak.session?.aiTouched = [:] }
             snapshots = [:]
             rounds = [:]
             sessions = [:]

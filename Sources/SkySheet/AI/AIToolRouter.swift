@@ -59,14 +59,22 @@ final class AIToolRouter {
 
     private func run(_ tool: MCPToolName, _ arguments: AIToolArguments) async throws -> AIToolResult {
         switch tool {
-        case .getStatus: return AIWorkbookTools.status()
+        case .getStatus: return await AIWorkbookTools.status()
         case .openFile: return try await AIWorkbookTools.openFile(arguments)
         case .describeSheet: return try AIReadTools.describe(arguments)
         case .readRange: return try AIReadTools.read(arguments)
         case .query: return try AIReadTools.query(arguments)
         case .evaluate: return try AIReadTools.evaluate(arguments)
         case .exportSheet: return try AIReadTools.export(arguments)
-        case .show: return try AIWorkbookTools.show(arguments)
+        case .describeDocument: return try await AIDocumentTools.describe(arguments)
+        case .readDocument: return try AIDocumentTools.read(arguments)
+        case .findInDocument: return try AIDocumentTools.find(arguments)
+        case .show:
+            let workbook = ["workbook", "sheet", "range"].contains(where: arguments.has)
+            let document = ["document", "block"].contains(where: arguments.has)
+            guard !workbook || !document else { throw AIToolError("Show a sheet or a document in one call.") }
+            if document || (!workbook && !AIDocumentTools.open.isEmpty) { return try AIDocumentTools.show(arguments) }
+            return try AIWorkbookTools.show(arguments)
         case .saveCopy: return try AIWorkbookTools.saveCopy(arguments)
         case .addSheet: return try AIWriteTools.addSheet(arguments)
         case .writeCells: return try AIWriteTools.writeCells(arguments)

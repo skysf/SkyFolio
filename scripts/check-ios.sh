@@ -75,6 +75,9 @@ PY
   printf '31,93\n' > "$provider_file"
   mkdir -p "$container/Documents"
   cp Fixtures/IronCalc/arithmetic.xlsx "$container/Documents/Arithmetic.xlsx"
+  reader_fixtures=(Preview.md FieldNotes.markdown Signal.png
+                   WordTable.docx WordFootnotes.docx WordComments.docx WordRevisions.docx WordStrict.docx)
+  for fixture in "${reader_fixtures[@]}"; do cp "Fixtures/Documents/$fixture" "$container/Documents/$fixture"; done
   # 苹果自己的 Files 先建立副本，选文件那条排在最后，给提供方留出建索引的时间（它偶尔卡死，见下面的判定）。
   # 准备这条不重跑：重跑会再复制出一份。
   if ! xcodebuild "${settings[@]}" -destination "id=$device" -parallel-testing-enabled NO \
@@ -110,7 +113,7 @@ PY
 import pathlib, re, sys
 family, status = sys.argv[1], int(sys.argv[2])
 output = pathlib.Path(sys.argv[3]).read_text(errors="replace")
-cases = re.findall(r"Test Case '-\[SkyFolioUITests\.WorkbookUITests (\w+)\]' (passed|failed)", output)
+cases = re.findall(r"Test Case '-\[SkyFolioUITests\.(\w+ \w+)\]' (passed|failed)", output)
 failed = {name for name, result in cases if result == "failed"}
 passed = {name for name, result in cases if result == "passed"}
 for name in sorted(failed & passed):
@@ -120,8 +123,8 @@ if status == 0:
 # 模拟器本机「文件」提供方偶尔建索引卡死，被系统杀掉重启后查不到刚登记的文件（FP -1005），
 # 选了交不出来，SkyFolio 根本收不到文件。只认这一种：只有选文件那条失败、每次都停在「表格没打开」、
 # 系统日志里提供方说所选文件不存在。iPhone 和 iPad 走同一份代码，平时另一台照常验证这条路。
-picker = "testSelectExternalWorkbookFromFiles"
-messages = [message for name, message in re.findall(r"error: -\[SkyFolioUITests\.WorkbookUITests (\w+)\] : (.*)", output)
+picker = "WorkbookUITests testSelectExternalWorkbookFromFiles"
+messages = [message for name, message in re.findall(r"error: -\[SkyFolioUITests\.(\w+ \w+)\] : (.*)", output)
             if name == picker]
 files = pathlib.Path(sys.argv[4])
 system = files.read_text(errors="replace") if files.exists() else ""
@@ -144,6 +147,20 @@ with copies[0].open(newline="", encoding="utf-8-sig") as file:
     assert list(csv.reader(file)) == [["31", "93"], ["", "47"]], "External provider did not receive the edit"
 PY
   elif [[ $verdict != 3 ]]; then
+    failed=1
+  fi
+  # XCTest 启动专用测试安装时可能换数据容器。按最终安装的路径核对原字节。
+  container="$(xcrun simctl get_app_container "$device" ai.skylu.skyfolio data)"
+  intact=1
+  for fixture in "${reader_fixtures[@]}"; do
+    if ! cmp "Fixtures/Documents/$fixture" "$container/Documents/$fixture"; then
+      echo "::error title=$family read-only fixture is missing or changed::$fixture"
+      intact=0
+    fi
+  done
+  if [[ $intact == 1 ]]; then
+    echo "$family read-only fixtures are byte-for-byte identical"
+  else
     failed=1
   fi
   xcrun xcresulttool export attachments --path "$work/$family.xcresult" --output-path "$results/$family"

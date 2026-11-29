@@ -10,7 +10,27 @@
             <string>public.comma-separated-values-text</string>
             <string>public.tab-separated-values-text</string>
         </array>
-    </dict></array>
+    </dict><dict>
+        <key>CFBundleTypeName</key><string>Markdown</string>
+        <key>CFBundleTypeRole</key><string>Viewer</string>
+        <key>LSHandlerRank</key><string>Alternate</string>
+        <key>LSItemContentTypes</key><array><string>net.daringfireball.markdown</string></array>
+    </dict>
+    <dict>
+        <key>CFBundleTypeName</key>
+        <string>Microsoft Word</string>
+        <key>CFBundleTypeRole</key>
+        <string>Viewer</string>
+        <key>LSHandlerRank</key>
+        <string>Alternate</string>
+        <key>LSItemContentTypes</key>
+        <array>
+            <string>org.openxmlformats.wordprocessingml.document</string>
+            <string>org.openxmlformats.wordprocessingml.template</string>
+            <string>org.openxmlformats.wordprocessingml.document.macroenabled</string>
+        </array>
+    </dict>
+    </array>
     <key>UTImportedTypeDeclarations</key><array><dict>
         <key>UTTypeIdentifier</key><string>org.openxmlformats.spreadsheetml.sheet</string>
         <key>UTTypeDescription</key><string>Excel Workbook</string>
@@ -19,7 +39,43 @@
             <key>public.filename-extension</key><array><string>xlsx</string></array>
             <key>public.mime-type</key><string>application/vnd.openxmlformats-officedocument.spreadsheetml.sheet</string>
         </dict>
-    </dict></array>
+    </dict><dict>
+        <key>UTTypeIdentifier</key><string>net.daringfireball.markdown</string>
+        <key>UTTypeDescription</key><string>Markdown</string>
+        <key>UTTypeConformsTo</key><array><string>public.text</string></array>
+        <key>UTTypeTagSpecification</key><dict>
+            <key>public.filename-extension</key><array><string>md</string><string>markdown</string></array>
+            <key>public.mime-type</key><string>text/markdown</string>
+        </dict>
+    </dict>
+    <dict>
+        <key>UTTypeIdentifier</key><string>org.openxmlformats.wordprocessingml.document</string>
+        <key>UTTypeDescription</key><string>Microsoft Word Document</string>
+        <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.composite-content</string></array>
+        <key>UTTypeTagSpecification</key><dict>
+            <key>public.filename-extension</key><array><string>docx</string></array>
+            <key>public.mime-type</key><string>application/vnd.openxmlformats-officedocument.wordprocessingml.document</string>
+        </dict>
+    </dict>
+    <dict>
+        <key>UTTypeIdentifier</key><string>org.openxmlformats.wordprocessingml.template</string>
+        <key>UTTypeDescription</key><string>Microsoft Word Template</string>
+        <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.composite-content</string></array>
+        <key>UTTypeTagSpecification</key><dict>
+            <key>public.filename-extension</key><array><string>dotx</string></array>
+            <key>public.mime-type</key><string>application/vnd.openxmlformats-officedocument.wordprocessingml.template</string>
+        </dict>
+    </dict>
+    <dict>
+        <key>UTTypeIdentifier</key><string>org.openxmlformats.wordprocessingml.document.macroenabled</string>
+        <key>UTTypeDescription</key><string>Microsoft Word Macro-Enabled Document</string>
+        <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.composite-content</string></array>
+        <key>UTTypeTagSpecification</key><dict>
+            <key>public.filename-extension</key><array><string>docm</string></array>
+            <key>public.mime-type</key><string>application/vnd.ms-word.document.macroenabled.12</string>
+        </dict>
+    </dict>
+    </array>
     <key>LSSupportsOpeningDocumentsInPlace</key><true/>
     <key>UIFileSharingEnabled</key><true/>
     <key>UISupportedInterfaceOrientations</key><array>

@@ -14,7 +14,7 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skyfolio-mcp ─�
 | --- | --- | --- |
 | `SkySheetMCPKit`（库） | `Sources/SkySheetMCPKit/` | MCP 协议（`MCPServerCore`，两代客户端）、工具清单（`MCPToolName` + 说明）、总说明、通道格式与 socket 收发、AI 客户端配置文件的改法（`AIClientConfig` + `ClaudeCodeConfig` / `ClaudeDesktopConfig`）。只依赖 Foundation，小程序和 App 共用 |
 | `skyfolio-mcp`（小程序） | `Sources/SkySheetMCP/`，打包进 `SkyFolio.app/Contents/Helpers/` | 握手和工具清单当场回，工具调用转给 App；App 没开就 `open -g` 拉起来（带 `--launched-by-ai`） |
-| App 这一头 | `Sources/SkySheet/AI/` | `AIBridgeServer` 听 socket → `AIToolRouter` 排队、穷举分派 → `AIWorkbookTools` / `AIReadTools` / `AIWriteTools` / `AIRowColumnTools`；`AISession` 管这一轮 |
+| App 这一头 | `Sources/SkySheet/AI/` | `AIBridgeServer` 听 socket → `AIToolRouter` 排队、穷举分派 → `AIWorkbookTools` / `AIReadTools` / `AIWriteTools` / `AIRowColumnTools` / `AIDocumentTools`；`AISession` 管这一轮 |
 
 1. **工具清单只有一份**（`MCPToolName`）：小程序回清单、App 分派都 switch 它，加工具漏了哪边编译不过。清单由小程序给，
    不为了列清单把 App 拉起来。
@@ -23,7 +23,7 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skyfolio-mcp ─�
    目录里有每个工具名；每个工具说明也 ≤ 2,048。选项词表（数字格式预设）在 `MCPVocabulary` 抄一份，自检和
    `FormatPreset.allCases` 对账。都钉在 `Sources/SkySheetChecks/MCPChecks.swift`。
 4. **工具自己的失败是工具结果**（`isError: true` + 一句英文），不是协议错误。只有没有这个工具 / 方法、解析不了才回 JSON-RPC 错误。
-5. **只读的和改东西的分开**（`readOnlyHint`）：get_status、describe_sheet、read_range、query、evaluate、export_sheet、show 只读。
+5. **只读的和改东西的分开**（`readOnlyHint`）：get_status、describe_sheet、read_range、query、evaluate、export_sheet、show、describe_document、read_document、find_in_document 只读。
 
 ## 二、通道
 
@@ -31,7 +31,7 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skyfolio-mcp ─�
 - socket：`~/Library/Application Support/ai.skylu.skyfolio/mcp.sock`（按 bundle id 分；太长退到 /tmp，用 FNV 哈希，
   **不能用 `hashValue`**）。目录 0700、socket 0600、`getpeereid` 核用户号；还有人在听就不抢。
 - 阻塞收发只在自己开的 `Thread` 上，不进 Swift 并发的协作线程池。
-- 小程序拉起 App 那一次，结果前面加一句（`MCPBridge.relaunchNote`）：之前开着的工作簿都不在了。
+- 小程序拉起 App 那一次，结果前面加一句（`MCPBridge.relaunchNote`）：之前开的工作簿和文档都需要重新打开。
 - **被 AI 拉起来时不许弹模态框**（没人看着，调用会一直挂着）：不弹「打开」面板；恢复副本的提示等用户自己切到 SkySheet 再问，
   而且只问启动时就在的那些（这次运行里写的属于开着的文档，2026-10-09 端到端时抓到）。
 
@@ -81,6 +81,11 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skyfolio-mcp ─�
    query 点名的区域用 `ExpansionLimit.cells`（1,000 万格，几块加起来算）。检查在真正一格一格走之前；超过回范围错误。
 14. **一个参数不许让 App 崩溃**：参数的数字转换一律先看范围（`Int(exactly:)`、`abs < 1e9`），字符串参数收到的数字走
    `JSONValue.numberText`（`1e100` 回参数错误，2026-11-16 以前是直接崩溃）。
+
+15. **只读文档**：`get_status` 的 `documents` 和 `workbooks` 各自记录当前文件。文档用 `describe_document` 查目录和表格，
+   `read_document` 按章节或块范围读取，用 `next` 接着读。表格用 `table` 按格子取，`next_row` 从下一页接续。
+   Word 的脚注、尾注、批注和修订通过 `include` 请求。Markdown 的已读块在这一轮用紫线标记，`show` 可以定位。
+   Word 的 `show` 将系统预览移到前面，块定位能力在返回结果里说明。外部改动使文档重新载入后，工具会提示调用方重新读取块编号。
 
 ## 四、连接 AI 客户端（设置 ⌘, 的「AI」一节）
 

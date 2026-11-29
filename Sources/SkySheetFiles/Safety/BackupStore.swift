@@ -15,6 +15,16 @@ public struct BackupStore: Sendable {
     /// 复制一份，返回备份的位置。超过 `keep` 份就删掉最旧的。
     @discardableResult
     public func backUp(_ file: URL, now: Date = Date()) throws -> URL {
+        try store(file, now: now) { try FileManager.default.copyItem(at: file, to: $0) }
+    }
+
+    /// 重新载入只读文档前，保留窗口已经载入的那一版；磁盘上的文件此时已被别的程序替换。
+    @discardableResult
+    public func backUp(_ bytes: Data, of file: URL, now: Date = Date()) throws -> URL {
+        try store(file, now: now) { try bytes.write(to: $0, options: .withoutOverwriting) }
+    }
+
+    private func store(_ file: URL, now: Date, write: (URL) throws -> Void) throws -> URL {
         let folder = self.folder(for: file)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let formatter = DateFormatter()
@@ -29,7 +39,7 @@ public struct BackupStore: Sendable {
             target = folder.appendingPathComponent("\(stamp)_\(number)\(pathExtension)")
             number += 1
         }
-        try FileManager.default.copyItem(at: file, to: target)
+        try write(target)
         for old in backups(of: file).dropFirst(keep) {
             try? FileManager.default.removeItem(at: old)
         }

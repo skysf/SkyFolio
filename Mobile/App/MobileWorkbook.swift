@@ -5,8 +5,8 @@ import SkySheetCore
 import SkySheetDisplay
 import SkySheetFiles
 
-/// 在 Files 回调期间取得权限，后台读入、后续编辑和关窗按同一份文稿的生命周期配对。
-final class WorkbookFileAccess: Sendable {
+/// 在 Files 回调期间取得权限，后台读入、预览或编辑与关窗按同一份文稿的生命周期配对。
+final class DocumentFileAccess: Sendable {
     let url: URL
     private let scoped: Bool
 
@@ -16,11 +16,21 @@ final class WorkbookFileAccess: Sendable {
     }
 
     deinit { if scoped { url.stopAccessingSecurityScopedResource() } }
+
+    func read(_ read: (URL) throws -> Data) throws -> Data {
+        var error: NSError?
+        var result: Result<Data, Error> = .failure(CocoaError(.fileReadUnknown))
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { file in
+            result = Result { try read(file) }
+        }
+        if let error { throw error }
+        return try result.get()
+    }
 }
 
 @MainActor @Observable
 final class MobileWorkbook {
-    private let access: WorkbookFileAccess
+    private let access: DocumentFileAccess
     var url: URL { access.url }
     let writer: WorkbookAutosave
     private(set) var workbook: Workbook
@@ -54,7 +64,7 @@ final class MobileWorkbook {
     private var origin: LoadedWorkbook
     var sheet: Sheet { workbook.sheets[sheetIndex] }
 
-    init(access: WorkbookFileAccess, loaded: LoadedWorkbook, history: WorkbookHistory) throws {
+    init(access: DocumentFileAccess, loaded: LoadedWorkbook, history: WorkbookHistory) throws {
         guard let index = loaded.workbook.sheets.firstIndex(where: { $0.visibility == .visible }) else {
             throw CocoaError(.fileReadCorruptFile)
         }
@@ -72,17 +82,12 @@ final class MobileWorkbook {
         select(address)
     }
 
-    static func open(_ access: WorkbookFileAccess) async throws -> MobileWorkbook {
+    static func open(_ access: DocumentFileAccess) async throws -> MobileWorkbook {
         let url = access.url
         let history = WorkbookHistory(file: url)
         let loaded = try await Task.detached(priority: .userInitiated) {
-            var error: NSError?
-            var result: Result<Data, Error> = .failure(CocoaError(.fileReadUnknown))
-            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { file in
-                result = Result { try Data(contentsOf: file) }
-            }
-            if let error { throw error }
-            return try LoadedWorkbook(data: result.get(), url: url, history: history)
+            let bytes = try access.read { try Data(contentsOf: $0) }
+            return try LoadedWorkbook(data: bytes, url: url, history: history)
         }.value
         return try MobileWorkbook(access: access, loaded: loaded, history: history)
     }

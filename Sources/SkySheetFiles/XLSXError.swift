@@ -1,4 +1,5 @@
 import Foundation
+import SkyOPC
 import SkyZip
 
 /// 打不开 xlsx 的原因。界面上给用户看的话按这里的分类写。
@@ -11,4 +12,17 @@ public enum XLSXError: Error, Equatable, Sendable {
     /// 缺少必需的部件（比如 workbook.xml），或者关系指向一个不存在的部件。
     case missingPart(String)
     case malformedXML(part: String, line: Int, reason: String)
+}
+
+extension XLSXError {
+    init(_ error: PackageError) {
+        switch error {
+        case .passwordProtected: self = .passwordProtected
+        case .legacyOLE: self = .legacyExcelFormat
+        case .zip(let cause): self = .zip(cause)
+        case .missingPart(let part): self = .missingPart(part)
+        case .malformedXML(let part, let line, let reason): self = .malformedXML(part: part, line: line, reason: reason)
+        case .partLimit(let part): self = .malformedXML(part: part, line: 0, reason: "Part exceeds the reading limit")
+        }
+    }
 }
