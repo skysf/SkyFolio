@@ -23,7 +23,7 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skyfolio-mcp ─�
    目录里有每个工具名；每个工具说明也 ≤ 2,048。选项词表（数字格式预设）在 `MCPVocabulary` 抄一份，自检和
    `FormatPreset.allCases` 对账。都钉在 `Sources/SkySheetChecks/MCPChecks.swift`。
 4. **工具自己的失败是工具结果**（`isError: true` + 一句英文），不是协议错误。只有没有这个工具 / 方法、解析不了才回 JSON-RPC 错误。
-5. **只读的和改东西的分开**（`readOnlyHint`）：get_status、describe_sheet、read_range、query、evaluate、export_sheet、show、describe_document、read_document、find_in_document 只读。
+5. **只读的和改东西的分开**（`readOnlyHint`）：get_status、describe_sheet、read_range、query、evaluate、export_sheet、show、describe_document、read_document、find_in_document、list_workspace 只读。
 
 ## 二、通道
 
@@ -86,6 +86,11 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skyfolio-mcp ─�
    `read_document` 按章节或块范围读取，用 `next` 接着读。表格用 `table` 按格子取，`next_row` 从下一页接续。
    Word 的脚注、尾注、批注和修订通过 `include` 请求。Markdown 的已读块在这一轮用紫线标记，`show` 可以定位。
    Word 的 `show` 将系统预览移到前面，块定位能力在返回结果里说明。外部改动使文档重新载入后，工具会提示调用方重新读取块编号。
+
+16. **工作区与项目（L2 / L3）**：`list_workspace` 只读返回已登记项目、最近与置顶文件及当前权限级别。`create_file` 在 L2 和 L3 均可用，
+   限定只能在已登记项目文件夹内新建 `.xlsx`（首张表为 AI 表，方便立即写入）或 `.md`，绝不覆盖已有文件，拒绝路径穿越与符号链接逃逸。
+   `manage_workspace` 需要用户在设置或 AI Connections 面板显式开启 L3：支持 `create_project`、`rename_project`、`unlink_project`（不动硬盘文件）
+   与 `delete_file`（仅限已登记项目内部文件/子目录，绝不删项目根目录；删除前必须弹窗获用户同意并移入系统废纸篓，60 秒无响应或无头模式自动拒绝）。
 
 ## 四、连接 AI 客户端（设置 ⌘, 的「AI」一节）
 

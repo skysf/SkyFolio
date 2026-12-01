@@ -63,6 +63,7 @@ private struct FormulaField: NSViewRepresentable {
     }
 
     func updateNSView(_ field: NSTextField, context: Context) {
+        field.isEditable = !session.isEditingLocked
         let text = session.editing?.text ?? session.rawText(at: session.selection.cursor)
         // 公式栏自己在打字时不回写，免得冲掉光标位置和输入法的拼音。
         let typingHere = field.currentEditor() != nil && session.editing?.origin == .formulaBar
@@ -83,6 +84,7 @@ private struct FormulaField: NSViewRepresentable {
 
         /// 开始打字（不是点进来那一下）：格内正在编辑的接着编，没有就从活动格开始。
         func controlTextDidBeginEditing(_ notification: Notification) {
+            guard !session.isEditingLocked else { return }
             if session.editing == nil {
                 session.beginEditing(.formulaBar)
             } else {
@@ -91,6 +93,7 @@ private struct FormulaField: NSViewRepresentable {
         }
 
         func controlTextDidChange(_ notification: Notification) {
+            guard !session.isEditingLocked else { return }
             guard let field = notification.object as? NSTextField else { return }
             if session.editing == nil { session.beginEditing(.formulaBar) }
             session.editing?.text = field.stringValue

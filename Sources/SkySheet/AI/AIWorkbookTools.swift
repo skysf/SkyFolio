@@ -19,8 +19,15 @@ enum AIWorkbookTools {
             readers.append(.object(await AIDocumentTools.summary(document, current: document === currentDocument)))
         }
         result["documents"] = .array(readers)
+        let workspace = WorkspaceController.shared.store.snapshot
+        result["workspace"] = [
+            "access_level": .string(workspace.mcpAccessLevel.rawValue),
+            "default_storage": .string(workspace.defaultStorage.rawValue),
+            "projects": .number(Double(workspace.projects.count)),
+            "recent": .number(Double(workspace.recents.count)),
+        ]
         if documents.isEmpty, readers.isEmpty {
-            result["next_step"] = "No file is open. Ask the user which file to use, then call open_file."
+            result["next_step"] = "No file is open. Call list_workspace to browse projects and recents, or ask the user which file to use and call open_file."
         }
         if !documents.isEmpty {
             let current = try? AIWorkbooks.context(AIToolArguments([:])).document
@@ -83,11 +90,27 @@ enum AIWorkbookTools {
     static func openFile(_ arguments: AIToolArguments) async throws -> AIToolResult {
         let path = try arguments.requiredString("path")
         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
+        // 若路径落在任意已登记项目的登记路径内，先复核项目根目录身份和路径边界，防止目录掉包后打开替代文件。
+        // 严格位于所有项目之外、由用户明确提供的外部路径照常放行。
+        let workspaceStore = WorkspaceController.shared.store
+        if let matchedProject = workspaceStore.registeredProjectCovering(url) {
+            do {
+                _ = try workspaceStore.verifyProjectRoot(matchedProject)
+                guard workspaceStore.isURL(url, inside: matchedProject) else {
+                    throw WorkspaceError.outsideProject
+                }
+            } catch {
+                throw AIToolError(error.localizedDescription)
+            }
+        }
         guard FileManager.default.fileExists(atPath: url.path) else { throw AIToolError("There is no file at \(url.path).") }
         guard DocumentKind(url: url) != nil || url.pathExtension.lowercased() == "txt" else {
             throw AIToolError("SkyFolio opens .xlsx, .csv, .tsv, .md, .markdown and Word Open XML (.docx, .dotx, .docm) files.")
         }
-        let (opened, _) = try await NSDocumentController.shared.openDocument(withContentsOf: url, display: true)
+        let (opened, _) = try await WorkspaceWindowController.shared.performNonInteractive {
+            try await NSDocumentController.shared.openDocument(withContentsOf: url, display: true)
+        }
+        WorkspaceController.shared.recordOpen(url)
         if let document = opened as? ReadOnlyDocument {
             AIDocumentTools.makeCurrent(document)
             return .ok(.object(await AIDocumentTools.summary(document, current: true, withPosition: false)))
@@ -107,7 +130,9 @@ enum AIWorkbookTools {
         if let text = try arguments.string("range") {
             context.session.select(try AIFormat.range(text).range)
         }
-        context.document.windowControllers.first?.window?.orderFrontRegardless()
+        if !WorkspaceWindowController.shared.focusTab(for: context.document) {
+            context.document.windowControllers.first?.window?.orderFrontRegardless()
+        }
         return .ok(["shown": .string("\(context.workbook.sheets[index].name)!\(context.session.selection.range.label)")])
     }
 }

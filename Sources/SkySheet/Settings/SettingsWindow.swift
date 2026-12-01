@@ -1,4 +1,5 @@
 import AppKit
+import SkyDocs
 import SkyFolioTheme
 import SkySheetFiles
 import SwiftUI
@@ -66,6 +67,29 @@ struct SettingsView: View {
                     note(desktop.message)
                 }
             }
+            Section(String(localized: "Workspace")) {
+                Picker(String(localized: "Default Location for New Files"), selection: Binding(
+                    get: { WorkspaceController.shared.defaultStorage },
+                    set: { WorkspaceController.shared.setDefaultStorage($0) }
+                )) {
+                    Text(WorkspaceStorageKind.local.label).tag(WorkspaceStorageKind.local)
+                    if WorkspaceController.shared.isICloudAvailable {
+                        Text(WorkspaceController.shared.iCloudStorageLabel).tag(WorkspaceStorageKind.iCloud)
+                    }
+                }
+                Picker(String(localized: "MCP Project Access"), selection: Binding(
+                    get: { WorkspaceController.shared.mcpAccessLevel },
+                    set: { WorkspaceController.shared.setMCPAccessLevel($0) }
+                )) {
+                    Text(String(localized: "L2 · Browse & Create (Default)")).tag(MCPProjectAccessLevel.l2)
+                    Text(String(localized: "L3 · Manage & Confirm Delete")).tag(MCPProjectAccessLevel.l3)
+                }
+                Button(String(localized: "Manage All AI Connections…")) {
+                    WorkspaceWindowController.shared.ensureWindowVisible()
+                    AIClientDirectory.shared.refresh()
+                    WorkspaceController.shared.showingAIConnections = true
+                }
+            }
             Section("Backups") {
                 Text("Before SkyFolio first overwrites a file, it keeps a copy of the original (the last 10 per file).")
                     .font(.caption)
@@ -113,10 +137,20 @@ struct SettingsView: View {
     private var codeAction: some View {
         switch code.status {
         case .connected:
-            Button("Disconnect") { Task { await code.disconnect() } }
+            Button("Disconnect") {
+                Task {
+                    await code.disconnect()
+                    AIClientDirectory.shared.noteDisconnected(.claudeCode)
+                }
+            }
         case .notConnected, .connectedAsking, .connectedElsewhere, .notInstalled, .restartNeeded:
             if code.cli != nil {
-                Button("Connect") { Task { await code.connect() } }
+                Button("Connect") {
+                    Task {
+                        await code.connect()
+                        AIClientDirectory.shared.refresh()
+                    }
+                }
             } else {
                 Button("Copy Setup Prompt") { code.copyPrompt() }
                     .help("Copy a message you can paste into Claude Code so it connects SkyFolio itself")
@@ -129,9 +163,15 @@ struct SettingsView: View {
     private var desktopAction: some View {
         switch desktop.status {
         case .connected, .restartNeeded(connecting: true):
-            Button("Disconnect") { desktop.disconnect() }
+            Button("Disconnect") {
+                desktop.disconnect()
+                AIClientDirectory.shared.noteDisconnected(.claudeDesktop)
+            }
         case .notConnected, .connectedElsewhere, .connectedAsking, .restartNeeded(connecting: false):
-            Button("Connect") { desktop.connect() }
+            Button("Connect") {
+                desktop.connect()
+                AIClientDirectory.shared.refresh()
+            }
                 .help("Add SkyFolio to the Claude app's settings so its chats can use SkyFolio")
         case .notInstalled:
             EmptyView()

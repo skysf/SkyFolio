@@ -20,7 +20,7 @@ final class AIToolRouter {
 
     private init() {}
 
-    func handle(_ request: MCPBridge.Request) async -> JSONValue {
+    func handle(_ request: MCPBridge.Request, arrivedAt: ContinuousClock.Instant = ContinuousClock.now) async -> JSONValue {
         guard request.bridge == MCPBridge.version else {
             // 重启的是对面那个客户端（Claude Code 或 Claude 桌面版），它才会换上新的小程序。
             let app = request.client.flatMap { $0.isEmpty ? nil : AIAuthorship.brand(ofClient: $0) } ?? "their AI app"
@@ -32,21 +32,29 @@ final class AIToolRouter {
             return MCPBridge.textResult("This SkyFolio does not have the tool \(request.tool). Ask the user to update SkyFolio.",
                                         isError: true)
         }
-        AISession.shared.noteCall(client: request.client)
+        AIClientDirectory.shared.noteConnectedClient(request.client)
         let arguments = AIToolArguments(request.arguments)
-        guard tool != .getStatus else { return await execute(tool, arguments) }
+        let requestClient = request.client
+        guard tool != .getStatus else {
+            // 仅续期 30 秒整轮撤销计时，不改写当前排队写入请求的客户端署名。
+            AISession.shared.touchActivity()
+            return await execute(tool, arguments, client: requestClient, arrivedAt: arrivedAt)
+        }
         let previous = tail
         let work = Task { @MainActor () -> JSONValue in
             await previous?.value
-            return await self.execute(tool, arguments)
+            // 在排队的请求实际开始执行前才更新共享会话客户端名，避免等待期间其他客户端的 get_status 串改署名。
+            AISession.shared.noteCall(client: requestClient)
+            return await self.execute(tool, arguments, client: requestClient, arrivedAt: arrivedAt)
         }
         tail = Task { _ = await work.value }
         return await work.value
     }
 
-    private func execute(_ tool: MCPToolName, _ arguments: AIToolArguments) async -> JSONValue {
+    private func execute(_ tool: MCPToolName, _ arguments: AIToolArguments,
+                         client: String?, arrivedAt: ContinuousClock.Instant) async -> JSONValue {
         do {
-            return try await run(tool, arguments).json
+            return try await run(tool, arguments, client: client, arrivedAt: arrivedAt).json
         } catch let error as AIToolError {
             return MCPBridge.textResult(error.message, isError: true)
         } catch let error as XLSXWriteError {
@@ -57,7 +65,8 @@ final class AIToolRouter {
         }
     }
 
-    private func run(_ tool: MCPToolName, _ arguments: AIToolArguments) async throws -> AIToolResult {
+    private func run(_ tool: MCPToolName, _ arguments: AIToolArguments,
+                     client: String?, arrivedAt: ContinuousClock.Instant) async throws -> AIToolResult {
         switch tool {
         case .getStatus: return await AIWorkbookTools.status()
         case .openFile: return try await AIWorkbookTools.openFile(arguments)
@@ -69,6 +78,9 @@ final class AIToolRouter {
         case .describeDocument: return try await AIDocumentTools.describe(arguments)
         case .readDocument: return try AIDocumentTools.read(arguments)
         case .findInDocument: return try AIDocumentTools.find(arguments)
+        case .listWorkspace: return try await AIWorkspaceTools.list(arguments)
+        case .createFile: return try await AIWorkspaceTools.createFile(arguments, client: client)
+        case .manageWorkspace: return try await AIWorkspaceTools.manage(arguments, client: client, arrivedAt: arrivedAt)
         case .show:
             let workbook = ["workbook", "sheet", "range"].contains(where: arguments.has)
             let document = ["document", "block"].contains(where: arguments.has)

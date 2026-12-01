@@ -1112,3 +1112,4 @@ Tools by need:
   ad-hoc 签名的 App 传成 zip，本机下载后用 `sign-app.sh` 重签，私钥不离开本机（第 20 条、第十一节）。
 - 2026-11-24 作者将手动保存改为编辑后默认自动保存。每个操作写入本机版本历史，跨重开可恢复。Mac、iPhone、iPad 共享校验、历史、备份和外部冲突处理。AI 仍按工作表角色取得编辑权限。
 - 2026-11-29 作者调整近期优先级为 Markdown 只读、Word 只读，确认以 Microsoft Word 生成的 `.docx` 验收，M10 向所有人开放。
+- 2026-11-29 作者拍板统一工作区主页（方案 B）：单窗口左侧项目栏 + 顶部多标签 + 同窗分屏，支持 Recent/Pinned + 纯文件夹项目、本机/iCloud Drive 存储选择、空白 `.xlsx`/`.md` 新建、Mac 首页多 AI 客户端实时连接状态与一键复制配置提示词，以及 MCP `list_workspace` / `create_file` / `manage_workspace`（默认 L2，可选 L3，删除需用户确认并移入废纸篓）。详见 `docs/plans/2026-11-29-workspace-home.md`。

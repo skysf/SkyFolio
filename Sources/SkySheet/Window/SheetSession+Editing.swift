@@ -54,6 +54,7 @@ extension SheetSession {
     /// `author` 是谁改的：直接改到的 AI 的 sheet 记下「最后是谁改的」（设计 9.3 节第 5 条）；只是跟着重算变了值的不算。
     func apply(_ actionName: String, author: AIAuthorship.Mark.Author = .user, groupUndo: Bool = false, historyTitle: String? = nil,
                _ change: (inout Workbook) throws -> Void) rethrows {
+        guard !isEditingLocked else { return }
         let before = Snapshot(workbook: workbook, sheetIndex: sheetIndex, selection: selection)
         var changed = workbook
         try change(&changed)
@@ -90,6 +91,7 @@ extension SheetSession {
         guard let undoManager else { return }
         undoManager.registerUndo(withTarget: self) { session in
             MainActor.assumeIsolated {
+                guard !session.isEditingLocked else { return }
                 let current = Snapshot(workbook: session.workbook, sheetIndex: session.sheetIndex,
                                        selection: session.selection)
                 session.editing = nil
@@ -108,6 +110,7 @@ extension SheetSession {
 
     /// 开始编辑活动格（合并单元格编辑的是左上角）。`text` 为 nil 时从格子里原来的写法开始。
     func beginEditing(_ origin: CellEditing.Origin, text: String? = nil) {
+        guard !isEditingLocked else { return }
         let cursor = selection.cursor
         let address = sheet.merges.first { $0.contains(cursor) }?.start ?? cursor
         let original = rawText(at: address)
@@ -118,6 +121,7 @@ extension SheetSession {
 
     /// 提交编辑，然后光标挪 `rows` 行、`columns` 列（回车往下，Tab 往右）。文字没变就不算一次修改。
     func commitEditing(rows: Int = 0, columns: Int = 0, groupUndo: Bool = false) {
+        guard !isEditingLocked else { return }
         guard let edit = editing else { return }
         editing = nil
         // AI 可在输入期间删表或让数组下标挪动；编号消失就丢弃，绝不能落到后继表。

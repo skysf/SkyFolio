@@ -12,7 +12,7 @@ import SkySheetMCPKit
 @MainActor
 enum AIWriteTools {
     /// AI 的 sheet 页签是紫色的：在别的软件里也看得出来（设计 9.3 节第 2 条）。
-    static let tabColor = "FFAF52DE"
+    static let tabColor = AIAuthorship.defaultTabColor
     static let writeLimit = 10_000
     static let formatLimit = 50_000
 

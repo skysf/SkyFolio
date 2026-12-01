@@ -86,6 +86,7 @@ final class ClaudeDesktopSetup {
             message = connecting ? Self.connected : String(localized: "Disconnected.")
         }
         refresh()
+        AIClientDirectory.shared.refresh()
     }
 
     /// 按要的结果改配置文件（已经是这样就不写）；改不了的话 message 里写明原因，返回 false。

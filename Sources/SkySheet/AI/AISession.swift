@@ -28,8 +28,13 @@ final class AISession {
     @ObservationIgnored private(set) var roundID = UUID()
     /// 横幅、署名上的客户端名（人认得的写法，如 "Claude Code"）。
     private(set) var clientName = "AI"
+    /// 按客户端分别保存自报的模型名：另一客户端插入只读调用（如 get_status）不会清掉原客户端的模型署名。
+    @ObservationIgnored private var modelsByClient: [String: String] = [:]
     /// AI 在 add_sheet 里自报的模型名；同一个客户端后面的调用沿用（设计 9.3 节第 5 条）。
-    var model: String?
+    var model: String? {
+        get { modelsByClient[clientName] }
+        set { modelsByClient[clientName] = newValue }
+    }
     /// 这一轮改了几处（每个改了工作簿的调用算一处）。
     private(set) var changeCount = 0
     /// 这一轮改到的窗口（SheetSession）。横幅只在这些窗口里出现。
@@ -52,8 +57,8 @@ final class AISession {
 
     // MARK: 调用进来
 
-    func noteCall(client: String?) {
-        if let client, !client.isEmpty { clientName = AIAuthorship.brand(ofClient: client) }
+    /// 仅续期活跃计时与 30 秒整轮撤销窗口，不改变当前写入客户端和模型署名（供不排队的 `get_status` 轮询调用）。
+    func touchActivity() {
         let now = ContinuousClock.now
         // 文档已读标记按调用间隔清空，不动工作簿已完成的一轮和撤销快照。
         if let lastCall, now - lastCall >= .seconds(Self.roundIdleSeconds) {
@@ -61,6 +66,13 @@ final class AISession {
         }
         lastCall = now
         if phase == .working { scheduleRoundEnd() }
+    }
+
+    func noteCall(client: String?) {
+        if let client, !client.isEmpty {
+            clientName = AIAuthorship.brand(ofClient: client)
+        }
+        touchActivity()
     }
 
     /// 要改一个工作簿之前调：没在一轮里就开一轮（上一轮的高亮清掉）；这一轮第一次改这个工作簿就先存一份快照。

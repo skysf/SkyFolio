@@ -64,9 +64,11 @@ final class AIBridgeServer: @unchecked Sendable {
         defer { close(fd) }
         MCPUnixSocket.setTimeouts(fd, seconds: 120)
         guard let line = try? MCPUnixSocket.readLine(fd) else { return }
+        // 在桥接线程收到请求的一刻记录单调时钟起点，把等待主线程的耗时也计入删除确认期限。
+        let arrivedAt = ContinuousClock.now
         let response: MCPBridge.Response
         if let request = try? JSONDecoder().decode(MCPBridge.Request.self, from: line) {
-            let result = waitForMainActor { await AIToolRouter.shared.handle(request) }
+            let result = waitForMainActor { await AIToolRouter.shared.handle(request, arrivedAt: arrivedAt) }
             response = MCPBridge.Response(id: request.id, result: result)
         } else {
             response = MCPBridge.Response(id: "", result: MCPBridge.textResult(

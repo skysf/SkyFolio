@@ -36,7 +36,7 @@ let package = Package(
         // 值类型的工作簿模型、公式引擎和函数库、数字格式。不碰任何文件格式。
         .target(name: "SkySheetCore"),
         // xlsx、csv 读写：把文件变成 SkySheetCore 的模型。
-        .target(name: "SkySheetFiles", dependencies: ["SkySheetCore", "SkyZip", "SkyOPC", "SkyText"]),
+        .target(name: "SkySheetFiles", dependencies: ["SkySheetCore", "SkyZip", "SkyOPC", "SkyText", "SkyDocs"]),
         // 画表格要做的决定：颜色换算、样式继承、行列几何、格子显示成什么。和 AppKit 无关，自检能测。
         .target(name: "SkySheetDisplay", dependencies: ["SkySheetCore"]),
         // MCP 协议、工具清单（唯一一份）、和 App 之间的通道。小程序和 App 共用，只依赖 Foundation。

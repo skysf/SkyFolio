@@ -35,6 +35,8 @@ final class SheetSession {
     private(set) var zoom = 1.0
     /// 正在编辑的格子：格内的编辑框和公式栏共用这一份，哪边打字另一边跟着变。
     var editing: CellEditing?
+    /// 正在移入废纸篓前锁定编辑：防止文件协调等待期间产生新输入，失败时立即解锁恢复。
+    var isEditingLocked = false
     /// 改了几次（每次 apply、撤销、重做都加一）。恢复副本按它判断要不要重写。
     var revision = 0
     /// 这一轮 AI 改过的格子（sheet 编号 → 格子），淡色高亮；下一轮开始时清掉，不存进文件（设计 8.3 节）。
