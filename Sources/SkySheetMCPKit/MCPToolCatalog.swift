@@ -31,6 +31,9 @@ public enum MCPToolName: String, CaseIterable, Sendable {
     case describeDocument = "describe_document"
     case readDocument = "read_document"
     case findInDocument = "find_in_document"
+    case listWorkspace = "list_workspace"
+    case createFile = "create_file"
+    case manageWorkspace = "manage_workspace"
 
     public var definition: MCPToolDefinition {
         switch self {
@@ -40,6 +43,8 @@ public enum MCPToolName: String, CaseIterable, Sendable {
             return MCPWriteTools.definition(for: self)
         case .describeDocument, .readDocument, .findInDocument:
             return MCPDocumentTools.definition(for: self)
+        case .listWorkspace, .createFile, .manageWorkspace:
+            return MCPWorkspaceTools.definition(for: self)
         }
     }
 

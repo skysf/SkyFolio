@@ -48,6 +48,10 @@ class ReadOnlyDocument: NSDocument {
         }
     }
 
+    private var isPresented: Bool {
+        !windowControllers.isEmpty || WorkspaceWindowController.shared.contains(self)
+    }
+
     override func makeWindowControllers() {
         guard let url = fileURL, let snapshot else { return }
         let controller = NSViewController()
@@ -68,12 +72,21 @@ class ReadOnlyDocument: NSDocument {
         } else {
             controller.view = NSTextField(labelWithString: String(localized: "The system preview is unavailable."))
         }
-        let window = NSWindow(contentViewController: controller)
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-        window.setContentSize(NSSize(width: 840, height: 680))
-        window.minSize = NSSize(width: 340, height: 250)
-        window.center()
-        addWindowController(NSWindowController(window: window))
+        if WorkspaceWindowController.usesUnifiedWindow {
+            WorkspaceWindowController.shared.host(self, viewController: controller)
+        } else {
+            let window = NSWindow(contentViewController: controller)
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.setContentSize(NSSize(width: 840, height: 680))
+            window.minSize = NSSize(width: 340, height: 250)
+            window.center()
+            addWindowController(NSWindowController(window: window))
+        }
+    }
+
+    override func showWindows() {
+        if WorkspaceWindowController.shared.revealTab(for: self) { return }
+        super.showWindows()
     }
 
     nonisolated override func presentedItemDidMove(to newURL: URL) {
@@ -84,11 +97,13 @@ class ReadOnlyDocument: NSDocument {
             reloadTask?.cancel()
             markdownPreview?.relocate(to: newURL)
             wordPreview?.previewItem = newURL as NSURL
+            WorkspaceWindowController.shared.refreshTab(for: self)
         }
     }
 
     override func close() {
         reloadTask?.cancel()
+        WorkspaceWindowController.shared.detach(self)
         super.close()
     }
 
@@ -97,7 +112,7 @@ class ReadOnlyDocument: NSDocument {
     }
 
     private func scheduleReload() {
-        guard let url = fileURL, !windowControllers.isEmpty else { return }
+        guard let url = fileURL, isPresented else { return }
         reloadTask?.cancel()
         reloadTask = Task { @MainActor [weak self] in
             do { try await self?.reload(from: url) }

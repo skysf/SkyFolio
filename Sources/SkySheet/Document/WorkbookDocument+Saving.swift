@@ -120,11 +120,13 @@ extension WorkbookDocument {
         beforeUnconfirmedAI = nil
         session?.saveStatus = String(localized: "Saved")
         if operation == .saveAsOperation {
-            // 另存出来的新文件是我们自己刚写的，不用再备份；以后存的就是它。
+            // 另存出来的新文件是我们自己刚写的，不用再备份；以后存的就是它，并同步记入工作区 Recent。
             backedUp = true
             recoveredFrom = nil
+            WorkspaceController.shared.recordOpen(url)
         }
         RecoveryCoordinator.shared.forget(self)
+        WorkspaceWindowController.shared.refreshTab(for: self)
     }
 
     // MARK: - 第四道保险：备份

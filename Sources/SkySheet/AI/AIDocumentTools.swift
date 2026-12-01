@@ -12,6 +12,8 @@ enum AIDocumentTools {
     static var current: ReadOnlyDocument? {
         let documents = open
         if let lastUsed, documents.contains(where: { $0 === lastUsed }) { return lastUsed }
+        if let active = WorkspaceWindowController.shared.activeDocument as? ReadOnlyDocument,
+           documents.contains(where: { $0 === active }) { return active }
         if let front = NSDocumentController.shared.currentDocument as? ReadOnlyDocument,
            documents.contains(where: { $0 === front }) { return front }
         return documents.count == 1 ? documents[0] : nil
@@ -200,7 +202,9 @@ enum AIDocumentTools {
             }
         }
         if let requested { document.markdownPreview?.show(requested) }
-        document.windowControllers.first?.window?.orderFrontRegardless()
+        if !WorkspaceWindowController.shared.focusTab(for: document) {
+            document.windowControllers.first?.window?.orderFrontRegardless()
+        }
         makeCurrent(document)
         var result: [String: JSONValue] = ["shown": .string(label(document)), "block": requested.map(JSONValue.string) ?? .null]
         result["navigation_available"] = .bool(document.markdownPreview != nil)

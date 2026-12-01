@@ -72,8 +72,14 @@ extension SpreadsheetView {
     override func scrollPageUp(_ sender: Any?) { pageUp(sender) }
 
     /// Delete 键（Mac 上的退格）和 fn+Delete：清掉选中格子的内容，样式留着。
-    override func deleteBackward(_ sender: Any?) { session.clearSelection() }
-    override func deleteForward(_ sender: Any?) { session.clearSelection() }
+    override func deleteBackward(_ sender: Any?) {
+        guard !session.isEditingLocked else { return }
+        session.clearSelection()
+    }
+    override func deleteForward(_ sender: Any?) {
+        guard !session.isEditingLocked else { return }
+        session.clearSelection()
+    }
 
     /// ⌘↑ ⌘↓ ⌘← ⌘→：跳到有数据的边上（第一行 / 最后一行 / 第一列 / 最后一列）。
     override func moveToBeginningOfDocument(_ sender: Any?) { jump(row: 0) }
@@ -138,11 +144,13 @@ extension SpreadsheetView {
 
     /// 剪切 = 复制，然后清掉；超出复制上限时什么也不清。
     @objc func cut(_ sender: Any?) {
+        guard !session.isEditingLocked else { return }
         guard copySelection() else { return }
         session.clearSelection()
     }
 
     @objc func paste(_ sender: Any?) {
+        guard !session.isEditingLocked else { return }
         let pasteboard = NSPasteboard.general
         do {
             if let data = pasteboard.data(forType: NSPasteboard.PasteboardType(CellClip.pasteboardType)),
@@ -156,6 +164,7 @@ extension SpreadsheetView {
 
     /// 菜单里的「Delete」：和 Delete 键一样。
     @objc func delete(_ sender: Any?) {
+        guard !session.isEditingLocked else { return }
         session.clearSelection()
     }
 
@@ -170,6 +179,8 @@ extension SpreadsheetView {
     // 编辑框里按 ⌘Z 是取消这次编辑（打字本身不进文档的撤销栈）；不在编辑时交给文档的撤销管理器。
 
     @objc func undo(_ sender: Any?) {
+        // 回收锁定期间在进入 UndoManager 前即拦下，绝不让 UndoManager 提前弹出记录导致回收失败后丢失撤销栈。
+        guard !session.isEditingLocked else { return }
         if session.editing != nil {
             cancelEditing()
         } else {
@@ -178,14 +189,18 @@ extension SpreadsheetView {
     }
 
     @objc func redo(_ sender: Any?) {
+        guard !session.isEditingLocked else { return }
         guard session.editing == nil else { return }
         undoManager?.redo()
     }
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if let enabled = validateRowsColumnsItem(item) ?? validateFormatItem(item) { return enabled }
+        if let enabled = validateRowsColumnsItem(item) ?? validateFormatItem(item) {
+            return !session.isEditingLocked && enabled
+        }
         switch item.action {
         case #selector(undo(_:)):
+            if session.isEditingLocked { return false }
             if session.editing != nil {
                 item.title = String(localized: "Undo Typing")
                 return true
@@ -193,9 +208,13 @@ extension SpreadsheetView {
             item.title = undoManager?.undoMenuItemTitle ?? String(localized: "Undo")
             return undoManager?.canUndo ?? false
         case #selector(redo(_:)):
+            if session.isEditingLocked { return false }
             item.title = undoManager?.redoMenuItemTitle ?? String(localized: "Redo")
             return session.editing == nil && (undoManager?.canRedo ?? false)
+        case #selector(cut(_:)), #selector(delete(_:)), #selector(renameSheet(_:)), #selector(duplicateSheet(_:)), #selector(deleteSheet(_:)):
+            return !session.isEditingLocked
         case #selector(paste(_:)):
+            if session.isEditingLocked { return false }
             let types = [NSPasteboard.PasteboardType.string, NSPasteboard.PasteboardType(CellClip.pasteboardType)]
             return NSPasteboard.general.availableType(from: types) != nil
         default:
@@ -205,9 +224,18 @@ extension SpreadsheetView {
 
     // MARK: - sheet 菜单（和页签右键菜单一样，对正在看的这张）
 
-    @objc func renameSheet(_ sender: Any?) { SheetCommands.rename(session.sheetIndex, in: session, window: window) }
-    @objc func duplicateSheet(_ sender: Any?) { SheetCommands.duplicate(session.sheetIndex, in: session) }
-    @objc func deleteSheet(_ sender: Any?) { SheetCommands.delete(session.sheetIndex, in: session, window: window) }
+    @objc func renameSheet(_ sender: Any?) {
+        guard !session.isEditingLocked else { return }
+        SheetCommands.rename(session.sheetIndex, in: session, window: window)
+    }
+    @objc func duplicateSheet(_ sender: Any?) {
+        guard !session.isEditingLocked else { return }
+        SheetCommands.duplicate(session.sheetIndex, in: session)
+    }
+    @objc func deleteSheet(_ sender: Any?) {
+        guard !session.isEditingLocked else { return }
+        SheetCommands.delete(session.sheetIndex, in: session, window: window)
+    }
 
     // MARK: - 缩放
 

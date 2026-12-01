@@ -86,6 +86,7 @@ final class CellEditor: NSTextField, NSTextFieldDelegate {
 extension SpreadsheetView {
     /// `event` 是开始编辑的那一下按键：转给编辑框处理，中文输入法才能接着拼音往下打。
     func beginEditing(_ origin: CellEditing.Origin, text: String? = nil, forwarding event: NSEvent? = nil) {
+        guard !session.isEditingLocked else { return }
         session.beginEditing(origin, text: text)
         editingChanged()
         window?.makeFirstResponder(editor)

@@ -3,6 +3,9 @@ import Foundation
 /// AI 的 sheet 的署名（设计第 23 条、9.3 节第 5 条）：谁建的、什么时候；最后是谁改的、什么时候。
 /// 存进文件（docProps/custom.xml），下次打开还在；不写进 sheet 名。
 public struct AIAuthorship: Hashable, Sendable {
+    /// AI 新建 sheet 的默认紫色页签（xlsx ARGB），确保在 Excel 等其他软件里也能一眼区分 AI 工作表。
+    public static let defaultTabColor = "FFAF52DE"
+
     /// 一次署名：是谁（AI 的客户端和它自报的模型名，或者用户自己）、什么时候。
     public struct Mark: Hashable, Sendable {
         public enum Author: Hashable, Sendable {
@@ -56,6 +59,11 @@ public struct AIAuthorship: Hashable, Sendable {
         if lowered.contains("claude-code") || lowered.contains("claude code") { return "Claude Code" }
         if lowered.contains("claude") { return "Claude" }
         if lowered.contains("codex") { return "Codex" }
+        if lowered.contains("antigravity") { return "Antigravity" }
+        if lowered.contains("gemini") { return "Gemini" }
+        if lowered.contains("workbuddy") || lowered.contains("codebuddy") { return "WorkBuddy" }
+        if lowered.contains("deepseek") { return "DeepSeek" }
+        if lowered.contains("doubao") || lowered.contains("豆包") { return "Doubao" }
         if lowered.contains("cursor") { return "Cursor" }
         if lowered.contains("chatgpt") || lowered.contains("openai") { return "ChatGPT" }
         return client.isEmpty ? "AI" : client

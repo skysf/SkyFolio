@@ -5,17 +5,25 @@ import SkySheetCore
 import SkySheetDisplay
 import SkySheetFiles
 
-/// 在 Files 回调期间取得权限，后台读入、预览或编辑与关窗按同一份文稿的生命周期配对。
+/// 在 Files 回调或书签解析期间取得权限，后台读入、预览或编辑与关窗按同一份文稿的生命周期配对。
+/// 打开已登记外部项目文件夹内的文件时，同步持有父目录的安全作用域直到文稿关闭。
 final class DocumentFileAccess: Sendable {
     let url: URL
+    let parentURL: URL?
     private let scoped: Bool
+    private let parentScoped: Bool
 
-    init(_ url: URL) {
+    init(_ url: URL, parentScope: URL? = nil) {
         self.url = url
-        scoped = url.startAccessingSecurityScopedResource()
+        self.parentURL = parentScope
+        self.parentScoped = parentScope?.startAccessingSecurityScopedResource() ?? false
+        self.scoped = url.startAccessingSecurityScopedResource()
     }
 
-    deinit { if scoped { url.stopAccessingSecurityScopedResource() } }
+    deinit {
+        if scoped { url.stopAccessingSecurityScopedResource() }
+        if parentScoped { parentURL?.stopAccessingSecurityScopedResource() }
+    }
 
     func read(_ read: (URL) throws -> Data) throws -> Data {
         var error: NSError?
@@ -30,7 +38,7 @@ final class DocumentFileAccess: Sendable {
 
 @MainActor @Observable
 final class MobileWorkbook {
-    private let access: DocumentFileAccess
+    let access: DocumentFileAccess
     var url: URL { access.url }
     let writer: WorkbookAutosave
     private(set) var workbook: Workbook
@@ -90,6 +98,16 @@ final class MobileWorkbook {
             return try LoadedWorkbook(data: bytes, url: url, history: history)
         }.value
         return try MobileWorkbook(access: access, loaded: loaded, history: history)
+    }
+
+    /// 切回会话标签复用缓存前核对磁盘版本是否已被其他设备或 App 修改，避免继续展示过期的内存工作簿。
+    func hasExternalDiskChange() async -> Bool {
+        let expected = writer.lastFileBytes
+        let fileAccess = access
+        return await Task.detached(priority: .userInitiated) {
+            guard let diskBytes = try? fileAccess.read({ try Data(contentsOf: $0) }) else { return true }
+            return diskBytes != expected
+        }.value
     }
 
     func select(_ cell: CellAddress) {

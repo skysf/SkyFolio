@@ -162,6 +162,7 @@ enum AIWorkbooks {
             return match
         }
         if let current, documents.contains(where: { $0 === current }) { return current }
+        if let active = WorkspaceWindowController.shared.activeDocument as? WorkbookDocument, active.session != nil { return active }
         if let front = NSDocumentController.shared.currentDocument as? WorkbookDocument, front.session != nil { return front }
         if documents.count == 1 { return documents[0] }
         let names = documents.map { label($0) }.joined(separator: ", ")

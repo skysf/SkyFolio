@@ -54,12 +54,24 @@ final class WorkbookDocument: NSDocument {
         return super.isDocumentEdited
     }
 
+    override func updateChangeCount(_ change: NSDocument.ChangeType) {
+        super.updateChangeCount(change)
+        WorkspaceWindowController.shared.refreshTab(for: self)
+    }
+
     override func read(from url: URL, ofType typeName: String) throws {
         let loaded = try DocumentLoader.load(contentsOf: url, typeName: typeName, history: WorkbookHistory(file: url))
         self.loaded = loaded
         source = loaded.source
         baseline = loaded.workbook
         csvFormat = loaded.csvFormat
+    }
+
+    override var windowForSheet: NSWindow? {
+        if WorkspaceWindowController.shared.contains(self), let window = WorkspaceWindowController.shared.window {
+            return window
+        }
+        return super.windowForSheet
     }
 
     override func makeWindowControllers() {
@@ -81,8 +93,18 @@ final class WorkbookDocument: NSDocument {
                 if let beforeUnconfirmedAI, self.session?.workbook == beforeUnconfirmedAI { self.beforeUnconfirmedAI = nil }
                 saveStep(title)
             }
+            WorkspaceWindowController.shared.refreshTab(for: self)
         }
-        addWindowController(WorkbookWindowController(session: session))
+        if WorkspaceWindowController.usesUnifiedWindow {
+            WorkspaceWindowController.shared.host(self, viewController: WorkbookViewController(session: session))
+        } else {
+            addWindowController(WorkbookWindowController(session: session))
+        }
+    }
+
+    override func showWindows() {
+        if WorkspaceWindowController.shared.revealTab(for: self) { return }
+        super.showWindows()
     }
 
     /// 「复原到上次存的样子」和「文件被别的程序改了，重新载入」：读回来以后换掉窗口里的工作簿，撤销记录清空。
@@ -96,6 +118,7 @@ final class WorkbookDocument: NSDocument {
         attachAutosave(url: url, loaded: loaded)
         undoManager?.removeAllActions()
         backedUp = false
+        WorkspaceWindowController.shared.refreshTab(for: self)
     }
 
     /// 这张表（按编号）为什么不能插删行列；能就是 nil。这次新建、复制、导入的表不在原包里，总是能。
@@ -123,6 +146,7 @@ final class WorkbookDocument: NSDocument {
         session?.commitEditing()
         finishAutosave()
         RecoveryCoordinator.shared.forget(self)
+        WorkspaceWindowController.shared.detach(self)
         super.close()
     }
 }

@@ -49,6 +49,7 @@ extension WorkbookDocument {
             autosavedRevision = session?.revision
             RecoveryCoordinator.shared.forget(self)
         }
+        WorkspaceWindowController.shared.refreshTab(for: self)
     }
 
     /// AI 用 save_copy replace=true 存回本文件：等于替用户按 ⌘S，不弹窗（作者 2026-11-25：AI 改完直接存，靠历史退回）。

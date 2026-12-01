@@ -45,7 +45,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !runsDeveloperTool else { return }
         for url in urls {
             NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
-                if let error { NSApp.presentError(error) }
+                if let error {
+                    NSApp.presentError(error)
+                } else {
+                    Task { @MainActor in WorkspaceController.shared.recordOpen(url) }
+                }
             }
         }
     }
@@ -54,8 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     /// 系统只在「没带文件启动」和「点 Dock 图标时没有窗口」这两种时候问要不要开空文档。
-    /// 只看不建：不开空文档，改成弹「打开」面板。不能在启动完成后自己判断「有没有文档」再弹：用 open 命令或从访达
-    /// 打开文件时，文件来得比那更晚，结果面板和文档窗口一起出来（2026-10-08 启动测试抓到的）。
+    /// 打开统一工作区主页（方案 B）：展示项目、最近文件、新建与 AI 连接，而不是直接弹访达选择框。
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
         !runsDeveloperTool && !launchedByAI
     }
@@ -64,8 +67,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SettingsWindowController.shared.present()
     }
 
+    @objc func showHome(_ sender: Any?) {
+        WorkspaceWindowController.shared.showHome()
+    }
+
+    @objc func newSpreadsheet(_ sender: Any?) {
+        WorkspaceController.shared.presentNewFile(kind: .xlsx)
+    }
+
+    @objc func newMarkdown(_ sender: Any?) {
+        WorkspaceController.shared.presentNewFile(kind: .markdown)
+    }
+
+    @objc func toggleWorkspaceSidebar(_ sender: Any?) {
+        WorkspaceWindowController.shared.toggleSidebar()
+    }
+
+    @objc func toggleWorkspaceSplitView(_ sender: Any?) {
+        WorkspaceWindowController.shared.toggleSplitView()
+    }
+
+    @objc func closeCurrentTabOrWindow(_ sender: Any?) {
+        if let key = NSApp.keyWindow, key === WorkspaceWindowController.shared.window {
+            WorkspaceWindowController.shared.closeActiveTabOrWindow()
+        } else {
+            NSApp.keyWindow?.performClose(sender)
+        }
+    }
+
+    @objc func showAIConnections(_ sender: Any?) {
+        WorkspaceWindowController.shared.ensureWindowVisible()
+        AIClientDirectory.shared.refresh()
+        WorkspaceController.shared.showingAIConnections = true
+    }
+
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        NSDocumentController.shared.openDocument(nil)
+        WorkspaceWindowController.shared.showHome()
+        return true
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !runsDeveloperTool, !flag else { return true }
+        WorkspaceWindowController.shared.showHome()
         return true
     }
 }

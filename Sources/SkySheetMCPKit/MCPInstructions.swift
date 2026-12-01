@@ -14,7 +14,8 @@ public enum MCPInstructions {
     SkyFolio opens spreadsheets and read-only documents on the user's Mac. For spreadsheets: \
     get_status (open workbooks, sheets, the user's selection) or open_file; describe_sheet to learn the layout; \
     read_range, query (SQL) or evaluate to get numbers; put results in a new sheet with add_sheet and write_cells; \
-    show to point the user at them. For Markdown and Word, use describe_document, read_document and find_in_document.
+    show to point the user at them. For Markdown and Word, use describe_document, read_document and find_in_document. \
+    Use list_workspace to browse projects and recents, and create_file for new project files.
 
     Rules:
     - Original sheets are read-only. Results go in new sheets (add_sheet). To change original data, add_sheet \
@@ -29,8 +30,10 @@ public enum MCPInstructions {
     open in SkyFolio with other programs.
     - Edits have local version history. save_copy writes a new file, or saves over one with replace=true.
     - A round of changes can be undone in one step (undo round=true).
+    - Project changes and deletion (manage_workspace) need L3 access; deleting moves to Trash only after user approval.
 
     Tools by need:
+    - Workspace: list_workspace, create_file, manage_workspace
     - Workbooks: get_status, open_file, save_copy
     - Read: describe_sheet, read_range, query, evaluate, export_sheet
     - Write (AI sheets only): add_sheet, write_cells, format_cells, edit_rows_columns, edit_sheet, undo

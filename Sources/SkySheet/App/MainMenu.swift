@@ -12,6 +12,7 @@ enum MainMenu {
             item(String(localized: "About \(appName)"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             .separator(),
             item(String(localized: "Settings…"), #selector(AppDelegate.showSettings(_:)), key: ","),
+            item(String(localized: "AI Connections…"), #selector(AppDelegate.showAIConnections(_:))),
             .separator(),
             item(String(localized: "Hide \(appName)"), #selector(NSApplication.hide(_:)), key: "h"),
             item(String(localized: "Hide Others"), #selector(NSApplication.hideOtherApplications(_:)), key: "h",
@@ -21,9 +22,12 @@ enum MainMenu {
             item(String(localized: "Quit \(appName)"), #selector(NSApplication.terminate(_:)), key: "q"),
         ]))
         main.addItem(submenu(String(localized: "File"), [
+            item(String(localized: "New Spreadsheet…"), #selector(AppDelegate.newSpreadsheet(_:)), key: "n"),
+            item(String(localized: "New Markdown…"), #selector(AppDelegate.newMarkdown(_:)), key: "n", modifiers: [.command, .shift]),
             item(String(localized: "Open…"), #selector(NSDocumentController.openDocument(_:)), key: "o"),
+            item(String(localized: "Show Home"), #selector(AppDelegate.showHome(_:)), key: "h", modifiers: [.command, .shift]),
             .separator(),
-            item(String(localized: "Close"), #selector(NSWindow.performClose(_:)), key: "w"),
+            item(String(localized: "Close"), #selector(AppDelegate.closeCurrentTabOrWindow(_:)), key: "w"),
             item(String(localized: "Save"), #selector(NSDocument.save(_:)), key: "s"),
             item(String(localized: "Save As…"), #selector(NSDocument.saveAs(_:)), key: "s", modifiers: [.command, .shift]),
             item(String(localized: "Version History…"), #selector(WorkbookDocument.showVersionHistory(_:))),
@@ -60,6 +64,10 @@ enum MainMenu {
             item(String(localized: "Delete Sheet"), #selector(SpreadsheetView.deleteSheet(_:))),
         ]))
         main.addItem(submenu(String(localized: "View"), [
+            item(String(localized: "Toggle Sidebar"), #selector(AppDelegate.toggleWorkspaceSidebar(_:)), key: "\\"),
+            item(String(localized: "Split View"), #selector(AppDelegate.toggleWorkspaceSplitView(_:)), key: "s",
+                 modifiers: [.command, .option]),
+            .separator(),
             item(String(localized: "Freeze Top Row"), #selector(SpreadsheetView.freezeTopRow(_:))),
             item(String(localized: "Freeze First Column"), #selector(SpreadsheetView.freezeFirstColumn(_:))),
             item(String(localized: "Freeze Panes"), #selector(SpreadsheetView.freezePanes(_:))),

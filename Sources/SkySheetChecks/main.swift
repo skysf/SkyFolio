@@ -25,9 +25,16 @@ if CommandLine.arguments.contains("--financial-regressions") {
     finishChecks()
 }
 
+if CommandLine.arguments.contains("--workspace") {
+    workspaceChecks()
+    mcpChecks()
+    finishChecks()
+}
+
 if CommandLine.arguments.contains("--readers") {
     markdownChecks()
     wordChecks()
+    workspaceChecks()
     mcpChecks()
     xlsxReadChecks()
     namespaceChecks()
@@ -69,6 +76,7 @@ aiCoreChecks()
 aiSafetyChecks()
 markdownChecks()
 wordChecks()
+workspaceChecks()
 mcpChecks()
 claudeCodeConfigChecks()
 claudeDesktopConfigChecks()

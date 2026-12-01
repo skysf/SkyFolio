@@ -100,6 +100,12 @@ final class SpreadsheetView: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
+    /// 统一工作区窗口不把单个 NSDocument 挂到 NSWindowController 上；
+    /// 直接返回工作簿会话绑定的文档撤销管理器，确保 ⌘Z / ⇧⌘Z 与编辑菜单验证始终作用于本工作簿。
+    override var undoManager: UndoManager? {
+        session.undoManager ?? super.undoManager
+    }
+
     /// 每块窗格对应 sheet 的哪些行、哪些列。
     func cellRanges(for role: PaneView.Role) -> (rows: Range<Int>, columns: Range<Int>) {
         guard let canvas else { return (0..<0, 0..<0) }
