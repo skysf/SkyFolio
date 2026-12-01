@@ -39,6 +39,18 @@ private struct MobileFolderKey: Equatable {
     let subfolder: String?
 }
 
+private enum MobileActiveSheet: Identifiable {
+    case newFile
+    case newProject
+
+    var id: Int {
+        switch self {
+        case .newFile: 1
+        case .newProject: 2
+        }
+    }
+}
+
 struct DocumentLibrary: View {
     @Environment(\.scenePhase) private var phase
     @State private var store: WorkspaceStore
@@ -68,8 +80,7 @@ struct DocumentLibrary: View {
     @State private var pendingFolderPicker = false
     @State private var relinkingProjectID: UUID?
     @State private var pendingReauthorize: PendingProjectReauthorize?
-    @State private var showingNewFile = false
-    @State private var showingNewProject = false
+    @State private var activeSheet: MobileActiveSheet?
     @State private var opening: UUID?
     @State private var problem: String?
 
@@ -122,6 +133,39 @@ struct DocumentLibrary: View {
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                 }
             }
+            // SwiftUI 在同一视图上叠加两个 .fileImporter / .alert 时后者会覆盖前者；
+            // 文件夹选择器与项目重授权提示独立挂在内层 Group，确保外层文件选择器始终正常弹出。
+            .fileImporter(isPresented: $folderPicker, allowedContentTypes: [.folder]) { result in
+                let relinkTarget = relinkingProjectID
+                relinkingProjectID = nil
+                switch result {
+                case .success(let url): linkProjectFolder(url, relinkingID: relinkTarget)
+                case .failure(let error) where (error as? CocoaError)?.code == .userCancelled: break
+                case .failure(let error): problem = error.localizedDescription
+                }
+            }
+            .alert(
+                String(localized: "Re-authorize Project?"),
+                isPresented: Binding(get: { pendingReauthorize != nil }, set: { if !$0 { pendingReauthorize = nil } })
+            ) {
+                Button(String(localized: "Cancel"), role: .cancel) { pendingReauthorize = nil }
+                Button(String(localized: "Re-link")) {
+                    guard let pending = pendingReauthorize else { return }
+                    pendingReauthorize = nil
+                    do {
+                        let updated = try store.reauthorizeProject(id: pending.project.id, url: pending.url, bookmark: pending.bookmark)
+                        section = .project(updated.id)
+                        subfolder = nil
+                        refresh()
+                    } catch {
+                        problem = error.localizedDescription
+                    }
+                }
+            } message: {
+                if let pending = pendingReauthorize {
+                    Text(String(localized: "The folder for project \"\(pending.project.name)\" changed since it was linked. Re-link it to authorize the selected folder?"))
+                }
+            }
         }
         // 部分文件提供方只报 public.data，能否读由所选文件的扩展名和实际解析共同确定。
         .fileImporter(isPresented: $picker, allowedContentTypes: [.data]) { result in
@@ -131,42 +175,35 @@ struct DocumentLibrary: View {
             case .failure(let error): problem = error.localizedDescription
             }
         }
-        .fileImporter(isPresented: $folderPicker, allowedContentTypes: [.folder]) { result in
-            let relinkTarget = relinkingProjectID
-            relinkingProjectID = nil
-            switch result {
-            case .success(let url): linkProjectFolder(url, relinkingID: relinkTarget)
-            case .failure(let error) where (error as? CocoaError)?.code == .userCancelled: break
-            case .failure(let error): problem = error.localizedDescription
-            }
-        }
-        .sheet(isPresented: $showingNewFile) {
-            MobileNewFileSheet(
-                projects: projects,
-                activeProjectID: activeProject?.id,
-                defaultStorage: defaultStorage,
-                iCloudAvailable: iCloudAvailable
-            ) { kind, name, projectID, storage in
-                createNewFile(kind: kind, name: name, projectID: projectID, storage: storage)
-            }
-        }
-        .sheet(isPresented: $showingNewProject, onDismiss: {
+        .sheet(item: $activeSheet, onDismiss: {
             if pendingFolderPicker {
                 pendingFolderPicker = false
                 folderPicker = true
             }
-        }) {
-            MobileNewProjectSheet(
-                defaultStorage: defaultStorage,
-                iCloudAvailable: iCloudAvailable,
-                onCreate: { name, storage in
-                    createProject(name: name, storage: storage)
-                },
-                onLinkExisting: {
-                    relinkingProjectID = nil
-                    pendingFolderPicker = true
+        }) { sheet in
+            switch sheet {
+            case .newFile:
+                MobileNewFileSheet(
+                    projects: projects,
+                    activeProjectID: activeProject?.id,
+                    defaultStorage: defaultStorage,
+                    iCloudAvailable: iCloudAvailable
+                ) { kind, name, projectID, storage in
+                    createNewFile(kind: kind, name: name, projectID: projectID, storage: storage)
                 }
-            )
+            case .newProject:
+                MobileNewProjectSheet(
+                    defaultStorage: defaultStorage,
+                    iCloudAvailable: iCloudAvailable,
+                    onCreate: { name, storage in
+                        createProject(name: name, storage: storage)
+                    },
+                    onLinkExisting: {
+                        relinkingProjectID = nil
+                        pendingFolderPicker = true
+                    }
+                )
+            }
         }
         .onAppear {
             refresh()
@@ -184,28 +221,6 @@ struct DocumentLibrary: View {
         .alert(String(localized: "Couldn't Open File"), isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button(String(localized: "OK")) {}
         } message: { Text(problem ?? "") }
-        .alert(
-            String(localized: "Re-authorize Project?"),
-            isPresented: Binding(get: { pendingReauthorize != nil }, set: { if !$0 { pendingReauthorize = nil } })
-        ) {
-            Button(String(localized: "Cancel"), role: .cancel) { pendingReauthorize = nil }
-            Button(String(localized: "Re-link")) {
-                guard let pending = pendingReauthorize else { return }
-                pendingReauthorize = nil
-                do {
-                    let updated = try store.reauthorizeProject(id: pending.project.id, url: pending.url, bookmark: pending.bookmark)
-                    section = .project(updated.id)
-                    subfolder = nil
-                    refresh()
-                } catch {
-                    problem = error.localizedDescription
-                }
-            }
-        } message: {
-            if let pending = pendingReauthorize {
-                Text(String(localized: "The folder for project \"\(pending.project.name)\" changed since it was linked. Re-link it to authorize the selected folder?"))
-            }
-        }
     }
 
     private var activeProject: WorkspaceProject? {
@@ -286,7 +301,7 @@ struct DocumentLibrary: View {
                             }
                         }
                         Button {
-                            showingNewProject = true
+                            activeSheet = .newProject
                         } label: {
                             Label(String(localized: "Project"), systemImage: "plus")
                                 .font(.caption.weight(.semibold))
@@ -414,7 +429,7 @@ struct DocumentLibrary: View {
         .navigationTitle(String(localized: "SkyFolio"))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button { showingNewFile = true } label: {
+                Button { activeSheet = .newFile } label: {
                     Image(systemName: "plus")
                 }
                 .accessibilityLabel(String(localized: "New File"))

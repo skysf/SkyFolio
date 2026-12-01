@@ -915,10 +915,13 @@ private struct WorkspaceTabBarView: View {
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(FolioTheme.header.color)
-        .sheet(isPresented: $controller.showingNewFile) { NewFileSheet() }
-        .sheet(isPresented: $controller.showingAddProject) { AddProjectSheet() }
-        .sheet(isPresented: $controller.showingAIConnections) { AIConnectionsSheet() }
-        .sheet(item: $controller.renamingProject) { project in RenameProjectSheet(project: project) }
+        .background {
+            // 四个弹窗各自挂在独立的占位视图上，避免 SwiftUI 同一节点叠加多个 .sheet 时互相覆盖。
+            Color.clear.sheet(isPresented: $controller.showingNewFile) { NewFileSheet() }
+            Color.clear.sheet(isPresented: $controller.showingAddProject) { AddProjectSheet() }
+            Color.clear.sheet(isPresented: $controller.showingAIConnections) { AIConnectionsSheet() }
+            Color.clear.sheet(item: $controller.renamingProject) { project in RenameProjectSheet(project: project) }
+        }
         .alert(String(localized: "SkyFolio"), isPresented: Binding(
             get: { controller.errorMessage != nil },
             set: { if !$0 { controller.errorMessage = nil } }
