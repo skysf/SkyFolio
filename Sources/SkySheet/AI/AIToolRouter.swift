@@ -21,9 +21,10 @@ final class AIToolRouter {
     private init() {}
 
     func handle(_ request: MCPBridge.Request, arrivedAt: ContinuousClock.Instant = ContinuousClock.now) async -> JSONValue {
+        let requestClient = AIClientDirectory.shared.resolvedClientName(request.client)
         guard request.bridge == MCPBridge.version else {
-            // 重启的是对面那个客户端（Claude Code 或 Claude 桌面版），它才会换上新的小程序。
-            let app = request.client.flatMap { $0.isEmpty ? nil : AIAuthorship.brand(ofClient: $0) } ?? "their AI app"
+            // 重启的是对面那个客户端（Claude Code、Claude 桌面版或 WorkBuddy），它才会换上新的小程序。
+            let app = requestClient.map(AIAuthorship.brand(ofClient:)) ?? "their AI app"
             return MCPBridge.textResult(
                 "This SkyFolio and its AI helper come from different versions. Ask the user to restart \(app).",
                 isError: true)
@@ -32,9 +33,8 @@ final class AIToolRouter {
             return MCPBridge.textResult("This SkyFolio does not have the tool \(request.tool). Ask the user to update SkyFolio.",
                                         isError: true)
         }
-        AIClientDirectory.shared.noteConnectedClient(request.client)
+        AIClientDirectory.shared.noteConnectedClient(requestClient)
         let arguments = AIToolArguments(request.arguments)
-        let requestClient = request.client
         guard tool != .getStatus else {
             // 仅续期 30 秒整轮撤销计时，不改写当前排队写入请求的客户端署名。
             AISession.shared.touchActivity()
@@ -43,8 +43,9 @@ final class AIToolRouter {
         let previous = tail
         let work = Task { @MainActor () -> JSONValue in
             await previous?.value
-            // 在排队的请求实际开始执行前才更新共享会话客户端名，避免等待期间其他客户端的 get_status 串改署名。
-            AISession.shared.noteCall(client: requestClient)
+            // 在排队的请求实际开始执行前才更新共享会话客户端名，避免等待期间其他客户端的 get_status 串改署名；
+            // 无法归属到具体客户端（例如未配置的 "skyfolio" 或缺省 client）时明确切回中性 "AI"，绝不沿用上一位客户端及其模型。
+            AISession.shared.noteCall(client: requestClient ?? "AI")
             return await self.execute(tool, arguments, client: requestClient, arrivedAt: arrivedAt)
         }
         tail = Task { _ = await work.value }

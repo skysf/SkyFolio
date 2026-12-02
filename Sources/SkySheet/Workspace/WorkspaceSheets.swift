@@ -243,6 +243,7 @@ struct AIConnectionsSheet: View {
     private var controller: WorkspaceController { WorkspaceController.shared }
     private var claudeCode: ClaudeCodeSetup { ClaudeCodeSetup.shared }
     private var claudeDesktop: ClaudeDesktopSetup { ClaudeDesktopSetup.shared }
+    private var workBuddy: WorkBuddySetup { WorkBuddySetup.shared }
 
     @State private var tab: PanelTab = .clients
 
@@ -299,7 +300,7 @@ struct AIConnectionsSheet: View {
             .padding(.vertical, 11)
             .background(FolioTheme.header.color.opacity(0.6))
         }
-        .frame(width: 580, height: 560)
+        .frame(width: 620, height: 560)
         .background(FolioTheme.paper.color)
         .onAppear { directory.refresh() }
     }
@@ -312,14 +313,16 @@ struct AIConnectionsSheet: View {
 
     private var clientsContent: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(String(localized: "Click Copy Setup Prompt for any AI client and paste it directly into that AI's chat window to connect SkyFolio."))
+            Text(String(localized: "Click Connect for supported apps, or copy a setup prompt to paste into any AI client."))
                 .font(.system(size: 12))
                 .foregroundStyle(FolioTheme.secondaryInk.color)
 
             if let copiedKind = directory.lastCopiedKind, let prompt = directory.lastCopiedPrompt {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text(String(localized: "Copied setup prompt for \(copiedKind.title) — paste into chat:"))
+                        Text(directory.lastCopiedIsVerification
+                             ? String(localized: "Copied prompt for \(copiedKind.title) — paste into chat:")
+                             : String(localized: "Copied setup prompt for \(copiedKind.title) — paste into chat:"))
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(Color.green)
                         Spacer()
@@ -353,10 +356,15 @@ struct AIConnectionsSheet: View {
     private func clientRow(_ kind: AIClientKind) -> some View {
         let connected = directory.isConnected(kind)
         let restartConnecting = (kind == .claudeDesktop && claudeDesktop.status == .restartNeeded(connecting: true))
+            || (kind == .workBuddyChina && workBuddy.status == .restartNeeded(connecting: true))
+        let trustNeeded = (kind == .workBuddyChina && workBuddy.status == .trustNeeded)
         let restartDisconnecting = (kind == .claudeDesktop && claudeDesktop.status == .restartNeeded(connecting: false))
+            || (kind == .workBuddyChina && workBuddy.status == .restartNeeded(connecting: false))
+        let attentionNeeded = !connected && (restartConnecting || trustNeeded)
         let noteMessage: String? = switch kind {
         case .claudeCode: claudeCode.message
         case .claudeDesktop: claudeDesktop.message
+        case .workBuddyChina: connected ? workBuddy.message : workBuddy.guidanceMessage
         default: nil
         }
         return VStack(alignment: .leading, spacing: 6) {
@@ -364,7 +372,7 @@ struct AIConnectionsSheet: View {
                 ZStack(alignment: .bottomTrailing) {
                     AIClientIconView(kind: kind, size: 32)
                     Circle()
-                        .fill(connected ? Color.green : (restartConnecting ? Color.orange : FolioTheme.rule.color))
+                        .fill(connected ? Color.green : (attentionNeeded ? Color.orange : FolioTheme.rule.color))
                         .frame(width: 9, height: 9)
                         .overlay(Circle().strokeBorder(FolioTheme.paper.color, lineWidth: 1.5))
                         .offset(x: 2, y: 2)
@@ -375,10 +383,14 @@ struct AIConnectionsSheet: View {
                         Text(kind.title)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(FolioTheme.ink.color)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                         if let region = kind.regionBadge {
                             Text(region)
                                 .font(.system(size: 9.5, weight: .bold))
                                 .foregroundStyle(FolioTheme.secondaryInk.color)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .background(Capsule().fill(FolioTheme.header.color))
@@ -387,20 +399,35 @@ struct AIConnectionsSheet: View {
                             Text(String(localized: "Connected"))
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(Color.green)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
                                 .background(Capsule().fill(Color.green.opacity(0.14)))
                         } else if restartConnecting {
-                            Text(String(localized: "Restart Claude"))
+                            Text(String(localized: "Restart Needed"))
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(Color.orange)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.orange.opacity(0.16)))
+                        } else if trustNeeded {
+                            Text(String(localized: "Trust Needed"))
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Color.orange)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
                                 .background(Capsule().fill(Color.orange.opacity(0.16)))
                         } else if restartDisconnecting {
-                            Text(String(localized: "Restart to Finish"))
+                            Text(String(localized: "Restart Needed"))
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(FolioTheme.secondaryInk.color)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
                                 .background(Capsule().fill(FolioTheme.header.color))
@@ -409,17 +436,19 @@ struct AIConnectionsSheet: View {
                     Text(kind.subtitle)
                         .font(.system(size: 11))
                         .foregroundStyle(FolioTheme.secondaryInk.color.opacity(0.85))
+                        .lineLimit(1)
                 }
 
                 Spacer(minLength: 6)
 
                 clientActions(kind, connected: connected)
+                    .fixedSize()
             }
 
             if let noteMessage, !noteMessage.isEmpty {
                 Text(verbatim: noteMessage)
                     .font(.system(size: 11))
-                    .foregroundStyle(restartConnecting ? Color.orange : FolioTheme.secondaryInk.color)
+                    .foregroundStyle(attentionNeeded ? Color.orange : FolioTheme.secondaryInk.color)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                     .padding(.leading, 43)
@@ -435,7 +464,7 @@ struct AIConnectionsSheet: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(
                     connected ? Color.green.opacity(0.32)
-                        : (restartConnecting ? Color.orange.opacity(0.42) : FolioTheme.rule.color.opacity(0.45)),
+                        : (attentionNeeded ? Color.orange.opacity(0.42) : FolioTheme.rule.color.opacity(0.45)),
                     lineWidth: 0.75
                 )
         )
@@ -500,6 +529,96 @@ struct AIConnectionsSheet: View {
                     }
                     Button(String(localized: "Copy Setup Prompt")) { _ = directory.copySetupPrompt(for: kind) }
                         .controlSize(.small)
+                }
+
+            case .workBuddyChina:
+                if connected, workBuddy.status == .connected || workBuddy.status == .trustNeeded {
+                    Button(String(localized: "Copy Prompt")) { _ = directory.copyVerificationPrompt(for: kind) }
+                        .controlSize(.small)
+                    Button(String(localized: "Disconnect")) {
+                        workBuddy.disconnect()
+                        directory.noteDisconnected(.workBuddyChina)
+                    }
+                    .controlSize(.small)
+                } else {
+                    switch workBuddy.status {
+                    case .connected:
+                        Button(String(localized: "Copy Prompt")) { _ = directory.copyVerificationPrompt(for: kind) }
+                            .controlSize(.small)
+                        Button(String(localized: "Disconnect")) {
+                            workBuddy.disconnect()
+                            directory.noteDisconnected(.workBuddyChina)
+                        }
+                        .controlSize(.small)
+
+                    case .restartNeeded(connecting: true):
+                        Button(workBuddy.restarting
+                               ? String(localized: "Restarting…")
+                               : String(localized: "Restart WorkBuddy")) {
+                            workBuddy.restartWorkBuddy()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(FolioTheme.accent.color)
+                        .controlSize(.small)
+                        .disabled(workBuddy.restarting)
+                        Button(String(localized: "Disconnect")) {
+                            workBuddy.disconnect()
+                            directory.noteDisconnected(.workBuddyChina)
+                        }
+                        .controlSize(.small)
+                        .disabled(workBuddy.restarting)
+
+                    case .trustNeeded:
+                        if workBuddy.appURL != nil {
+                            Button(String(localized: "Open WorkBuddy")) {
+                                workBuddy.openWorkBuddy()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(FolioTheme.accent.color)
+                            .controlSize(.small)
+                        }
+                        Button(String(localized: "Disconnect")) {
+                            workBuddy.disconnect()
+                            directory.noteDisconnected(.workBuddyChina)
+                        }
+                        .controlSize(.small)
+
+                    case .restartNeeded(connecting: false):
+                        if workBuddy.appURL != nil {
+                            Button(workBuddy.restarting
+                                   ? String(localized: "Restarting…")
+                                   : String(localized: "Restart WorkBuddy")) {
+                                workBuddy.restartWorkBuddy()
+                            }
+                            .controlSize(.small)
+                            .disabled(workBuddy.restarting)
+                        }
+                        if AIHelper.url != nil {
+                            Button(String(localized: "Connect")) {
+                                workBuddy.connect()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(FolioTheme.accent.color)
+                            .controlSize(.small)
+                            .disabled(workBuddy.restarting)
+                        }
+
+                    case .notConnected, .connectedElsewhere, .connectedAsking:
+                        if AIHelper.url != nil, workBuddy.isInstalled {
+                            Button(String(localized: "Connect")) {
+                                workBuddy.connect()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(FolioTheme.accent.color)
+                            .controlSize(.small)
+                        }
+                        Button(String(localized: "Copy Setup Prompt")) { _ = directory.copySetupPrompt(for: kind) }
+                            .controlSize(.small)
+
+                    case .notInstalled:
+                        Button(String(localized: "Copy Setup Prompt")) { _ = directory.copySetupPrompt(for: kind) }
+                            .controlSize(.small)
+                    }
                 }
 
             default:

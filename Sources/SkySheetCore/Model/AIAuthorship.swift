@@ -54,8 +54,12 @@ public struct AIAuthorship: Hashable, Sendable {
     }
 
     /// 客户端报的名字多半是内部代号，换成人认得的（照搬 SrtFlow 的 AISession.displayName）。
+    /// WorkBuddy CLI 会把 MCP 服务名 `"skyfolio"` 当成 clientInfo.name 发过来，未归属到具体客户端时统一回退成 `"AI"`，
+    /// 避免把工作表署名成 App 自己的名字。
     public static func brand(ofClient client: String) -> String {
-        let lowered = client.lowercased()
+        let trimmed = client.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowered = trimmed.lowercased()
+        if lowered.isEmpty || lowered == "skyfolio" || lowered == "skysheet" { return "AI" }
         if lowered.contains("claude-code") || lowered.contains("claude code") { return "Claude Code" }
         if lowered.contains("claude") { return "Claude" }
         if lowered.contains("codex") { return "Codex" }
@@ -66,6 +70,6 @@ public struct AIAuthorship: Hashable, Sendable {
         if lowered.contains("doubao") || lowered.contains("豆包") { return "Doubao" }
         if lowered.contains("cursor") { return "Cursor" }
         if lowered.contains("chatgpt") || lowered.contains("openai") { return "ChatGPT" }
-        return client.isEmpty ? "AI" : client
+        return trimmed
     }
 }

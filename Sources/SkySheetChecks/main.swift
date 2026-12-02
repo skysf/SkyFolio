@@ -28,6 +28,8 @@ if CommandLine.arguments.contains("--financial-regressions") {
 if CommandLine.arguments.contains("--workspace") {
     workspaceChecks()
     mcpChecks()
+    claudeDesktopConfigChecks()
+    workBuddyConfigChecks()
     finishChecks()
 }
 
@@ -80,6 +82,7 @@ workspaceChecks()
 mcpChecks()
 claudeCodeConfigChecks()
 claudeDesktopConfigChecks()
+workBuddyConfigChecks()
 goldenLoanChecks()
 sharedWorkbookChecks()
 displayChecks()

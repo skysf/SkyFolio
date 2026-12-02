@@ -125,6 +125,25 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skyfolio-mcp ─�
 - 「总是允许」存在桌面版自己那里，写不了：连上后的提示告诉用户在对话里点、或在它的 Connectors 设置里一次设好。
 - 钉在 `Sources/SkySheetChecks/ClaudeDesktopConfigChecks.swift`（照桌面版自己写的样子逐字节比、备份权限）。
 
+### WorkBuddy（中国版，`WorkBuddySetup` + `WorkBuddyConfig`）
+
+- 在首页 **AI Connections & MCP** 弹窗里提供一键 `Connect` / `Disconnect`：改 `~/.workbuddy/mcp.json` 的 `mcpServers.skyfolio`
+  （复用 `AIClientConfig` + `JSONText`，按末项语义读写，保留 `skycut` 等已有条目；若该条目先前被标为 `"disabled": true`
+  一并移除恢复启用；遇到同名远程 MCP 条目或现有配置不可读时停止写入并报错，绝不静默覆盖）。
+- **两道 WorkBuddy 机制**：
+  1. WorkBuddy 5.11.x（`com.tencent.workbuddy.mac` / `com.tencent.workbuddy.cn`，按路径回退时也核验 `CFBundleIdentifier`）的
+     `UserMcpProvider` 不监听 `mcp.json` 外部改动，只在启动时读一次；点 `Connect` 或 `Disconnect` 时若它正在运行，
+     把对应进程快照持久记入 UserDefaults（重开 SkyFolio 不丢待重启态），状态切到 `Restart Needed` 并提供由用户显式点击的
+     `Restart WorkBuddy` 按钮（走 `NSRunningApplication.terminate()` 优雅退出，等足 SandboxCenter 宽限期，绝不强杀，退出后自动重新拉起）。
+  2. WorkBuddy 的 `McpTrustStore` 把首次信任存在 `~/.workbuddy/mcp-approvals.json`（键为 `<sha256(trustMaterial)>::skyfolio`，
+     `SkySheetMCPKit` 保持只依赖 Foundation 拼出原文，由 App 侧注入 `CryptoKit.SHA256`），未信任条目不会注入带 `--strict-mcp-config`
+     的会话 CLI。`mcp-approvals.json` 是 WorkBuddy 的安全边界，SkyFolio **只读不写**，只用来区分「待信任（`Trust Needed` +
+     `Open WorkBuddy` 按钮与引导文案）」和「已连接（`Connected`）」，应用级监听切回前台自动刷新首页和弹窗。
+- **握手客户端名兜底**：WorkBuddy CLI 的 `OverriddenUnderlyingMCPServerStdio` 握手时把 server 名 `"skyfolio"` 当成 `clientInfo.name` 发送。
+  `AIToolRouter` / `AIClientDirectory.resolvedClientName` 在本机 WorkBuddy 已连接并信任时把它归属为 `WorkBuddy`，否则连接列表忽略它、
+  写表会话明确设为中性 `"AI"`（不继承上一位客户端及其模型），避免首页冒出 `Other AI: skyfolio` 或把页签署错。
+- 钉在 `Sources/SkySheetChecks/WorkBuddyConfigChecks.swift` 和 `Sources/SkySheetChecks/UI/WorkspaceChecks.swift`。
+
 ## 五、守卫和怎么测
 
 - `MCPChecks`：真起小程序、旁边起假 App，两代协议各喂一遍（握手、清单、转发、客户端名、整数 id、版本错误、App 没开）；
