@@ -79,7 +79,7 @@ enum AIClientKind: String, CaseIterable, Identifiable, Sendable {
         case .workBuddyGlobal:
             ["com.tencent.workbuddy.global", "com.tencent.workbuddy", "com.tencent.codebuddy"]
         case .workBuddyChina:
-            ["com.tencent.workbuddy.cn", "com.tencent.workbuddy", "com.tencent.codebuddy"]
+            ["com.tencent.workbuddy.mac", "com.tencent.workbuddy.cn", "com.tencent.workbuddy", "com.tencent.codebuddy"]
         case .deepSeek:
             ["com.deepseek.chat", "com.deepseek.desktop"]
         case .doubao:
@@ -139,14 +139,20 @@ enum AIClientKind: String, CaseIterable, Identifiable, Sendable {
                 Please add SkyFolio as a local stdio MCP server in WorkBuddy (Global / International Edition):
                 - Server name: \(server)
                 - Command: \(helper)
-                After connecting, call get_status and list_workspace to verify access to my SkyFolio files.
+
+                After saving the config, stop and ask me to restart WorkBuddy if needed and click Trust on "\(server)" \
+                in Connectors → Custom Connectors. Do not click Trust yourself. Once I confirm in a new chat, call \
+                get_status and list_workspace to verify access to my SkyFolio files.
                 """
         case .workBuddyChina:
             return """
                 Please add SkyFolio as a local stdio MCP server in WorkBuddy (China Edition):
                 - Server name: \(server)
                 - Command: \(helper)
-                After connecting, call get_status and list_workspace to verify access to my SkyFolio files.
+
+                After saving ~/.workbuddy/mcp.json, stop and ask me to restart WorkBuddy and click Trust on "\(server)" \
+                in Connectors → Custom Connectors. Do not click Trust yourself. Once I confirm in a new chat, call \
+                get_status and list_workspace to verify access to my SkyFolio files.
                 """
         case .deepSeek:
             return """
@@ -185,12 +191,19 @@ final class AIClientDirectory {
     private(set) var configuredClients: Set<AIClientKind> = []
     var lastCopiedKind: AIClientKind?
     var lastCopiedPrompt: String?
+    var lastCopiedIsVerification = false
 
     private let home = MCPBridge.realHomeDirectory()
     @ObservationIgnored private var expiryTask: Task<Void, Never>?
 
     private init() {
         refresh()
+        // 应用级监听切回前台：哪怕用户先关了连接弹窗再去 WorkBuddy 点击「信任」或停用，回 SkyFolio 时首页侧栏也能立即刷新。
+        _ = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { AIClientDirectory.shared.refresh() }
+        }
     }
 
     var helperPath: String {
@@ -201,9 +214,11 @@ final class AIClientDirectory {
         let previouslyConfigured = configuredClients
         ClaudeCodeSetup.shared.refresh()
         ClaudeDesktopSetup.shared.refresh()
+        WorkBuddySetup.shared.refresh()
         var detected: Set<AIClientKind> = []
         if isConfigured(ClaudeCodeSetup.shared.status) { detected.insert(.claudeCode) }
         if isConfigured(ClaudeDesktopSetup.shared.status) { detected.insert(.claudeDesktop) }
+        if isConfigured(WorkBuddySetup.shared.status) { detected.insert(.workBuddyChina) }
         if codexConfigHasSkyFolio() { detected.insert(.codex) }
         if antigravityConfigHasSkyFolio() { detected.insert(.antigravity) }
         configuredClients = detected
@@ -226,10 +241,40 @@ final class AIClientDirectory {
         refresh()
     }
 
+    /// 归一化 MCP 握手报上来的客户端名：WorkBuddy CLI 会把 MCP 服务名 `"skyfolio"` 当成 `clientInfo.name`，
+    /// 若本机 WorkBuddy（中国版）已连接并信任则归属为 `"workbuddy-cn"`，否则返回 nil 让调用方回退为中性 `"AI"`，
+    /// 避免首页冒出 `Other AI: skyfolio` 或把页签署名成 App 自己的名字。
+    func resolvedClientName(_ rawName: String?) -> String? {
+        if let rawName {
+            let lowered = rawName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if (lowered == MCPServerCore.serverName || lowered == "skysheet"),
+               !isClientConfigured(.workBuddyChina) {
+                // 用户刚在 WorkBuddy 点完「信任」就直接发消息时，可能还没切回过 SkyFolio，
+                // 这里只刷新一次 WorkBuddy 磁盘状态，让首条工具调用就能正确归属为 WorkBuddy。
+                WorkBuddySetup.shared.refresh()
+                if isConfigured(WorkBuddySetup.shared.status) {
+                    configuredClients.insert(.workBuddyChina)
+                }
+            }
+        }
+        return Self.resolveAmbiguousClientName(rawName, workBuddyChinaConnected: isClientConfigured(.workBuddyChina))
+    }
+
+    static func resolveAmbiguousClientName(_ rawName: String?, workBuddyChinaConnected: Bool) -> String? {
+        guard let rawName else { return nil }
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let lowered = trimmed.lowercased()
+        if lowered == MCPServerCore.serverName || lowered == "skysheet" {
+            return workBuddyChinaConnected ? "workbuddy-cn" : nil
+        }
+        return trimmed
+    }
+
     /// 每次收到 MCP 工具调用时记录对端客户端名：即便没有公开本地配置文件的客户端，连上后也会在首页显示已连接。
     func noteConnectedClient(_ rawName: String?, at now: Date = Date()) {
-        guard let rawName, !rawName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let lowered = rawName.lowercased()
+        guard let resolved = resolvedClientName(rawName) else { return }
+        let lowered = resolved.lowercased()
         if lowered.contains("claude-code") || lowered.contains("claude code") {
             liveClients[.claudeCode] = now
         } else if lowered.contains("claude") {
@@ -241,6 +286,10 @@ final class AIClientDirectory {
         } else if lowered.contains("workbuddy") || lowered.contains("codebuddy") {
             if lowered.contains("cn") || lowered.contains("china") {
                 liveClients[.workBuddyChina] = now
+            } else if lowered.contains("global") || lowered.contains("intl") || lowered.contains("international") {
+                liveClients[.workBuddyGlobal] = now
+            } else if WorkBuddySetup.shared.isInstalled {
+                liveClients[.workBuddyChina] = now
             } else {
                 liveClients[.workBuddyGlobal] = now
             }
@@ -250,17 +299,18 @@ final class AIClientDirectory {
             liveClients[.doubao] = now
         } else {
             liveClients[.otherMCP] = now
-            let brand = AIAuthorship.brand(ofClient: rawName)
+            let brand = AIAuthorship.brand(ofClient: resolved)
             if !liveOtherNames.contains(brand) { liveOtherNames.append(brand) }
         }
         scheduleNextExpiry()
     }
 
-    /// 仅反映本机配置文件是否已经接好（用来决定 Claude Code / Desktop 显示 Connect 还是 Disconnect）。
+    /// 仅反映本机配置文件是否已经接好（用来决定 Claude Code / Desktop / WorkBuddy 显示 Connect 还是 Disconnect）。
     func isClientConfigured(_ kind: AIClientKind) -> Bool {
         switch kind {
         case .claudeCode: return isConfigured(ClaudeCodeSetup.shared.status)
         case .claudeDesktop: return isConfigured(ClaudeDesktopSetup.shared.status)
+        case .workBuddyChina: return isConfigured(WorkBuddySetup.shared.status)
         default: return configuredClients.contains(kind)
         }
     }
@@ -278,14 +328,28 @@ final class AIClientDirectory {
         return AIClientKind.allCases.filter { isConnected($0, now: now) }
     }
 
+    /// 复制完整的连接设置提示词（始终包含配置步骤，供 `Copy Setup Prompt` 按钮使用）。
     @discardableResult
     func copySetupPrompt(for kind: AIClientKind) -> String {
         let prompt = kind.setupPrompt(helper: helperPath)
+        storeCopiedPrompt(prompt, for: kind, isVerification: false)
+        return prompt
+    }
+
+    /// 复制已连接后的精简验证提示词（供已连接状态的 `Copy Prompt` 按钮使用）。
+    @discardableResult
+    func copyVerificationPrompt(for kind: AIClientKind) -> String {
+        let prompt = "Call SkyFolio's get_status and list_workspace tools to verify access to my open spreadsheets and projects."
+        storeCopiedPrompt(prompt, for: kind, isVerification: true)
+        return prompt
+    }
+
+    private func storeCopiedPrompt(_ prompt: String, for kind: AIClientKind, isVerification: Bool) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(prompt, forType: .string)
         lastCopiedKind = kind
         lastCopiedPrompt = prompt
-        return prompt
+        lastCopiedIsVerification = isVerification
     }
 
     /// 自检或切换环境时重置实时握手缓存。

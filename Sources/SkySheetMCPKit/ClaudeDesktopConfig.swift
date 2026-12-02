@@ -21,42 +21,33 @@ public enum ClaudeDesktopConfig {
         message: "Claude's config file is not valid JSON, so SkyFolio left it alone.")
     private static let serversNotObject = AIClientConfig.FormatError(
         message: "\"mcpServers\" in Claude's config file is not an object, so SkyFolio left it alone.")
+    private static let remoteEntryConflict = AIClientConfig.FormatError(
+        message: "An existing \"skyfolio\" server in Claude's config file is a remote MCP entry, so SkyFolio left it alone.")
+    private static let writeFailure = AIClientConfig.FormatError(
+        message: "SkyFolio could not write Claude's config file.")
 
     /// 让 skyfolio 这一项启动 `helper`。没有就加在 mcpServers 末尾（没有 mcpServers 就补上）；指着别的小程序（App 挪过
     /// 位置）就只换掉 command 那个字符串，这一项里别的（env 之类）留着。已经是它返回 nil：不用写。
     public static func connecting(helper: String, in data: Data?) throws(AIClientConfig.FormatError) -> Data? {
-        let name = AIClientConfig.serverName
-        let entry = JSONNewValue.object([("command", .string(helper)), ("args", .array([]))])
-        guard let text = try AIClientConfig.scan(data, invalid: notJSON) else {
-            // 没有文件：照桌面版自己写的样子（两格缩进，末尾不换行）。
-            return Data(JSONLayout().render(.object([("mcpServers", .object([(name, entry)]))]), indent: "").utf8)
-        }
-        guard let servers = text.root.member("mcpServers") else {
-            return text.addingMember("mcpServers", .object([(name, entry)]), to: text.root, in: nil)
-        }
-        guard servers.value.members != nil else { throw serversNotObject }
-        guard let current = servers.value.member(name) else {
-            return text.addingMember(name, entry, to: servers.value, in: servers)
-        }
-        guard let command = current.value.member("command"), let path = command.value.string else {
-            return text.replacingValue(current.value, with: entry, in: current)
-        }
-        return path == helper ? nil : text.replacingValue(command.value, with: .string(helper), in: command)
+        try AIClientConfig.connectingServer(
+            helper: helper,
+            in: data,
+            clearDisabled: false,
+            trailingNewline: false,
+            notJSON: notJSON,
+            serversNotObject: serversNotObject,
+            remoteEntryConflict: remoteEntryConflict,
+            writeFailure: writeFailure
+        )
     }
 
     /// 去掉 skyfolio 这一项（写了几次去几次），只删它和它的逗号；mcpServers 空了留着 `{}`。没有返回 nil：不用写。
     public static func disconnecting(in data: Data?) throws(AIClientConfig.FormatError) -> Data? {
-        guard var text = try AIClientConfig.scan(data, invalid: notJSON) else { return nil }
-        var changed = false
-        while let servers = text.root.member("mcpServers") {
-            guard let members = servers.value.members else { throw serversNotObject }
-            guard let index = members.lastIndex(where: { $0.key == AIClientConfig.serverName }) else { break }
-            guard let next = JSONText(text.removingMember(at: index, of: servers.value)) else {
-                throw AIClientConfig.FormatError(message: "SkyFolio could not write Claude's config file.")
-            }
-            text = next
-            changed = true
-        }
-        return changed ? Data(text.bytes) : nil
+        try AIClientConfig.disconnectingServer(
+            in: data,
+            notJSON: notJSON,
+            serversNotObject: serversNotObject,
+            writeFailure: writeFailure
+        )
     }
 }

@@ -505,11 +505,47 @@ func workspaceUIChecks() async {
             try? FileManager.default.removeItem(atPath: trashPath)
         }
 
-        // 所有客户端的复制提示词都包含 skyfolio-mcp。
+        // 所有客户端的复制提示词都包含 skyfolio-mcp；WorkBuddy 提示词明确提醒信任与新开会话。
         for kind in AIClientKind.allCases {
             let prompt = kind.setupPrompt(helper: "/Applications/SkyFolio.app/Contents/Helpers/skyfolio-mcp")
             check(prompt.contains("skyfolio-mcp"), "\(kind.rawValue) setup prompt includes helper path")
         }
+        for wbKind in [AIClientKind.workBuddyChina, AIClientKind.workBuddyGlobal] {
+            let prompt = wbKind.setupPrompt(helper: "/Applications/SkyFolio.app/Contents/Helpers/skyfolio-mcp")
+            check(prompt.contains("Trust") && prompt.contains("new chat") && prompt.contains("Do not click Trust yourself"),
+                  "\(wbKind.rawValue) setup prompt guides user to Trust without delegating Trust click to agent")
+        }
+
+        // 独立 Gemini CLI 与 Antigravity 保持各自署名；WorkBuddy CLI 握手上报服务名 "skyfolio" 时不污染 Other AI，
+        // 且无法归属时写入切回中性 "AI" 而不继承上一位客户端的署名和模型。
+        checkEqual(AIAuthorship.brand(ofClient: "gemini-cli"), "Gemini", "standalone Gemini CLI keeps Gemini brand")
+        checkEqual(AIAuthorship.brand(ofClient: "antigravity-ide"), "Antigravity", "Antigravity keeps Antigravity brand")
+        checkEqual(AIAuthorship.brand(ofClient: "skyfolio"), "AI", "server name skyfolio never becomes sheet brand")
+        checkEqual(AIClientDirectory.resolveAmbiguousClientName("skyfolio", workBuddyChinaConnected: false), nil,
+                   "unconfigured ambiguous skyfolio client falls back to nil")
+        checkEqual(AIClientDirectory.resolveAmbiguousClientName("skyfolio", workBuddyChinaConnected: true), "workbuddy-cn",
+                   "connected WorkBuddy resolves ambiguous skyfolio client to workbuddy-cn")
+        AIClientDirectory.shared.resetLiveClientsForTesting()
+        AIClientDirectory.shared.noteConnectedClient("skyfolio")
+        check(!AIClientDirectory.shared.isConnected(.otherMCP), "ambiguous skyfolio client does not pollute Other AI")
+        check(AIClientDirectory.shared.liveOtherNames.isEmpty, "ambiguous skyfolio client leaves liveOtherNames empty")
+
+        // 先收到 Codex 请求，再收到无法归属的 "skyfolio" 请求时，AISession 必须切回中性 "AI"，绝不沿用 Codex 及其模型。
+        AISession.shared.noteCall(client: "codex-cli")
+        AISession.shared.model = "gpt-5"
+        _ = await call(.listWorkspace, [:], client: "skyfolio")
+        checkEqual(AISession.shared.clientName, "AI", "unattributed skyfolio call resets AISession clientName to AI")
+        checkEqual(AISession.shared.model, nil, "unattributed skyfolio call does not inherit prior client's model")
+
+        // Copy Setup Prompt 即使客户端有近期活跃调用也始终返回设置步骤；Copy Verification Prompt 才返回精简校验指令。
+        AIClientDirectory.shared.noteConnectedClient("workbuddy-cn")
+        let setupCopy = AIClientDirectory.shared.copySetupPrompt(for: .workBuddyChina)
+        check(setupCopy.contains("skyfolio-mcp") && setupCopy.contains("mcp.json"),
+              "copySetupPrompt always copies full setup steps even when client has live activity")
+        let verifyCopy = AIClientDirectory.shared.copyVerificationPrompt(for: .workBuddyChina)
+        check(verifyCopy.contains("get_status") && !verifyCopy.contains("mcp.json"),
+              "copyVerificationPrompt copies concise verification prompt")
+        AIClientDirectory.shared.resetLiveClientsForTesting()
     } catch {
         fail("unexpected workspace check error: \(error)")
     }

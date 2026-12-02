@@ -127,6 +127,7 @@ struct SettingsView: View {
         case .connectedAsking: Text("Connected · asks before each tool").foregroundStyle(.orange)
         case .connectedElsewhere: Text("Connected to another copy of SkyFolio").foregroundStyle(.orange)
         case .restartNeeded: Text("Restart Claude to finish").foregroundStyle(.orange)
+        case .trustNeeded: Text("Trust in WorkBuddy").foregroundStyle(.orange)
         case .notConnected: Text("Not connected").foregroundStyle(.secondary)
         case .notInstalled: Text("Not installed").foregroundStyle(.tertiary)
         }
@@ -143,7 +144,7 @@ struct SettingsView: View {
                     AIClientDirectory.shared.noteDisconnected(.claudeCode)
                 }
             }
-        case .notConnected, .connectedAsking, .connectedElsewhere, .notInstalled, .restartNeeded:
+        case .notConnected, .connectedAsking, .connectedElsewhere, .notInstalled, .restartNeeded, .trustNeeded:
             if code.cli != nil {
                 Button("Connect") {
                     Task {
@@ -167,7 +168,7 @@ struct SettingsView: View {
                 desktop.disconnect()
                 AIClientDirectory.shared.noteDisconnected(.claudeDesktop)
             }
-        case .notConnected, .connectedElsewhere, .connectedAsking, .restartNeeded(connecting: false):
+        case .notConnected, .connectedElsewhere, .connectedAsking, .restartNeeded(connecting: false), .trustNeeded:
             Button("Connect") {
                 desktop.connect()
                 AIClientDirectory.shared.refresh()
