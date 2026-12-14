@@ -21,7 +21,7 @@
   CI 把它拆成两台 macOS 并行跑：`scripts/check-all.sh core`（编译、SkySheetChecks、SampleData 守卫）和
   `scripts/check-all.sh ui`（UI 自检）。两台还分别跑一个移动端配置，覆盖 iPadOS 26.5 和 iOS 18.6。汇总的 `check-all` 两边都 success 才绿。
   移动端配置由 `scripts/ci-scope.sh` 决定跑不跑（作者 2026-12-13 定）：改动全落在 Mac App、Mac 自检、MCP、文档、
-  `packaging/`、`scripts/`（除了 `check-ios.sh` 和它自己）里就跳过，一轮约 3 分钟；共用库、`Package.swift`、`Fixtures/`、
+  `packaging/`（除了移动端也用的 `Assets.xcassets`）、`scripts/`（除了 `check-ios.sh` 和它自己）里就跳过，一轮约 3 分钟；共用库、`Package.swift`、`Fixtures/`、
   `Mobile/`、新加的目录和 `checks.yml` 都照跑。跳的是步骤，`check-all` 照样报成功。新加 Mac 专用的目标时，把它补进脚本的白名单。
   不带参数就是全部 Mac 自检，重，默认交给 CI。
   移动端失败的用例会在同一台模拟器上自动再跑一次，重跑才过的在 PR 上标黄色警告。模拟器的「文件」服务自己交不出所选文件时
