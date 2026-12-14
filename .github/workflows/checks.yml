@@ -1,4 +1,6 @@
 # 两台 macOS 同时跑 Mac 自检和移动端 UI。check-all 是 main 保护规则要求的汇总项。
+# 只改 Mac 或文档时跳过模拟器那两步（scripts/ci-scope.sh，作者 2026-12-13 定）：跳的是步骤不是 job，
+# verify 照样 success，check-all 照样绿，不会因为「被跳过」卡住合并。
 name: checks
 
 on:
@@ -33,7 +35,17 @@ jobs:
             family: iPhone
             runtime: "18.6"
     steps:
-      - uses: actions/checkout@v4
+      # 深度 2：PR 的合并提交和 main 推上来的合并提交，第一个父提交就是改动前的 main，ci-scope.sh 拿它比。
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Decide whether mobile checks are needed
+        id: scope
+        env:
+          # 基准只经 env 传进脚本，不直接拼进 run:。PR 比合并提交的第一个父提交；push 比推之前的 main。
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: scripts/ci-scope.sh "$BASE"
 
       - name: Select Xcode for iOS 18.6
         if: matrix.host == 'macos-15'
@@ -46,7 +58,7 @@ jobs:
           xcodebuild -version
 
       - name: Cache SwiftPM build products
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ matrix.cache }}
           key: swiftpm-${{ matrix.suite }}-${{ matrix.host }}-${{ hashFiles('Package.swift') }}
@@ -56,6 +68,7 @@ jobs:
         run: scripts/check-all.sh "${{ matrix.suite }}"
 
       - name: Build SkyFolio and verify Files, autosave and version history
+        if: steps.scope.outputs.mobile == 'true'
         env:
           SKYFOLIO_SIM_FAMILY: ${{ matrix.family }}
           SKYFOLIO_SIM_RUNTIME: ${{ matrix.runtime }}
@@ -63,8 +76,8 @@ jobs:
         run: scripts/check-ios.sh
 
       - name: Upload simulator app and test screenshots
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.scope.outputs.mobile == 'true' }}
+        uses: actions/upload-artifact@v7
         with:
           name: SkyFolio-Mobile-${{ matrix.family }}
           path: ${{ runner.temp }}/SkyFolio-Mobile
