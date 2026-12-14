@@ -348,7 +348,7 @@ func workspaceUIChecks() async {
         _ = await call(.manageWorkspace, ["action": "delete_file", "path": .string(project.url.path)], expectError: true)
         check(!promptAsked, "refuses deleting project root")
 
-        // 目标工作簿存在格内编辑草稿或未确认 AI 修改时，delete_file 必须直接拒绝，绝不替用户提交草稿。
+        // 目标工作簿存在格内编辑草稿或没写进文件的改动时，delete_file 必须直接拒绝，绝不替用户提交草稿。
         if let openBook = AIWorkbooks.open.first(where: { $0.fileURL?.standardizedFileURL.path == URL(fileURLWithPath: xlsxPath).standardizedFileURL.path }),
            let session = openBook.session {
             session.select(CellAddress(row: 2, column: 0))
@@ -360,13 +360,13 @@ func workspaceUIChecks() async {
             check(session.sheet.cells[CellAddress(row: 2, column: 0)] == nil, "draft cell remains unwritten on disk and model")
             session.cancelEditing()
 
-            openBook.beforeUnconfirmedAI = session.workbook
+            openBook.lastSaveIssue = WorkbookAutosave.Issue.externalChange
             promptAsked = false
             _ = await call(.manageWorkspace, ["action": "delete_file", "path": .string(xlsxPath)], expectError: true)
-            check(!promptAsked, "refuses deleting workbook with unconfirmed AI edits before prompting")
+            check(!promptAsked, "refuses deleting workbook whose last save failed before prompting")
             check(FileManager.default.fileExists(atPath: xlsxPath), "unsaved workbook remains on disk")
             check(AIWorkbooks.open.contains(where: { $0 === openBook }), "unsaved workbook stays open")
-            openBook.beforeUnconfirmedAI = nil
+            openBook.lastSaveIssue = nil
         }
 
         // 等待确认期间若目标文件被调包（inode 改变），批准后也必须拒绝删除。

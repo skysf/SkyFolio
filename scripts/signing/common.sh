@@ -13,8 +13,8 @@
 # 证书和私钥在 login 钥匙串里，不进仓库、不进 CI。按仓库钉着的 SHA-1 找，不按名字：名字可能对上好几把。
 SIGNING_TEAM_ID="26TVX3S9FR"
 SIGNING_PIN_FILE="packaging/signing-identity.sha1"
-# notarytool 存在钥匙串里的凭据（团队 API Key）。备用的另一份见 docs/release.md。
-NOTARY_PROFILE="${SKYFOLIO_NOTARY_PROFILE:-skylu-notary}"
+# notarytool 存在钥匙串里的凭据，所有 Mac App 共用（作者 2026-12-14 定）。备用的另一份见 docs/release.md。
+NOTARY_PROFILE="${SKYFOLIO_NOTARY_PROFILE:-notary-26TVX3S9FR}"
 
 # 仓库钉着的 SHA-1（小写）；文件不在或没有内容输出空。
 signing_pinned_sha1() {

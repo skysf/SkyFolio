@@ -15,19 +15,7 @@
 
 ## 一、接下来先做（作者 2026-12-13 更新顺序）
 
-1. **去掉「AI 改动按 ⌘S 才写回」的设置开关**（作者 2026-12-13 定：先做这一项，和 BUG-002、OPT-003 一个 PR 做完）。作者 2026-11-25 说它多余，效率低、步骤多：AI 改完直接存，退回靠历史。
-   - PR #24 只让 save_copy `replace=true` 不受它拦（等于替用户按 ⌘S），开关本身没删。
-   - 要删的：
-     - 设置页的开关（`SettingsWindow.swift`）；
-     - `WorkbookDocument.aiConfirmationKey` 和 `beforeUnconfirmedAI` 那一套，包括状态栏的「Saved in history · ⌘S to apply AI edits」；
-     - `docs/architecture/mcp.md` 第 6 条的说明；
-     - 自检里打开这个开关的用例。
-   - 设计文档里「AI 的改动不按 ⌘S 不落盘」的说法跟着改，比如第十三节 M9 的验收。
-   - 连带核对作者报告 BUG-002：
-     - 0.3.5 时，保存以后 AI 提示条还写着「Nothing is saved until you press ⌘S」。现在代码里已经没有这句，0.3.10 以后没复测。
-     - 提示条和 MCP 的 `get_status` 要用同一个保存状态。验收：未保存、保存成功、保存失败三种情况，窗口提示和 MCP 一致。
-   - 2026-12-13 再看：PR #33 的 `AIWorkspaceTools.swift`（删文件前检查有没有没存的改动）也用上了 `beforeUnconfirmedAI`，一起删。
-2. **Excel 公式兼容性和支持情况查询**（作者报告 FUN-004 后续，2026-11-28 确认兼容目标）。
+1. **Excel 公式兼容性和支持情况查询**（作者报告 FUN-004 后续，2026-11-28 确认兼容目标）。
    - 让用户能查当前版本支持哪些函数，写入前能看到工作簿里哪些公式还算不了。
    - 继续补齐 Excel 函数和引用语法，包括动态数组和表格结构化引用，用 Excel 保存的结果对照重算。
 
@@ -42,7 +30,7 @@
    - 在模拟运算表的区域里改一格：应该弹提示说只能在 Excel 里改，什么都没变。
    - 打开大表（比如 `m5-performance.md` 里造的 `data-100k.xlsx`）：速度和 0.3.4 差不多。PR #17 让读文件多了命名空间判断，没测过读大表的耗时。
 3. **日常用一周**，看有没有卡壳。这是 M5 的验收。
-4. **上 App Store 之前，在开发者网站建三样东西**（见第六节「App Store 和真机」）：
+4. **上 App Store 之前，在开发者网站建三样东西**（见第六节「App Store 和真机」；2026-12-14 用 API 查过：证书和描述文件没有，App ID 没打开 iCloud；容器建没建 API 查不到）：
    - Apple Distribution 证书；
    - iCloud 容器 `iCloud.ai.skylu.skyfolio`，并在 SkyFolio 的 App ID 上打开 iCloud（PR #33 起移动端带了这个 entitlement）；
    - SkyFolio 的 App Store 描述文件（要在上一条之后建，里面才有 iCloud）。
@@ -62,7 +50,7 @@
 
 ## 三、作者使用报告里还没做的
 
-来自作者用 SkyFolio 管自己表格时记的使用报告（本机文件，不进仓库），编号沿用报告里的。FUN-004、BUG-002 已排进第一节。做完一项，这里和报告里都删掉。
+来自作者用 SkyFolio 管自己表格时记的使用报告（本机文件，不进仓库），编号沿用报告里的。FUN-004 已排进第一节。做完一项，这里和报告里都删掉。
 
 - **BUG-001 转为普通工作表后，紫色标签下划线还在**。右键 AI 表的标签选「Mark as Original Data」，徽标和浅紫底色没了，下划线仍是紫色：文件里还存着 `tabColor rgb="FFAF52DE"`。0.3.5 复现过，0.3.10 以后待复测。
   - 改法：工作表角色、作者徽标和标签颜色分开。AI 角色自动加的紫色，取消角色时一起清掉；用户手动选的标签颜色保留。右键菜单加「标签颜色 → 无」，不用切换 AI 编辑权限。
@@ -86,9 +74,6 @@
 - **OPT-002 按宽度显示的视图**。横向的月度总览在 100% 缩放下，最右边的指标会出屏。
   - 希望：「已用列适应窗口宽度」的视图选项；只是视图设置，不改表格原有列宽。
   - 验收：不改列宽就能一屏看到 1–12 月和右侧关键指标，一键切回原缩放。
-- **OPT-003 统一改名后的 MCP 状态和文档**。`get_status` 同时返回 `app` 和旧名 `skysheet`，内容相同，文档没说明。
-  - 希望：文档和示例以 `app` 为准；保留旧字段就标明是兼容用的；写清当前工作簿是自动保存、手动保存，还是有待保存的修改。
-  - 验收：新客户端只看 `app` 就能认出版本和保存状态，旧客户端兼容期内照常读旧字段。
 
 ## 四、排查出来、还没修的问题
 
@@ -222,9 +207,7 @@ PR #17（2026-11-16、17）修读文件、保存、恢复时留下的。都是�
 - **Mac 版和 iCloud 容器**（读代码看出来的，没实测）：商店外的 Developer ID 版没有 iCloud entitlement，
   `WorkspaceStore.detectICloudLocation` 只能直接找 `~/Library/Mobile Documents/iCloud~ai~skylu~skyfolio`。这个目录要等移动端在同一个账号下
   建过才有；没有时退回 iCloud Drive 根目录下的 `SkyFolio` 文件夹，iPhone、iPad 的 SkyFolio 容器里看不到那里。第二节第 6 条验过才算数。
-- **核对 App Store Connect API Key 的权限**。作者 2026-12-14 配好了本机的 `~/.appstoreconnect/asc.mjs`（用法见 `docs/release.md`），查 App 记录已经试通；
-  上传、改商店页要 App Manager 权限，这把 Key 是不是还没核对（公证用的 `skylu-notary` 只有 Developer 权限，上传用不了）。
-- **定 iPhone、iPad 的包怎么归档、签名、上传**：本机没有 Xcode，只有命令行工具。
+- **定 iPhone、iPad 的包怎么归档、签名、上传**：本机已经装了 Xcode 27.2，可以在本机归档，流程还没定。
 - **iPhone、iPad 真机验收**：本地「文件」和 iCloud Drive 里的表格打开、编辑、写回。模拟器上验过，真机还没有。
 - **Mac 上 App Store 之前的沙盒改造**：AI 按路径打开文件、MCP 的 socket、连接 Claude Code 时改它的配置，在沙盒里都得重做。商店签名、沙盒里的文件访问和 AI 连接都还没验证。
 - **上 App Store 或正式推广之前，正式查一次商标**：USPTO、EUIPO、中国商标网（设计第 1 条）。

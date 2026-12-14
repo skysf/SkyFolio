@@ -8,11 +8,23 @@ extension WorkbookDocument {
         latestEdit = nil
         autosavedRevision = nil
         lastSaveIssue = nil
-        beforeUnconfirmedAI = nil
+        // 窗口里现在就是文件里的内容。存不了以后选了重新载入，底栏也不能还写着没存成。
+        session?.saveState = settled(.unchanged)
+    }
+
+    /// 文件里就是现在这样的时候该显示什么。打开的是 csv / tsv、窗口里不止一张表（AI 加的，或者重开时从历史找回的），
+    /// 文件里就不全，不能只说存好了。
+    func settled(_ state: WorkbookSaveState) -> WorkbookSaveState {
+        guard csvFormat != nil, let session, session.workbook.sheets.count > 1 else { return state }
+        return .savedOneSheet
     }
 
     func saveStep(_ title: String, aiRound: UUID? = nil) {
-        guard let session, let url = fileURL, var writer = autosaveWriter else { return }
+        guard let session else { return }
+        guard let url = fileURL, var writer = autosaveWriter else {
+            session.saveState = .unsaved
+            return
+        }
         if url.standardizedFileURL != writer.url.standardizedFileURL {
             finishAutosave()
             writer = WorkbookAutosave(url: url, bytes: writer.lastFileBytes, format: csvFormat,
@@ -20,9 +32,9 @@ extension WorkbookDocument {
             autosaveWriter = writer
         }
         let change = WorkbookAutosave.Change(title, workbook: session.workbook, source: source, baseline: baseline,
-                                             writesOriginal: beforeUnconfirmedAI == nil, aiRound: aiRound)
+                                             aiRound: aiRound)
         latestEdit = change.id
-        session.saveStatus = String(localized: "Saving…")
+        session.saveState = .saving
         writer.submit(change) { [weak self] receipt in self?.accept(receipt) }
     }
 
@@ -35,14 +47,11 @@ extension WorkbookDocument {
         guard latestEdit == receipt.id else { return }
         lastSaveIssue = receipt.error
         if let error = receipt.error {
-            session?.saveStatus = String(localized: "Couldn't save · \(error.localizedDescription)")
+            session?.saveState = .failed(error.localizedDescription)
             if !isDocumentEdited { updateChangeCount(.changeDone) }
-        } else if beforeUnconfirmedAI != nil {
-            session?.saveStatus = String(localized: "Saved in history · ⌘S to apply AI edits")
-            latestEdit = nil
         } else {
             fileModificationDate = receipt.modificationDate ?? fileModificationDate
-            session?.saveStatus = String(localized: "Saved")
+            session?.saveState = settled(.saved)
             backedUp = true
             latestEdit = nil
             updateChangeCount(.changeCleared)
@@ -53,13 +62,12 @@ extension WorkbookDocument {
     }
 
     /// AI 用 save_copy replace=true 存回本文件：等于替用户按 ⌘S，不弹窗（作者 2026-11-25：AI 改完直接存，靠历史退回）。
-    /// 等后台写完；还在等 ⌘S 的 AI 改动这时写回。写不回去（比如文件被别的程序改过）就抛出原因：文件不动，改动在历史里。
+    /// 等后台写完，还有没进文件的改动就再写一次。写不回去（比如文件被别的程序改过）就抛出原因：文件不动，改动在历史里。
     func writeBackNow() throws {
         guard autosaveWriter != nil else { throw CocoaError(.fileWriteUnknown) }
         finishAutosave()
-        if lastSaveIssue == nil, beforeUnconfirmedAI != nil || isDocumentEdited {
-            beforeUnconfirmedAI = nil
-            saveStep(String(localized: "Apply AI Changes"), aiRound: AISession.shared.roundID)
+        if lastSaveIssue == nil, isDocumentEdited {
+            saveStep(String(localized: "Save"), aiRound: AISession.shared.roundID)
             finishAutosave()
         }
         if let lastSaveIssue { throw lastSaveIssue }
@@ -109,7 +117,6 @@ extension WorkbookDocument {
         session.resetSelection()
         undoManager?.removeAllActions()
         updateChangeCount(.changeDone)
-        beforeUnconfirmedAI = nil
         saveStep(String(localized: "Restore \(version.title)"))
     }
 }
