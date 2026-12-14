@@ -38,7 +38,7 @@ struct BottomBar: View {
                 .padding(.horizontal, 6)
             }
             Spacer(minLength: 12)
-            if let status = session.saveStatus {
+            if let status = session.saveState.label {
                 Text(status).font(.caption).foregroundStyle(FolioTheme.secondaryInk.color)
                     .lineLimit(1).help(status).padding(.trailing, 8)
             }
