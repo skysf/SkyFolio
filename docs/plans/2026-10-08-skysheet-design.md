@@ -33,7 +33,7 @@ SkySheet 是一个**给 AI 用的**轻量 macOS 表格工具：
 
 | # | 方面 | 决定 | 理由 |
 | --- | --- | --- | --- |
-| 1 | 名字 | App 叫 SkySheet；bundle id `ai.skylu.skysheet`；MCP 服务名 `skysheet`；仓库 `skysf/SkySheet`（公开）。**计划（2026-11-16 定，M6 做）：改名 SkyFolio**，对外全名「SkyFolio by Skylu」；bundle id `ai.skylu.skyfolio`，MCP 服务名 `skyfolio`，仓库 `skysf/SkyFolio`；App 第一次启动时把备份、恢复副本和两家 AI 客户端配置里的 `skysheet` 条目迁过来（新方案第七节）。xlsx 里 AI 的 sheet 的标记 `SkySheet.AI.` 不改；表格引擎的模块继续叫 `SkySheet*` | Excel 是微软的商标，Numbers 是苹果的，Sheet 是普通词。skylu 是作者的个人品牌（skylu.ai）；SkyStudio 是另一个品牌，不混用。改名是因为它要开 Word、Markdown，不只是表格了。已知撞名：韩国 MUIN 公司 2026-10 发布的天文照片 Mac app「Skyfolio」（也走 GitHub Releases），安卓上 Snapwood 的「SkyFolio - OneDrive Photos」；作者知道后仍选它，全名带上品牌来区分；上 App Store 或正式推广之前，去 USPTO、EUIPO、中国商标网正式查一次。`SkySheet.AI.` 已经写进了用户的文件，改了旧文件就认不出来 |
+| 1 | 名字 | App 叫 SkySheet；bundle id `ai.skylu.skysheet`；MCP 服务名 `skysheet`；仓库 `skysf/SkySheet`（公开，2026-12-14 已改名 `skysf/SkyFolio`）。**计划（2026-11-16 定，M6 做）：改名 SkyFolio**，对外全名「SkyFolio by Skylu」；bundle id `ai.skylu.skyfolio`，MCP 服务名 `skyfolio`，仓库 `skysf/SkyFolio`；App 第一次启动时把备份、恢复副本和两家 AI 客户端配置里的 `skysheet` 条目迁过来（新方案第七节）。xlsx 里 AI 的 sheet 的标记 `SkySheet.AI.` 不改；表格引擎的模块继续叫 `SkySheet*` | Excel 是微软的商标，Numbers 是苹果的，Sheet 是普通词。skylu 是作者的个人品牌（skylu.ai）；SkyStudio 是另一个品牌，不混用。改名是因为它要开 Word、Markdown，不只是表格了。已知撞名：韩国 MUIN 公司 2026-10 发布的天文照片 Mac app「Skyfolio」（也走 GitHub Releases），安卓上 Snapwood 的「SkyFolio - OneDrive Photos」；作者知道后仍选它，全名带上品牌来区分；上 App Store 或正式推广之前，去 USPTO、EUIPO、中国商标网正式查一次。`SkySheet.AI.` 已经写进了用户的文件，改了旧文件就认不出来 |
 | 2 | 许可证 | AGPL-3.0 | 和 SrtFlow 一样；MCP 协议代码从 SrtFlow 搬来，两边一致 |
 | 3 | 平台 | 已发布的版本支持 Apple 芯片 Mac（macOS 15 起）。2026-11-24 定下三端目标，增加 iPhone、iPad，日后上架 App Store | 三端共用文件和公式引擎。移动端共用触屏交互，Mac 继续使用 AppKit |
 | 4 | 签名 | 自签名证书「Skylu Signing」，作者所有个人工具共用；不公证。2026-11-26 改：SkyFolio 用 Developer ID 签名并公证 | 第十一节 |
@@ -1074,7 +1074,7 @@ Tools by need:
 
 - 2026-11-16 修界面与编辑排查第 1、2、3、5、6、9、10、11、12、13 条：内部复制保留值、类型和日期系统，页签操作先提交编辑，
   超过 100 万格先拒绝复制，非法颜色安全回退，深色灰底与文字配对，宽高框按地区往返；补合并跨窗格边框、居中溢出锚点和活动格越界扩展。
-  加后台真实 AppKit 自检、显式截图外观和仅方向键测速筛选；复现、像素和性能证据见 [PR #14](https://github.com/skysf/SkySheet/pull/14)。
+  加后台真实 AppKit 自检、显式截图外观和仅方向键测速筛选；复现、像素和性能证据见 [PR #14](https://github.com/skysf/SkyFolio/pull/14)。
 
 - 2026-11-16 按 PR #14 复审修正：粘贴公式丢弃源缓存，日期与时间保留格式、跨系统换算；编辑绑定 sheet 编号，关窗口先提交；复制稀疏编码并限制大选区填充；画布随活动格缩回。自检覆盖真实复制入口和同步滚动条布局，过程证据只留在 PR 描述。
 - 2026-11-16 PR #14 最后一轮：跨日期系统粘贴到常规格只留生效的日期段，目标系统里没有的日子不换算（8.2 节、第十五节）；
