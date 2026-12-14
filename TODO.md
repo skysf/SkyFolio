@@ -7,7 +7,7 @@
 > - 第一次回复作者时，用两三句话提醒他还剩哪些事，先说第一节「接下来先做」和第二节「要作者做的」。
 > - 做完一项就从这里删掉，提交说明里写上 PR 号；新发现、这次不修的问题也记到这里。
 >
-> 最后更新：2026-12-13。
+> 最后更新：2026-12-14。
 >
 > 2026-11-29 以后合进来、这一页当时没记的：PR #32 M7 Markdown、M8 Word 只读；PR #33 统一工作区主页（项目栏、多标签、分屏、
 > 新建文件、多 AI 客户端连接面板、MCP 的 `list_workspace` / `create_file` / `manage_workspace`，方案见
@@ -42,11 +42,10 @@
    - 在模拟运算表的区域里改一格：应该弹提示说只能在 Excel 里改，什么都没变。
    - 打开大表（比如 `m5-performance.md` 里造的 `data-100k.xlsx`）：速度和 0.3.4 差不多。PR #17 让读文件多了命名空间判断，没测过读大表的耗时。
 3. **日常用一周**，看有没有卡壳。这是 M5 的验收。
-4. **上 App Store 之前，在开发者网站建四样东西**（见第六节「App Store 和真机」）：
+4. **上 App Store 之前，在开发者网站建三样东西**（见第六节「App Store 和真机」）：
    - Apple Distribution 证书；
    - iCloud 容器 `iCloud.ai.skylu.skyfolio`，并在 SkyFolio 的 App ID 上打开 iCloud（PR #33 起移动端带了这个 entitlement）；
-   - SkyFolio 的 App Store 描述文件（要在上一条之后建，里面才有 iCloud）；
-   - 一把 App Manager 权限的 App Store Connect API Key。
+   - SkyFolio 的 App Store 描述文件（要在上一条之后建，里面才有 iCloud）。
 5. **M7 和 M8 真机验收**。按 [Markdown](docs/testing/m7-markdown.md) 和 [Word](docs/testing/m8-word.md) 的清单，
    用 `Fixtures/Documents/` 的同一组样例在 Mac、iPad、iPhone 打开，核对预览和原文件字节。
 6. **工作区主页（PR #33）真机验收**。CI 只在后台自检里关掉统一窗口跑过，真窗口、iCloud 和真机都没验证：
@@ -223,7 +222,8 @@ PR #17（2026-11-16、17）修读文件、保存、恢复时留下的。都是�
 - **Mac 版和 iCloud 容器**（读代码看出来的，没实测）：商店外的 Developer ID 版没有 iCloud entitlement，
   `WorkspaceStore.detectICloudLocation` 只能直接找 `~/Library/Mobile Documents/iCloud~ai~skylu~skyfolio`。这个目录要等移动端在同一个账号下
   建过才有；没有时退回 iCloud Drive 根目录下的 `SkyFolio` 文件夹，iPhone、iPad 的 SkyFolio 容器里看不到那里。第二节第 6 条验过才算数。
-- **建一把 App Manager 权限的 App Store Connect API Key**（要作者操作）。上传、改商店页走 API 要用它；现有的 `skylu-notary` 只有 Developer 权限。App 记录「SkyFolio - AI Sheets & Docs」已在网页建好。
+- **核对 App Store Connect API Key 的权限**。作者 2026-12-14 配好了本机的 `~/.appstoreconnect/asc.mjs`（用法见 `docs/release.md`），查 App 记录已经试通；
+  上传、改商店页要 App Manager 权限，这把 Key 是不是还没核对（公证用的 `skylu-notary` 只有 Developer 权限，上传用不了）。
 - **定 iPhone、iPad 的包怎么归档、签名、上传**：本机没有 Xcode，只有命令行工具。
 - **iPhone、iPad 真机验收**：本地「文件」和 iCloud Drive 里的表格打开、编辑、写回。模拟器上验过，真机还没有。
 - **Mac 上 App Store 之前的沙盒改造**：AI 按路径打开文件、MCP 的 socket、连接 Claude Code 时改它的配置，在沙盒里都得重做。商店签名、沙盒里的文件访问和 AI 连接都还没验证。

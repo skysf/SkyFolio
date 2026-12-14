@@ -28,7 +28,9 @@ fi
 if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
   git fetch --no-tags --depth=1 origin "$base" >/dev/null 2>&1 || true
 fi
-if ! changed="$(git diff --name-only "$base" "$head" 2>/dev/null)"; then
+# --no-renames：改名默认只列新路径，文件从共用库或 Mobile/ 挪进 Mac 目录、文档时会被当成没碰移动端。
+# quotepath=false：中文路径默认加引号转义，对不上下面的开头，只改中文名的文档也会白跑一轮。
+if ! changed="$(git -c core.quotepath=false diff --no-renames --name-only "$base" "$head" 2>/dev/null)"; then
   decide true "比不出 ${base} 以来改了什么"
   exit 0
 fi
@@ -36,10 +38,10 @@ fi
 # 只影响 Mac 或文档的路径。Sources/ 下只列 Mac App、Mac 自检和 MCP 这几个目标：移动端链接的三个产品
 # （SkyFolioWorkbook、SkyFolioTheme、SkyFolioDocuments）和它们依赖的库都不在这里，新加的目标默认也不在。
 mac_only='^(Sources/(SkySheet|SkySheetChecks|SkySheetMCP|SkySheetMCPKit)/|docs/|packaging/|scripts/|\.github/workflows/build-app\.yml$|[^/]+\.md$|LICENSE$|\.gitignore$)'
-# scripts/ 里这两个例外：一个就是模拟器自检，一个是这份判断本身。
-mobile_scripts='^scripts/(check-ios|ci-scope)\.sh$'
+# 上面放行的目录里这几个例外：模拟器自检、这份判断本身，还有移动工程直接引用的图标素材（Mobile/SkyFolio.xcodeproj）。
+mobile_exceptions='^(scripts/(check-ios|ci-scope)\.sh$|packaging/Assets\.xcassets/)'
 
-relevant="$( { grep -Ev "$mac_only" <<<"$changed" || true; grep -E "$mobile_scripts" <<<"$changed" || true; } | sed '/^$/d')"
+relevant="$( { grep -Ev "$mac_only" <<<"$changed" || true; grep -E "$mobile_exceptions" <<<"$changed" || true; } | sed '/^$/d')"
 if [[ -n "$relevant" ]]; then
   decide true "改到了移动端用得到的：$(head -n 5 <<<"$relevant" | paste -sd ' ' -)"
 else
