@@ -49,6 +49,7 @@ extension WorkbookDocument {
             do {
                 try self.backUpBeforeOverwriting(url, saveOperation)
             } catch {
+                self.noteFailedSave(error, saveOperation)
                 return completionHandler(error)
             }
             super.save(to: url, ofType: typeName, for: saveOperation) { error in
@@ -102,6 +103,7 @@ extension WorkbookDocument {
     /// 存成功了：刚写的成为新的原包和基准，恢复副本不要了。「存一份副本」（saveTo）不改文档自己。
     private func finishSave(_ error: Error?, _ operation: NSDocument.SaveOperationType, at url: URL) {
         defer { pendingSave = nil }
+        if let error { noteFailedSave(error, operation) }
         guard error == nil, let pending = pendingSave, operation == .saveOperation || operation == .saveAsOperation else {
             return
         }
@@ -112,7 +114,7 @@ extension WorkbookDocument {
                                          history: WorkbookHistory(file: url), presenter: self)
         latestEdit = nil
         lastSaveIssue = nil
-        session?.saveState = .saved
+        session?.saveState = settled(.saved)
         if operation == .saveAsOperation {
             // 另存出来的新文件是我们自己刚写的，不用再备份；以后存的就是它，并同步记入工作区 Recent。
             backedUp = true
@@ -121,6 +123,14 @@ extension WorkbookDocument {
         }
         RecoveryCoordinator.shared.forget(self)
         WorkspaceWindowController.shared.refreshTab(for: self)
+    }
+
+    /// ⌘S、另存没写成：改动还没进任何文件的（比如恢复副本第一次存），底栏和 get_status 要说没存成和原因（PR #36 审查第 2 条）。
+    /// 取消不算失败；自己的文件已经存好、只是另存到别处没成的，自己的状态不变。
+    private func noteFailedSave(_ error: Error, _ operation: NSDocument.SaveOperationType) {
+        guard operation == .saveOperation || operation == .saveAsOperation, (error as? CocoaError)?.code != .userCancelled,
+              let session, session.saveState.hasUnsavedChanges else { return }
+        session.saveState = .failed(error.localizedDescription)
     }
 
     // MARK: - 第四道保险：备份

@@ -8,6 +8,8 @@ enum WorkbookSaveState: Equatable {
     /// 改动已经交给后台，还没确认写进文件。
     case saving
     case saved
+    /// 写进去了，可 csv / tsv 只放得下一张表的值：别的表只在本机历史里，文件单独发出去就没有（PR #36 审查第 1 条）。
+    case savedOneSheet
     /// 没写进文件，和原因。改动还在窗口里。
     case failed(String)
     /// 这份工作簿还没有自己的文件（从恢复副本打开的），自动保存没有地方写，要用户按 ⌘S 选位置。
@@ -19,6 +21,7 @@ enum WorkbookSaveState: Equatable {
         case .unchanged: nil
         case .saving: String(localized: "Saving…")
         case .saved: String(localized: "Saved")
+        case .savedOneSheet: String(localized: "Saved · this file holds only one sheet")
         case .failed(let reason): String(localized: "Couldn't save · \(reason)")
         case .unsaved: String(localized: "Not saved yet · ⌘S to choose a location")
         }
@@ -27,7 +30,7 @@ enum WorkbookSaveState: Equatable {
     /// get_status 的 `save_state`。没改过的和存好了的对 AI 是一回事：文件里就是现在这样。
     var code: String {
         switch self {
-        case .unchanged, .saved: "saved"
+        case .unchanged, .saved, .savedOneSheet: "saved"
         case .saving: "saving"
         case .failed: "failed"
         case .unsaved: "unsaved"
@@ -39,10 +42,17 @@ enum WorkbookSaveState: Equatable {
         if case .failed(let reason) = self { reason } else { nil }
     }
 
+    /// 存了但文件里不全时，告诉 AI 缺什么、怎么办（get_status 的 `save_note`）。
+    var note: String? {
+        guard self == .savedOneSheet else { return nil }
+        return "This .csv or .tsv file holds the values of one sheet only. The other sheets are kept in SkyFolio's "
+            + "local history, not in the file. To hand over everything, write an .xlsx with save_copy."
+    }
+
     /// 有没有还没进文件的改动。
     var hasUnsavedChanges: Bool {
         switch self {
-        case .unchanged, .saved: false
+        case .unchanged, .saved, .savedOneSheet: false
         case .saving, .failed, .unsaved: true
         }
     }

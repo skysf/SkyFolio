@@ -9,7 +9,14 @@ extension WorkbookDocument {
         autosavedRevision = nil
         lastSaveIssue = nil
         // 窗口里现在就是文件里的内容。存不了以后选了重新载入，底栏也不能还写着没存成。
-        session?.saveState = .unchanged
+        session?.saveState = settled(.unchanged)
+    }
+
+    /// 文件里就是现在这样的时候该显示什么。打开的是 csv / tsv、窗口里不止一张表（AI 加的，或者重开时从历史找回的），
+    /// 文件里就不全，不能只说存好了。
+    func settled(_ state: WorkbookSaveState) -> WorkbookSaveState {
+        guard csvFormat != nil, let session, session.workbook.sheets.count > 1 else { return state }
+        return .savedOneSheet
     }
 
     func saveStep(_ title: String, aiRound: UUID? = nil) {
@@ -44,7 +51,7 @@ extension WorkbookDocument {
             if !isDocumentEdited { updateChangeCount(.changeDone) }
         } else {
             fileModificationDate = receipt.modificationDate ?? fileModificationDate
-            session?.saveState = .saved
+            session?.saveState = settled(.saved)
             backedUp = true
             latestEdit = nil
             updateChangeCount(.changeCleared)

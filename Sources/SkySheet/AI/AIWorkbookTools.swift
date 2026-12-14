@@ -75,6 +75,7 @@ enum AIWorkbookTools {
             "selection": .string(selection),
         ]
         if let reason = save.reason { summary["save_error"] = .string(reason) }
+        if let note = save.note { summary["save_note"] = .string(note) }
         return .object(summary)
     }
 

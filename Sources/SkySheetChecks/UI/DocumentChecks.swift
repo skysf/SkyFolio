@@ -128,6 +128,56 @@ func closeDecisionChecks() {
         recovered.session?.apply("Edit", groupUndo: true) { $0.sheets[0].cells[CellAddress(row: 0, column: 0)] = Cell(value: .number(3)) }
         recovered.finishAutosave()
         expect(recovered, bar: unsavedLabel, "unsaved", unsaved: true, "edited recovered copy")
+        // 选了位置却写不进去：两边都说没存成和原因。
+        let missing = folder.appendingPathComponent("No such folder/State.xlsx")
+        @MainActor func saveAs(_ document: WorkbookDocument) -> (any Error)? {
+            var outcome: Result<Void, any Error>?
+            document.save(to: missing, ofType: WorkbookDocument.xlsxType, for: .saveAsOperation) { error in
+                outcome = error.map { .failure($0) } ?? .success(())
+            }
+            let deadline = Date(timeIntervalSinceNow: 10)
+            while outcome == nil, Date() < deadline { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02)) }
+            guard case .failure(let error) = outcome else { return nil }
+            return error
+        }
+        if let error = saveAs(recovered) {
+            expect(recovered, bar: "Couldn't save · \(error.localizedDescription)", "failed", unsaved: true,
+                   error: error.localizedDescription, "first save of a recovered copy failed")
+        } else {
+            fail("saving into a missing folder didn't report an error")
+        }
+        // 自己的文件好好的，只是另存到别处没成：不能说这份没存。
+        check(saveAs(doc) != nil, "Save As into a missing folder fails")
+        expect(doc, bar: nil, "saved", unsaved: false, "a failed Save As elsewhere leaves the document's own state")
+    }
+    group("ui-41: a .csv with more than one sheet says the file holds only one") {
+        let folder = try makeTemporaryDirectory()
+        let url = folder.appendingPathComponent("State.csv")
+        try Data("a,b\n1,2\n".utf8).write(to: url)
+        let doc = WorkbookDocument()
+        doc.fileURL = url
+        doc.fileType = WorkbookDocument.csvType
+        try doc.read(from: url, ofType: WorkbookDocument.csvType)
+        doc.makeWindowControllers()
+        defer { doc.close() }
+        guard let session = doc.session, let loaded = doc.loaded else { return fail("no document session") }
+        doc.attachAutosave(url: url, loaded: loaded, history: WorkbookHistory(file: url, root: folder.appendingPathComponent("History")),
+                           backups: BackupStore(root: folder.appendingPathComponent("Backup")))
+        @MainActor func expect(bar: String?, note: Bool, _ what: String) {
+            let status = AIWorkbookTools.summary(doc, current: true)
+            checkEqual(session.saveState.label, bar, "bottom bar: \(what)")
+            checkEqual(status["save_state"]?.stringValue, "saved", "get_status save_state: \(what)")
+            checkEqual(status["save_note"]?.stringValue?.contains("save_copy"), note ? true : nil, "get_status save_note: \(what)")
+        }
+        expect(bar: nil, note: false, "one sheet, just opened")
+        let author = AIAuthorship.Mark.Author.ai(client: "Test", model: nil)
+        let role = SheetRole.ai(AIAuthorship(created: .init(author, date: Date(timeIntervalSince1970: 1))))
+        try session.apply("AI: Add Sheet", author: author, groupUndo: true) { _ = try $0.addSheet(named: "Result", role: role) }
+        doc.finishAutosave()
+        expect(bar: "Saved · this file holds only one sheet", note: true, "AI sheet added")
+        doc.undoManager?.undo()
+        doc.finishAutosave()
+        expect(bar: "Saved", note: false, "back to one sheet")
     }
     group("ui-22: close decision sees the real document undo manager's dirty state") {
         let session = SheetSession(workbook: Workbook(sheets: [Sheet(id: 1, name: "Main")]))
