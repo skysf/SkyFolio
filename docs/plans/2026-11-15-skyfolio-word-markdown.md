@@ -431,10 +431,10 @@ M6 动手时再数一次）。
 
 ### 7.4 仓库改名、什么时候改
 
-- GitHub 上把 `skysf/SkySheet` 改成 `skysf/SkyFolio`。GitHub 会把网页、git、API 的旧地址自动转到新仓库；**以后不能再建一个叫 SkySheet 的仓库**，
-  建了转发就断（GitHub 文档的说法，这个会话没抓到原文，改之前再看一眼「Renaming a repository」）。本机顺手 `git remote set-url` 改成新地址。
-  开着的 PR、分支保护、必过的检查 `check-all` 都跟着仓库走。本机的文件夹（`…/SkyStudio_APP_Master/SkySheet`）可以不改。
-- App 名、bundle id 和 MCP 服务名已经改好（PR #23）。M6 的 GitHub 仓库改名单独安排，M7 和 M8 可以先做。
+- 2026-12-14 GitHub 上的 `skysf/SkySheet` 已改成 `skysf/SkyFolio`，旧地址自动转到新仓库。**以后不能再建一个叫 SkySheet 的仓库**，
+  建了转发就断（改之前核对过 GitHub 文档「Renaming a repository」）。别处的旧克隆用 `git remote set-url` 换成新地址。
+  开着的 PR、分支保护、必过的检查 `check-all` 都跟着仓库走。本机的文件夹（`…/SkyStudio_APP_Master/SkySheet`）作者 2026-12-14 定也改，见 `TODO.md`。
+- App 名、bundle id 和 MCP 服务名已经改好（PR #23）。M6 还差的记在 `TODO.md`。
 
 ## 平台与分发
 
@@ -655,7 +655,6 @@ DMG 里的「首次打开必读」已经有这几步，照着更新）：
 - **Quick Look** 里能不能搜索、选中 docx 的文字，没验证。
 - **md4c**：遇到中文标点时自动链接到哪里结束、块的行号从指针推算准不准，M7 实测；脚注、表格、任务列表靠它的开关（核过 README）。
 - **WebView 关掉页面脚本以后 `evaluateJavaScript` 还能用**：按苹果文档的说法，M7 实测确认。
-- **GitHub 仓库改名的转发**：凭 GitHub 文档的已知说法，这个会话没抓到原文。
 - **macOS 15 上**：md 的 UTI 是不是系统声明的、Quick Look 和 `AttributedString(markdown:)` 的表现，只在 macOS 26 上试过。
 - **WPS、腾讯文档、Pages 导出的 docx** 有什么怪癖，没有样例，不知道。
 - **撞名**：Snapwood 那个的下载量来自搜索摘要；商标只在网上检索过，没查正式数据库（7.1 节）。

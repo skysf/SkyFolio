@@ -194,7 +194,11 @@ PR #17（2026-11-16、17）修读文件、保存、恢复时留下的。都是�
 
 开发顺序见第一节。各里程碑的交付和验收见新方案（`docs/plans/2026-11-15-skyfolio-word-markdown.md`）第十节和设计第十三节。
 
-- **M6 还差仓库改名**。App 名、bundle id、MCP 服务名已改成 SkyFolio，本机干净安装过（0.3.10，PR #23）；GitHub 仓库改名单独安排（新方案第七节）。
+- **M6 还差两样**。App 名、bundle id、MCP 服务名（PR #23）和 GitHub 仓库名（2026-12-14，`skysf/SkyFolio`）都改好了。
+  - 本机文件夹 `SkyStudio_APP_Master/SkySheet` 改名 `SkyFolio`（要作者配合）：先退出在里面开着的 Claude、Codex 会话；Claude 按路径存的记忆和对话要一起挪；
+    `.build` 里记着旧路径，删掉重编。
+  - 管整个 App 的四个模块改名（`SkySheet`、`SkySheetMCP`、`SkySheetMCPKit`、`SkySheetChecks`，新方案第 12 条），单独一个 PR；
+    `scripts/ci-scope.sh` 的白名单、自检和打包脚本里的名字要跟着改。表格引擎三个模块和 xlsx 里的 `SkySheet.AI.` 标记不改。
 - **M9 Markdown 编辑（含 AI 改）**排在文档只读之后。
 - **M10 公开发布（v0.9.0）**面向所有人。第四节里会影响新用户的问题要先清掉，比如 App Translocation 的临时路径、套接字不核对对方身份。
 
