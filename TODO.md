@@ -7,7 +7,7 @@
 > - 第一次回复作者时，用两三句话提醒他还剩哪些事，先说第一节「接下来先做」和第二节「要作者做的」。
 > - 做完一项就从这里删掉，提交说明里写上 PR 号；新发现、这次不修的问题也记到这里。
 >
-> 最后更新：2026-12-14。
+> 最后更新：2026-12-14。作者这天把项目先停在这里，有空再接着做；停下时没有开着的 PR，也没有做到一半的代码。
 >
 > 2026-11-29 以后合进来、这一页当时没记的：PR #32 M7 Markdown、M8 Word 只读；PR #33 统一工作区主页（项目栏、多标签、分屏、
 > 新建文件、多 AI 客户端连接面板、MCP 的 `list_workspace` / `create_file` / `manage_workspace`，方案见
@@ -18,6 +18,11 @@
 1. **Excel 公式兼容性和支持情况查询**（作者报告 FUN-004 后续，2026-11-28 确认兼容目标）。
    - 让用户能查当前版本支持哪些函数，写入前能看到工作簿里哪些公式还算不了。
    - 继续补齐 Excel 函数和引用语法，包括动态数组和表格结构化引用，用 Excel 保存的结果对照重算。
+   - 还没开工（2026-12-14）。现在登记了 77 个函数，名单在 `FunctionLibrary.names`，只有自检在用，App 和 MCP 都还没给出来。建议分三个 PR：
+     1. 支持情况查询：App 和 MCP 都能列出支持的函数，以及当前工作簿里哪些公式算不了、为什么。
+     2. 补只返回一个值的常用函数：`IFNA`、`SUBTOTAL`、`HLOOKUP`、`TRIM`、`FIND`、`SUBSTITUTE`、`WEEKDAY`、`MEDIAN`、`SWITCH` 等都还没有。
+     3. 动态数组（`FILTER`、`UNIQUE`、`SORT`）和结构化引用：要改公式引擎，动手前先写方案。
+   - 本机的旧分支 `feat/excel-formula-compatibility` 里没有公式代码，只有一条过时的版本记录，别接着它做，从 main 新开。
 
 ## 二、要作者做的
 
@@ -194,9 +199,7 @@ PR #17（2026-11-16、17）修读文件、保存、恢复时留下的。都是�
 
 开发顺序见第一节。各里程碑的交付和验收见新方案（`docs/plans/2026-11-15-skyfolio-word-markdown.md`）第十节和设计第十三节。
 
-- **M6 还差两样**。App 名、bundle id、MCP 服务名（PR #23）和 GitHub 仓库名（2026-12-14，`skysf/SkyFolio`）都改好了。
-  - 本机文件夹 `SkyStudio_APP_Master/SkySheet` 改名 `SkyFolio`（要作者配合）：先退出在里面开着的 Claude、Codex 会话；Claude 按路径存的记忆和对话要一起挪；
-    `.build` 里记着旧路径，删掉重编。
+- **M6 还差模块改名**。App 名、bundle id、MCP 服务名（PR #23）、GitHub 仓库名和本机文件夹（都是 2026-12-14）都改好了。
   - 管整个 App 的四个模块改名（`SkySheet`、`SkySheetMCP`、`SkySheetMCPKit`、`SkySheetChecks`，新方案第 12 条），单独一个 PR；
     `scripts/ci-scope.sh` 的白名单、自检和打包脚本里的名字要跟着改。表格引擎三个模块和 xlsx 里的 `SkySheet.AI.` 标记不改。
 - **M9 Markdown 编辑（含 AI 改）**排在文档只读之后。
