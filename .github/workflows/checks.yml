@@ -61,8 +61,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ matrix.cache }}
-          key: swiftpm-${{ matrix.suite }}-${{ matrix.host }}-${{ hashFiles('Package.swift') }}
-          restore-keys: swiftpm-${{ matrix.suite }}-${{ matrix.host }}-
+          # 键里带仓库名：检出路径是 work/<仓库名>/<仓库名>，编译产物记着绝对路径，仓库改名后旧缓存一用就编不过（2026-12-14，PR #37）。
+          key: swiftpm-${{ github.event.repository.name }}-${{ matrix.suite }}-${{ matrix.host }}-${{ hashFiles('Package.swift') }}
+          restore-keys: swiftpm-${{ github.event.repository.name }}-${{ matrix.suite }}-${{ matrix.host }}-
 
       - name: Run Mac checks
         run: scripts/check-all.sh "${{ matrix.suite }}"
