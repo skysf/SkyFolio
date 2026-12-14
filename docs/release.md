@@ -50,6 +50,10 @@ App Store 那一路还没做完的，记在 `TODO.md`「App Store 和真机」�
 - **公证凭据**：钥匙串里的 notarytool profile，2026-11-26 用 `notarytool history` 核对过，两份都能用。
   - `skylu-notary`：团队 API Key，默认用它。
   - `notary-26TVX3S9FR`：App 专用密码，作者别的项目建的，备用。改或重置 Apple ID 密码时它会作废。
+- **App Store Connect API**（作者 2026-12-14 配好，这台机器上的项目共用）：用 `~/.appstoreconnect/asc.mjs`，它自己读密钥、签令牌。
+  - 密钥和 ID 只放在 `~/.appstoreconnect/`。不打印密钥和令牌，不复制进仓库，不进 CI、issue、PR。
+  - 查：`node ~/.appstoreconnect/asc.mjs GET '/v1/apps?filter[bundleId]=ai.skylu.skyfolio'`。2026-12-14 试过，能查到
+    「SkyFolio - AI Sheets & Docs」。改：`asc.mjs <POST|PATCH|DELETE> <路径> '<JSON>'`。脚本里也能 `import { api, all }`，`all` 会翻完所有页。
 - **本机**：没有 Xcode，只有命令行工具（`notarytool`、`stapler` 都有）。证书链需要的 Developer ID G2 中间证书已经手动装好。
 - **钥匙串授权**：2026-11-26 在这台机器上签名没有弹窗，私钥已经允许 `codesign` 用。
   换机器、重新导入证书以后，第一次签会弹钥匙串授权窗口，要作者输入登录密码、点「始终允许」：

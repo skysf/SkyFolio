@@ -7,14 +7,15 @@
 > - 第一次回复作者时，用两三句话提醒他还剩哪些事，先说第一节「接下来先做」和第二节「要作者做的」。
 > - 做完一项就从这里删掉，提交说明里写上 PR 号；新发现、这次不修的问题也记到这里。
 >
-> 最后更新：2026-11-29。
+> 最后更新：2026-12-14。
+>
+> 2026-11-29 以后合进来、这一页当时没记的：PR #32 M7 Markdown、M8 Word 只读；PR #33 统一工作区主页（项目栏、多标签、分屏、
+> 新建文件、多 AI 客户端连接面板、MCP 的 `list_workspace` / `create_file` / `manage_workspace`，方案见
+> `docs/plans/2026-11-29-workspace-home.md`）；PR #34 一键连接 WorkBuddy。三项的真机验收都在第二节。
 
-## 一、接下来先做（作者 2026-11-29 更新顺序）
+## 一、接下来先做（作者 2026-12-13 更新顺序）
 
-1. **Excel 公式兼容性和支持情况查询**（作者报告 FUN-004 后续，2026-11-28 确认兼容目标）。
-   - 让用户能查当前版本支持哪些函数，写入前能看到工作簿里哪些公式还算不了。
-   - 继续补齐 Excel 函数和引用语法，包括动态数组和表格结构化引用，用 Excel 保存的结果对照重算。
-2. **去掉「AI 改动按 ⌘S 才写回」的设置开关**。作者 2026-11-25 说它多余，效率低、步骤多：AI 改完直接存，退回靠历史。
+1. **去掉「AI 改动按 ⌘S 才写回」的设置开关**（作者 2026-12-13 定：先做这一项，和 BUG-002、OPT-003 一个 PR 做完）。作者 2026-11-25 说它多余，效率低、步骤多：AI 改完直接存，退回靠历史。
    - PR #24 只让 save_copy `replace=true` 不受它拦（等于替用户按 ⌘S），开关本身没删。
    - 要删的：
      - 设置页的开关（`SettingsWindow.swift`）；
@@ -25,10 +26,10 @@
    - 连带核对作者报告 BUG-002：
      - 0.3.5 时，保存以后 AI 提示条还写着「Nothing is saved until you press ⌘S」。现在代码里已经没有这句，0.3.10 以后没复测。
      - 提示条和 MCP 的 `get_status` 要用同一个保存状态。验收：未保存、保存成功、保存失败三种情况，窗口提示和 MCP 一致。
-3. **CI 提速**。
-   - 只改 Mac 或文档的 PR 也跑模拟器：一轮完整 CI 约 17 分钟，九成花在模拟器上，加移动端之前一轮约 3 分钟。
-     改成只在动到 `Mobile/` 或三个共用库时才跑模拟器；`check-all` 是 main 必需的检查，跳过时也要让它报成功。
-   - 每轮都有 Node.js 20 弃用警告，要升到新版本：`checks.yml` 和 `build-app.yml` 里的 `actions/checkout@v4`、`actions/cache@v4`、`actions/upload-artifact@v4` 现在都被强制改用 Node.js 24 跑。
+   - 2026-12-13 再看：PR #33 的 `AIWorkspaceTools.swift`（删文件前检查有没有没存的改动）也用上了 `beforeUnconfirmedAI`，一起删。
+2. **Excel 公式兼容性和支持情况查询**（作者报告 FUN-004 后续，2026-11-28 确认兼容目标）。
+   - 让用户能查当前版本支持哪些函数，写入前能看到工作簿里哪些公式还算不了。
+   - 继续补齐 Excel 函数和引用语法，包括动态数组和表格结构化引用，用 Excel 保存的结果对照重算。
 
 ## 二、要作者做的
 
@@ -43,10 +44,21 @@
 3. **日常用一周**，看有没有卡壳。这是 M5 的验收。
 4. **上 App Store 之前，在开发者网站建三样东西**（见第六节「App Store 和真机」）：
    - Apple Distribution 证书；
-   - SkyFolio 的 App Store 描述文件；
-   - 一把 App Manager 权限的 App Store Connect API Key。
+   - iCloud 容器 `iCloud.ai.skylu.skyfolio`，并在 SkyFolio 的 App ID 上打开 iCloud（PR #33 起移动端带了这个 entitlement）；
+   - SkyFolio 的 App Store 描述文件（要在上一条之后建，里面才有 iCloud）。
 5. **M7 和 M8 真机验收**。按 [Markdown](docs/testing/m7-markdown.md) 和 [Word](docs/testing/m8-word.md) 的清单，
    用 `Fixtures/Documents/` 的同一组样例在 Mac、iPad、iPhone 打开，核对预览和原文件字节。
+6. **工作区主页（PR #33）真机验收**。CI 只在后台自检里关掉统一窗口跑过，真窗口、iCloud 和真机都没验证：
+   - Mac 单窗口：左侧项目栏、顶部多标签、同窗分屏。关标签、关窗口时有没存的改动照常问；分屏里 ⌘Z、⌘S 作用于有焦点的那一侧。
+   - 项目就是真实文件夹：登记、浏览子目录、改名、取消登记，都不动硬盘上的文件；Recent、Pinned 打开的是原位置的文件。
+   - 新建空白 .xlsx、.md：落在当前项目或默认存储位置，碰到同名文件不覆盖。
+   - 存储选 iCloud Drive：Mac 上建的项目和文件，在 iPad、iPhone 的 SkyFolio 文件夹里看得到、打得开；反过来也一样。
+   - MCP 权限：默认 L2 只能 `list_workspace`、`create_file`；设置里开了 L3，`manage_workspace` 删文件要弹窗确认，
+     同意后进废纸篓，60 秒不理自动拒绝；有没存改动的工作簿拒绝删。
+7. **WorkBuddy 一键连接（PR #34）真机验收**：
+   - WorkBuddy 开着时点 Connect：显示 Restart Needed；点 Restart WorkBuddy，它正常退出、自己重新打开，然后连上。
+   - 第一次连上显示 Trust Needed；在 WorkBuddy 里点信任以后变成已连接，能调 `get_status`。
+   - `~/.workbuddy/mcp.json` 里别的条目（比如 skycut）一个字不变；Disconnect 只删 skyfolio 这一项。
 
 ## 三、作者使用报告里还没做的
 
@@ -100,11 +112,13 @@
 ### AI、MCP 和连接 Claude 的设置
 
 - **`save_copy` 的 `replace=true` 盖不了读不出来的 .xlsx**（0 字节的占位文件、加了密码的工作簿）。覆盖前要把原文件记进历史，`WorkbookHistory` 按 zip 部件切 .xlsx，切不开就整步失败，回「not overwritten」。不丢数据，只是盖不了。修法可以是切不开的原文件整份存。PR #24 读代码发现，没实测。
-- **配置文件读取失败被当成「不存在」**（`AIClientConfig.swift`）。配置文件没有读权限、但目录可写时，点 Connect 可能用最小配置覆盖掉用户的其他设置，而且不备份。应该只在确实不存在时新建。
-- **配置文件被并发修改时丢更新**（同上）。SkySheet 读完配置以后，Claude 或编辑器又改了它，SkySheet 写回时会盖掉这次修改。应该在写回前再读一次比对。
+- **配置文件被并发修改时丢更新**（`AIClientConfig.update`）。SkyFolio 读完配置以后，客户端或编辑器又改了它，SkyFolio 写回时会盖掉这次修改。
+  应该在写回前再读一次比对。PR #34 以后同一套代码还写 WorkBuddy 的 `~/.workbuddy/mcp.json`，影响面比当初只写 Claude 时大。
+  （同一节原来那条「配置文件读不出来被当成不存在」PR #34 已修：只有文件确实不存在才新建。）
 - **sheet 名首尾的空格被去掉**（`AIWorkbooks.swift`）。两张表分别叫 `Data` 和 ` Data ` 时，可能读写到另一张。
 - **长主目录回退到 /tmp 的套接字**（`MCPBridge.swift`、`MCPUnixSocket.swift`）。同一台 Mac 上的其他用户可以冒充服务端。小程序发正文之前，应该先核对对方进程的 UID。
 - **App Translocation 的临时路径被写进 Claude 配置**（`AIClientStatus.swift` 等）。从下载文件夹或 dmg 直接运行时，配置里记下的小程序路径过后会失效。到「给别人用」（M10）时一定要修。
+  PR #33、#34 以后，WorkBuddy 的配置和首页给各家客户端复制的配置提示词也用这个路径，一起修。
 - **小程序的 stdin 没有长度上限**（`SkySheetMCP/main.swift`）：超长输入能把小程序的内存吃光。
 - **两份 app 同时运行时，连接会串到另一份**（`AppConnection.swift`）。
 - **Claude Code 断开失败，仍显示成功**（`ClaudeCodeSetup.swift`）。
@@ -204,7 +218,12 @@ PR #17（2026-11-16、17）修读文件、保存、恢复时留下的。都是�
 发布渠道（作者 2026-11-26 定）：iPhone、iPad 上 App Store；Mac 先在商店外发 Developer ID 签名、公证过的 DMG（PR #26 已做好），等沙盒改造完也上 App Store。证书和凭据的现状见 `docs/release.md`。
 
 - **建 Apple Distribution 证书和 SkyFolio 的 App Store 描述文件**（要作者在开发者网站操作）。本机那几个描述文件都是别的旧 App 的，早已过期。
-- **建一把 App Manager 权限的 App Store Connect API Key**（要作者操作）。上传、改商店页走 API 要用它；现有的 `skylu-notary` 只有 Developer 权限。App 记录「SkyFolio - AI Sheets & Docs」已在网页建好。
+  PR #33 起移动端要 iCloud 容器 `iCloud.ai.skylu.skyfolio`：先建容器、在 App ID 上打开 iCloud，再建描述文件。
+- **Mac 版和 iCloud 容器**（读代码看出来的，没实测）：商店外的 Developer ID 版没有 iCloud entitlement，
+  `WorkspaceStore.detectICloudLocation` 只能直接找 `~/Library/Mobile Documents/iCloud~ai~skylu~skyfolio`。这个目录要等移动端在同一个账号下
+  建过才有；没有时退回 iCloud Drive 根目录下的 `SkyFolio` 文件夹，iPhone、iPad 的 SkyFolio 容器里看不到那里。第二节第 6 条验过才算数。
+- **核对 App Store Connect API Key 的权限**。作者 2026-12-14 配好了本机的 `~/.appstoreconnect/asc.mjs`（用法见 `docs/release.md`），查 App 记录已经试通；
+  上传、改商店页要 App Manager 权限，这把 Key 是不是还没核对（公证用的 `skylu-notary` 只有 Developer 权限，上传用不了）。
 - **定 iPhone、iPad 的包怎么归档、签名、上传**：本机没有 Xcode，只有命令行工具。
 - **iPhone、iPad 真机验收**：本地「文件」和 iCloud Drive 里的表格打开、编辑、写回。模拟器上验过，真机还没有。
 - **Mac 上 App Store 之前的沙盒改造**：AI 按路径打开文件、MCP 的 socket、连接 Claude Code 时改它的配置，在沙盒里都得重做。商店签名、沙盒里的文件访问和 AI 连接都还没验证。
