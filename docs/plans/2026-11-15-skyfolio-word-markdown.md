@@ -433,7 +433,7 @@ M6 动手时再数一次）。
 
 - 2026-12-14 GitHub 上的 `skysf/SkySheet` 已改成 `skysf/SkyFolio`，旧地址自动转到新仓库。**以后不能再建一个叫 SkySheet 的仓库**，
   建了转发就断（改之前核对过 GitHub 文档「Renaming a repository」）。别处的旧克隆用 `git remote set-url` 换成新地址。
-  开着的 PR、分支保护、必过的检查 `check-all` 都跟着仓库走。本机的文件夹（`…/SkyStudio_APP_Master/SkySheet`）作者 2026-12-14 定也改，见 `TODO.md`。
+  开着的 PR、分支保护、必过的检查 `check-all` 都跟着仓库走。本机的文件夹同一天也从 `SkySheet` 改成了 `…/SkyStudio_APP_Master/SkyFolio`。
 - App 名、bundle id 和 MCP 服务名已经改好（PR #23）。M6 还差的记在 `TODO.md`。
 
 ## 平台与分发
