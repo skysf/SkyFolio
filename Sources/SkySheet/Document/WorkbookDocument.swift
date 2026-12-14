@@ -35,9 +35,6 @@ final class WorkbookDocument: NSDocument {
     var latestEdit: UUID?
     var autosavedRevision: Int?
     var lastSaveIssue: (any Error)?
-    nonisolated static let aiConfirmationKey = "ConfirmAIWorkbookWrites"
-    var savePreferences: UserDefaults = .standard
-    var beforeUnconfirmedAI: Workbook?
     /// 从恢复副本打开的：原来那个文件。存的时候默认存回它旁边。
     var recoveredFrom: URL?
 
@@ -48,7 +45,7 @@ final class WorkbookDocument: NSDocument {
         // 仅对同一原件、同一版的成功回执消除这个假标记，撤销栈照常保留。
         if let revision = autosavedRevision, revision == session?.revision,
            let url = fileURL, url.standardizedFileURL == autosaveWriter?.url.standardizedFileURL,
-           latestEdit == nil, lastSaveIssue == nil, beforeUnconfirmedAI == nil {
+           latestEdit == nil, lastSaveIssue == nil {
             return false
         }
         return super.isDocumentEdited
@@ -81,16 +78,17 @@ final class WorkbookDocument: NSDocument {
         session.structureLock = { [weak self] id in self?.structureLock(forSheet: id) }
         session.refusedChange = { [weak self] locked in LayoutCommands.explain(locked, in: self?.windowForSheet) }
         self.session = session
-        if let fileURL { attachAutosave(url: fileURL, loaded: loaded) }
-        session.didEdit = { [weak self] title, author, before in
+        if let fileURL {
+            attachAutosave(url: fileURL, loaded: loaded)
+        } else {
+            session.saveState = .unsaved
+        }
+        session.didEdit = { [weak self] title, author in
             guard let self else { return }
-            let needsConfirmation = savePreferences.bool(forKey: Self.aiConfirmationKey)
-            if !needsConfirmation { beforeUnconfirmedAI = nil }
+            // AI 的改动和用户的一样直接存（作者 2026-12-13 定，去掉了「按 ⌘S 才写回」的开关），退回靠版本历史。
             if case .ai = author {
-                if needsConfirmation, beforeUnconfirmedAI == nil { beforeUnconfirmedAI = before }
                 saveStep(title, aiRound: AISession.shared.roundID)
             } else {
-                if let beforeUnconfirmedAI, self.session?.workbook == beforeUnconfirmedAI { self.beforeUnconfirmedAI = nil }
                 saveStep(title)
             }
             WorkspaceWindowController.shared.refreshTab(for: self)

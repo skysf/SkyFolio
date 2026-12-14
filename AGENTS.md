@@ -10,8 +10,8 @@ Claude Code、Codex 等通过 Mac 的 MCP（`skyfolio`）读表和文档，把�
 
 - **待办只记在 `TODO.md`**（作者 2026-11-26 定，别处不另列）：开工前先读；第一次回复作者时，用两三句话提醒他还剩什么没做；
   做完一项就从那里删掉，新发现、暂时不修的问题也记进去。
-- **现在在哪**：M7、M8 只读文档已实现，验收见 TODO.md。M5 仍在打磨，里程碑见设计第十三节。本机装的是 Mac 版 SkyFolio 0.3.12
-  （`ai.skylu.skyfolio`，Developer ID 签名、已公证），Codex 通过 `skyfolio-mcp` 连接。
+- **现在在哪**：M7、M8 只读文档已实现，验收见 TODO.md。M5 仍在打磨，里程碑见设计第十三节。本机装的 Mac 版在 `/Applications/SkyFolio.app`
+  （`ai.skylu.skyfolio`，Developer ID 签名、已公证），版本看它的 Info.plist，这里不记（记过的 0.3.12 早过时了），打新版从那个号往上加，Codex 通过 `skyfolio-mcp` 连接。
 - **本机和 CI 的分工**（作者 2026-11-26 定）：默认在本机编译，只跑和改动相关的小测试；完整自检、UI 套件、模拟器这些重的放 CI。
   细节见 `docs/development.md`。
 - 和作者沟通用中文；注释和文档用中文，写「为什么」；界面文字只用英文。
@@ -26,6 +26,9 @@ Claude Code、Codex 等通过 Mac 的 MCP（`skyfolio`）读表和文档，把�
 5. 签名只经 `scripts/signing/` 里的脚本（`sign-app.sh` 签名，`notarize.sh` 公证）。证书按发布渠道选（作者 2026-11-26 定，细节见 `docs/release.md`）：
    商店外的 Mac 版用 Developer ID 并公证，上 App Store 用 Apple Distribution。签名和公证只在本机做，私钥和凭据不进 CI、
    不进仓库。证书永远不重建（包括旧的「Skylu Signing」），这台机器上没有就停下来问作者。
+   Mac 版的签名和公证这台机器上已经配好（作者 2026-12-14 定）：证书 `Developer ID Application: TIANYU LU (26TVX3S9FR)`，
+   公证凭据 `notary-26TVX3S9FR`，都在登录钥匙串里，所有 Mac App 共用。不新建证书或凭据，不找作者要密码或 .p8，
+   不读取、打印、复制任何密钥。公证不是 Accepted 就停下看日志。步骤见 `docs/release.md`。
    上架用 App Store Connect API 时走本机的 `~/.appstoreconnect/asc.mjs`，密钥和 ID 都配好了：不打印密钥，不复制进仓库，用法见 `docs/release.md`。
 6. MCP：小程序的 stdout 只写 MCP 消息；工具清单只有一份（`SkySheetMCPKit`）；给模型看的文字只用英文，总说明不超过
    2,048 个字符。

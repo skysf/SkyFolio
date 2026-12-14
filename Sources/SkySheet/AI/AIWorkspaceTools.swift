@@ -628,11 +628,10 @@ enum AIWorkspaceTools {
                     throw AIToolError(
                         "Refused: \"\(name)\" has an uncommitted cell edit in SkyFolio. Finish or cancel editing before deleting.")
                 }
-                if flushPendingAutosave, workbook.beforeUnconfirmedAI == nil, workbook.latestEdit != nil {
+                if flushPendingAutosave, workbook.latestEdit != nil {
                     workbook.finishAutosave()
                 }
                 if workbook.lastSaveIssue != nil
-                    || workbook.beforeUnconfirmedAI != nil
                     || (flushPendingAutosave && workbook.latestEdit != nil)
                     || (workbook.isDocumentEdited && (flushPendingAutosave || workbook.latestEdit == nil)) {
                     throw AIToolError(

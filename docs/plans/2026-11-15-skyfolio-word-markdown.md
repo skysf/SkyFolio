@@ -536,7 +536,7 @@ DMG 里的「首次打开必读」已经有这几步，照着更新）：
 | M6 改名 SkyFolio | 正式 App 名、bundle id、MCP 服务名和本机干净安装；仓库改名单独进行 | 在作者的 Mac 上验证正式版打开、自动保存、恢复与 Codex 连接；清理旧版专属数据；`check-all` 绿 | 本机安装与仓库改名分步交付 | v0.5.0 |
 | M7 Markdown 只读和共用底层 | md4c 搬进 `ThirdParty/`；`SkyDocs`、`SkyMarkdown`；预览窗口（WKWebView，页面脚本关、网络拦）；`describe_document`、`read_document`、`find_in_document`，`get_status`、`open_file`、`show` 的扩展；读过的段落画竖线；截图模式能截文档 | 同一组 Markdown 样本在 Mac、iPad、iPhone 显示正确，原文件逐字节一致；喂畸形输入（随机字节、超长行、深嵌套）不崩；AI 按章节读、引用块编号，界面点得过去；总说明 ≤ 2,048；`ThirdParty/` 守卫过；`check-all` 绿 | 约 4,500–5,500 行（含自检，不含 md4c），和 M4（4,382 行）差不多 | v0.6.0 |
 | M8 Word 只读 | 系统文档预览；抽出 `SkyOPC`；接入 `DocxReader`，复用只读文档工具（`show` 摆出预览窗口） | 一组 Microsoft Word 生成的 `.docx`（自造内容）在三端预览；`DocxReader` 读出的文字、表格（含合并）、脚注、批注、修订和预期逐项相同；作者自己的 docx（副本）走一遍；原文件逐字节一致 | 约 2,500–3,500 行（含自检），和 PR #9（3,225 行）差不多 | v0.7.0 |
-| M9 Markdown 编辑（用户和 AI） | 原文编辑器和着色、三种看法、六道保险、恢复副本；`edit_document`、`undo` 对 md；改过的地方标淡紫 | 4.4 节的往返自检全过；AI 改的标出来、能撤销、和用户打字不打架（`expect`）、不按 ⌘S 不落盘；崩溃恢复、别的程序同时改了的四种选择都走一遍；总说明量过 ≤ 2,048 | 约 3,000–3,500 行（含自检），和 M3（3,819 行）差不多 | v0.8.0 |
+| M9 Markdown 编辑（用户和 AI） | 原文编辑器和着色、三种看法、六道保险、恢复副本；`edit_document`、`undo` 对 md；改过的地方标淡紫 | 4.4 节的往返自检全过；AI 改的标出来、能撤销、和用户打字不打架（`expect`）、自动保存且每步能从历史退回；崩溃恢复、别的程序同时改了的四种选择都走一遍；总说明量过 ≤ 2,048 | 约 3,000–3,500 行（含自检），和 M3（3,819 行）差不多 | v0.8.0 |
 | M10 公开发布 | 第一次打开的引导和 README（中英文、截图）、认出 translocation、隐私说明、发版清单、`CFBundleVersion` 递增、`THIRD-PARTY-NOTICES` 和关于窗口里的第三方许可 | 新建一个 macOS 用户，从 Release 下载并照 README 安装，打开 loan.xlsx 和一份 md、一份 docx、连两家 AI、问一个典型问题，再照 README 升级一次并验证文件夹权限 | Swift 300–500 行，文档为主。和 PR #7、#8 加起来差不多 | v0.9.0（面向所有人） |
 | 以后（没排期） | Word 换 docx-preview（AI 读到哪段就高亮哪段，3.3 节）；PPT；Word 表格的专门导入工具；中文界面 | — | — | — |
 

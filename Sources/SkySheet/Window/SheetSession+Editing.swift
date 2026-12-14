@@ -70,7 +70,7 @@ extension SheetSession {
         } else {
             registerUndo(restoring: before, actionName)
         }
-        didEdit?(historyTitle ?? actionName, author, before.workbook)
+        didEdit?(historyTitle ?? actionName, author)
     }
 
     /// 换一整本（apply、撤销、重新载入都走这里）：样式变了重建样式表，看的 sheet 还在不在。
@@ -100,7 +100,7 @@ extension SheetSession {
                 session.selection = snapshot.selection
                 session.registerUndo(restoring: current, actionName)
                 let label = session.undoManager?.isRedoing == true ? String(localized: "Redo \(actionName)") : String(localized: "Undo \(actionName)")
-                session.didEdit?(label, .user, current.workbook)
+                session.didEdit?(label, .user)
             }
         }
         undoManager.setActionName(actionName)

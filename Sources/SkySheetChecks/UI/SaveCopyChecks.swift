@@ -32,7 +32,6 @@ func saveCopyReplaceChecks() {
         }
         @MainActor func open(_ url: URL) throws -> WorkbookDocument {
             let doc = WorkbookDocument()
-            doc.savePreferences = UserDefaults(suiteName: "SkyFolioChecks.\(UUID().uuidString)")!
             doc.fileURL = url
             doc.fileType = WorkbookDocument.xlsxType
             try doc.read(from: url, ofType: WorkbookDocument.xlsxType)
@@ -128,21 +127,16 @@ func saveCopyReplaceChecks() {
         check(changed.hasPrefix("Conflict"), "an external change is a conflict: \(changed)")
         checkEqual(try Data(contentsOf: theirs), external, "the other app's version is kept")
 
-        // 存回自己的文件：打开了「AI 改动按 ⌘S 才写回」时，等着的 AI 改动这时写回。
-        docA.savePreferences.set(true, forKey: WorkbookDocument.aiConfirmationKey)
+        // 存回自己的文件：刚改完、后台还没写完就存，回来时文件里已经有这一步。
         let author = AIAuthorship.Mark.Author.ai(client: "Test", model: nil)
         let role = SheetRole.ai(AIAuthorship(created: .init(author, date: Date(timeIntervalSince1970: 1))))
         guard let session = docA.session else { return fail("no session") }
-        let held = try Data(contentsOf: mine)
         try session.apply("AI: Add Sheet", author: author, groupUndo: true) { _ = try $0.addSheet(named: "Review", role: role) }
-        docA.finishAutosave()
-        checkEqual(try Data(contentsOf: mine), held, "with confirmation on, the AI edit waits")
         let own = try call(["path": .string(mine.path), "replace": true, "workbook": workbook])
         checkEqual(own.payload["replaced"]?.boolValue, true, "saving over the workbook's own file is a replacement")
         check(try LoadedWorkbook(contentsOf: mine).workbook.sheetIndex(named: "Review") != nil,
-              "replace=true on the workbook's own file writes the waiting AI edit")
+              "replace=true on the workbook's own file returns after the AI edit is written")
         check(!docA.isDocumentEdited, "nothing is left unsaved")
-        docA.savePreferences.removeObject(forKey: WorkbookDocument.aiConfirmationKey)
 
         // 自己的文件被别的程序改过：冲突，别人的版本留着，改动在历史里。
         try external.write(to: mine, options: .atomic)
