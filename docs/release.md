@@ -31,7 +31,15 @@ Mac 为什么先走商店外：Mac App Store 要求 App Sandbox。AI 按路径�
 
 - `sign-app.sh` 用仓库钉着的 Developer ID 证书（`packaging/signing-identity.sha1`）签，开强化运行时、带时间戳，
   签完核对认的是「Apple 签发 + Team ID」。钥匙串里没有这把证书（比如别人从源码编）就退回 ad-hoc 并警告。
-- `notarize.sh` 用 `notarytool` 的 `skylu-notary` 提交公证，通过后 `stapler` 钉票据、`spctl` 评估。App 交 zip，DMG 直接交。
+- `notarize.sh` 用 `notarytool` 的 `notary-26TVX3S9FR` 提交公证，通过后 `stapler` 钉票据、`spctl` 评估。App 交 zip，DMG 直接交。
+  它对 DMG 做的就是下面三步，脚本用不了时照着手动跑：
+  ```
+  xcrun notarytool submit <DMG> --keychain-profile notary-26TVX3S9FR --wait
+  xcrun stapler staple <DMG>
+  xcrun stapler validate <DMG>
+  ```
+  状态不是 Accepted 就停下，看原因：`xcrun notarytool log <提交 ID> --keychain-profile notary-26TVX3S9FR`（脚本会自动打出来）。
+- 打包工具自带的公证如果要填密码或 .p8，就关掉它，用上面的命令。别的 App 的现成例子：SkyPair 仓库的 `scripts/release-mac.sh`。
   一次二三十秒到几分钟。
 - 2026-11-26 实测：0.3.11 的 App 和 DMG 都公证通过，`spctl` 都是 accepted、source=Notarized Developer ID。
   开了强化运行时的 App 通过 MCP 拉起、回 `get_status` 都正常，没有加任何 entitlements。
@@ -48,10 +56,10 @@ App Store 那一路还没做完的，记在 `TODO.md`「App Store 和真机」�
   - SHA-1 `1EC5EDA20BE8A7584E1744525669A3AFE69F8841`，2027-12-25 到期。
   - `security find-identity -v -p codesigning` 显示 1 valid（2026-11-25 核对过）。
 - **公证凭据**：钥匙串里的 notarytool profile，2026-11-26 用 `notarytool history` 核对过，两份都能用。
-  - `skylu-notary`：团队 API Key，默认用它。
-  - `notary-26TVX3S9FR`：App 专用密码，作者别的项目建的，备用。改或重置 Apple ID 密码时它会作废。
+  - `notary-26TVX3S9FR`：默认用它，所有 Mac App 共用（作者 2026-12-14 定，当天核对过能用）。它是 App 专用密码，改或重置 Apple ID 密码时会作废。
+  - `skylu-notary`：团队 API Key，2026-12-14 以前默认用它，现在备用：`SKYFOLIO_NOTARY_PROFILE=skylu-notary scripts/signing/notarize.sh …`。
 - **App Store Connect API**（作者 2026-12-14 配好，这台机器上的项目共用）：用 `~/.appstoreconnect/asc.mjs`，它自己读密钥、签令牌。
-  - 这把 Key 是 App Manager 权限（作者 2026-12-14 确认），上传、改商店页用它；公证用的 `skylu-notary` 只有 Developer 权限，上传用不了。
+  - 这把 Key 是 App Manager 权限（作者 2026-12-14 确认），上传、改商店页用它；`skylu-notary` 那把只有 Developer 权限，上传用不了。
     2026-12-14 只试过读：App、版本、App ID、证书、描述文件都查得到；还没用它写过。
   - 密钥和 ID 只放在 `~/.appstoreconnect/`。不打印密钥和令牌，不复制进仓库，不进 CI、issue、PR。
   - 查：`node ~/.appstoreconnect/asc.mjs GET '/v1/apps?filter[bundleId]=ai.skylu.skyfolio'`。2026-12-14 试过，能查到
