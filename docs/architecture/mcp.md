@@ -69,8 +69,9 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skyfolio-mcp ─�
    （和小程序报的 serverInfo 同一个读法，`MCPBridge.appVersion`），打包时间读 build-app.sh 写的 `SkySheetBuildDate`（UTC）；
    `swift run` 的开发版是 dev、没有打包时间。
    **保存状态只有一个来源**（`SheetSession.saveState`，作者报告 BUG-002）：底栏的字和每个工作簿的 `save_state`、`unsaved_changes`、
-   `save_error` 都从它来，不许另外判断。`saved` 文件里就是现在这样（打开后没改过也算）；`saving` 已交给后台、还没确认写进文件；
-   `failed` 没写进去，`save_error` 是原因，和底栏同一句；`unsaved` 还没有自己的文件（从恢复副本打开的），要用户按 ⌘S 选位置。
+   `save_error` 都从它来，不许另外判断。`saved` 文件里就是现在这样（打开后没改过也算），
+   csv / tsv 里有好几张表时带 `save_note`：文件只有一张表的值，别的表在本机历史里，底栏也写明；`saving` 已交给后台、还没确认写进文件；
+   `failed` 没写进去（包括恢复副本第一次存没成），`save_error` 是原因，和底栏同一句；`unsaved` 还没有自己的文件（从恢复副本打开的），要用户按 ⌘S 选位置。
 10. **插删行列只在安全的表上**（`StructureLock`，设计 8.4 节）：表里或者文件别处有按位置指着格子、我们又读不懂的东西
    （图片、批注、条件格式、数据验证、图表……）就拒绝，话里说清楚是什么、让 AI 用 add_sheet copy_from 复制一份改副本
    （副本不带这些）。describe_sheet 对这样的 AI 的 sheet 给 `insert_delete`。改公式引用和界面上是同一份（`Workbook.shiftLines`），

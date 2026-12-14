@@ -46,7 +46,7 @@ func mcpChecks() {
         // serverInfo 的是同一个。打包时间是 build-app.sh 写进 Info.plist 的，模板里是空的占位。
         let description = MCPToolName.getStatus.definition.description
         check(description.contains("version") && description.contains("build date"), "get_status says what it gives")
-        for word in ["under app", "save_state", "save_error", "\"saved\"", "\"saving\"", "\"failed\"", "\"unsaved\""] {
+        for word in ["under app", "save_state", "save_error", "save_note", "\"saved\"", "\"saving\"", "\"failed\"", "\"unsaved\""] {
             check(description.contains(word), "get_status explains \(word)")
         }
         checkEqual(MCPBridge.appVersion(of: nil), "dev", "no bundle: a development build")
