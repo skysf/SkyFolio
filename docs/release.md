@@ -51,6 +51,8 @@ App Store 那一路还没做完的，记在 `TODO.md`「App Store 和真机」�
   - `skylu-notary`：团队 API Key，默认用它。
   - `notary-26TVX3S9FR`：App 专用密码，作者别的项目建的，备用。改或重置 Apple ID 密码时它会作废。
 - **App Store Connect API**（作者 2026-12-14 配好，这台机器上的项目共用）：用 `~/.appstoreconnect/asc.mjs`，它自己读密钥、签令牌。
+  - 这把 Key 是 App Manager 权限（作者 2026-12-14 确认），上传、改商店页用它；公证用的 `skylu-notary` 只有 Developer 权限，上传用不了。
+    2026-12-14 只试过读：App、版本、App ID、证书、描述文件都查得到；还没用它写过。
   - 密钥和 ID 只放在 `~/.appstoreconnect/`。不打印密钥和令牌，不复制进仓库，不进 CI、issue、PR。
   - 查：`node ~/.appstoreconnect/asc.mjs GET '/v1/apps?filter[bundleId]=ai.skylu.skyfolio'`。2026-12-14 试过，能查到
     「SkyFolio - AI Sheets & Docs」。改：`asc.mjs <POST|PATCH|DELETE> <路径> '<JSON>'`。脚本里也能 `import { api, all }`，`all` 会翻完所有页。
