@@ -16,15 +16,13 @@ public final class WorkbookAutosave: @unchecked Sendable {
         public let workbook: Workbook
         public let source: XLSXSource?
         public let baseline: Workbook?
-        public let writesOriginal: Bool
         public let aiRound: UUID?
         public init(_ title: String, workbook: Workbook, source: XLSXSource?, baseline: Workbook?,
-                    writesOriginal: Bool = true, aiRound: UUID? = nil) {
+                    aiRound: UUID? = nil) {
             self.title = title
             self.workbook = workbook
             self.source = source
             self.baseline = baseline
-            self.writesOriginal = writesOriginal
             self.aiRound = aiRound
         }
     }
@@ -116,18 +114,15 @@ public final class WorkbookAutosave: @unchecked Sendable {
                     return bytes
                 }
                 try history.record(id: change.id, title: change.title, aiRound: change.aiRound,
-                                   xlsx: xlsx, diskBytes: change.writesOriginal ? try? output.get() : nil,
+                                   xlsx: xlsx, diskBytes: try? output.get(),
                                    opened: opened, fileName: url.lastPathComponent)
                 opened = nil
                 recorded = true
-                var date: Date?
-                if change.writesOriginal {
-                    unwritten = nil
-                    let bytes = try output.get()
-                    unwritten = (change.id, bytes)
-                    date = try replace(with: bytes)
-                    unwritten = nil
-                }
+                unwritten = nil
+                let bytes = try output.get()
+                unwritten = (change.id, bytes)
+                let date = try replace(with: bytes)
+                unwritten = nil
                 receipt = Receipt(id: change.id, modificationDate: date, error: nil)
             } catch {
                 receipt = Receipt(id: requested, modificationDate: nil, error: error)

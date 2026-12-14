@@ -56,17 +56,21 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skyfolio-mcp ─�
    `replace=true`（2026-11-25，作者报告 FUN-001）才覆盖已有文件，包括工作簿自己的文件（等于替用户按 ⌘S，不弹窗）。
    覆盖不另写一套：自己的文件走 `WorkbookDocument.writeBackNow`，别的文件新建一个 `WorkbookAutosave` 写，都是核对、第一次覆盖前备份、
    记进那个文件的历史（覆盖前的内容是「Opened Version」，能恢复），在文件协调里比原字节。别的程序改过文件、另一个窗口有没进文件的改动
-   （编辑框里有字、写回失败、等着 ⌘S 的 AI 改动）就回 `Conflict: …`，什么都不盖；另一个窗口干净就盖掉，再让它重新读。
-   文档按操作保留版本，默认自动写回。用户可在 Mac 设置中要求先确认 AI 改动；有待确认的 AI 改动时，混合编辑保存在本机历史里，⌘S 一并写回。AI 权限仍由工作表角色决定（设计第十节）。
+   （编辑框里有字、写回失败）就回 `Conflict: …`，什么都不盖；另一个窗口干净就盖掉，再让它重新读。
+   文档按操作保留版本，用户和 AI 的改动都自动写回，退回靠历史（「AI 改动按 ⌘S 才写回」的开关 2026-12-13 作者定去掉）。AI 权限仍由工作表角色决定（设计第十节）。
 7. **结果给数字给全**：值按正确舍入的 Double 给（`DecimalMath.double` 按十进制文字解析；`NSDecimalNumber.doubleValue`
    会把 7354.91 变成 7354.910000000001）。表格块的合计行（有 SUM 公式的最后一行）不算数据，不进统计、不进 SQL 表。
 8. **SQL 只读**：每次现建内存库、装表、`PRAGMA query_only`，只许一条语句、`sqlite3_stmt_readonly`，最多跑 3 秒、回 500 行。
    装完表再挂上 authorizer，只放行读表、函数、SELECT、WITH RECURSIVE 和只看表结构的几个 PRAGMA（`SQLQuery.schemaPragmas`，
    2026-11-16）：前两道挡不住 ATTACH，它能在磁盘上建文件。
-9. **版本和打包时间从 get_status 给**（`app: {version, built}`，也保留旧键 `skysheet`）：模型看不到 MCP 握手里的 serverInfo，用户问「什么版本、
+9. **版本和打包时间从 get_status 给**，以 `app: {version, built}` 为准。`skysheet` 是改名前的键，内容一样，只为旧客户端保留，新字段不往里加。
+   为什么要给：模型看不到 MCP 握手里的 serverInfo，用户问「什么版本、
    什么时候的」只能从这里答，不然它会去网上搜（2026-10-14 桌面版的聊天）。版本读 Info.plist 的 CFBundleShortVersionString
    （和小程序报的 serverInfo 同一个读法，`MCPBridge.appVersion`），打包时间读 build-app.sh 写的 `SkySheetBuildDate`（UTC）；
    `swift run` 的开发版是 dev、没有打包时间。
+   **保存状态只有一个来源**（`SheetSession.saveState`，作者报告 BUG-002）：底栏的字和每个工作簿的 `save_state`、`unsaved_changes`、
+   `save_error` 都从它来，不许另外判断。`saved` 文件里就是现在这样（打开后没改过也算）；`saving` 已交给后台、还没确认写进文件；
+   `failed` 没写进去，`save_error` 是原因，和底栏同一句；`unsaved` 还没有自己的文件（从恢复副本打开的），要用户按 ⌘S 选位置。
 10. **插删行列只在安全的表上**（`StructureLock`，设计 8.4 节）：表里或者文件别处有按位置指着格子、我们又读不懂的东西
    （图片、批注、条件格式、数据验证、图表……）就拒绝，话里说清楚是什么、让 AI 用 add_sheet copy_from 复制一份改副本
    （副本不带这些）。describe_sheet 对这样的 AI 的 sheet 给 `insert_delete`。改公式引用和界面上是同一份（`Workbook.shiftLines`），

@@ -10,13 +10,16 @@ enum MCPReadTools {
             return MCPToolDefinition(
                 .getStatus, title: "Get status",
                 description: """
-                    Gives the version and build date of the SkyFolio running on this Mac (answer questions about them \
-                    from here), and lists open workbooks and documents. For each workbook: path, whether it has \
-                    unsaved changes, and its sheets with their role (original data, read-only to you, or an AI sheet \
-                    you may edit, with who wrote it) and used range; plus the sheet the user is looking at and their \
-                    selection ("this block" or "these numbers" usually means the selection). Call it first. If nothing \
-                    is open, ask the user which file to use, then call open_file. The separate documents array gives \
-                    titles, file types and read-only preview positions.
+                    Gives the version and build date of the SkyFolio running on this Mac under app (answer questions \
+                    about them from here; skysheet is an older name for the same value), and lists open workbooks and \
+                    documents. For each workbook: path, save_state, and its sheets with their role (original data, \
+                    read-only to you, or an AI sheet you may edit, with who wrote it) and used range; plus the sheet \
+                    the user is looking at and their selection ("this block" or "these numbers" usually means the \
+                    selection). Edits are written to the file automatically. save_state is "saved" (written to the \
+                    file), "saving" (being written; call again to confirm), "failed" (not in the file; save_error \
+                    says why, tell the user) or "unsaved" (no file yet; ask the user to press ⌘S and pick a location). \
+                    Call it first. If nothing is open, ask the user which file to use, then call open_file. The \
+                    separate documents array gives titles, file types and read-only preview positions.
                     """,
                 readOnly: true)
         case .openFile:

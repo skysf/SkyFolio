@@ -11,7 +11,7 @@ enum AIWorkbookTools {
     static func status() async -> AIToolResult {
         let documents = AIWorkbooks.open
         let info = app
-        // 旧客户端按 skysheet 取版本，新客户端使用与文稿类型无关的 app 键。
+        // 版本以 app 为准，说明和文档只讲它。skysheet 是改名前的键，内容一样，只为还在按它取版本的旧客户端留着，别往里加东西。
         var result: [String: JSONValue] = ["app": info, "skysheet": info, "workbooks": []]
         let currentDocument = AIDocumentTools.current
         var readers: [JSONValue] = []
@@ -61,16 +61,21 @@ enum AIWorkbookTools {
         // 整列整行写成 C:E、3:5。
         var selection = session.selection.range.label
         if session.selection.range.start == session.selection.range.end { selection = session.selection.cursor.a1 }
-        return [
+        // 保存状态和底栏读同一个值（WorkbookSaveState），不在这里另外判断。
+        let save = session.saveState
+        var summary: [String: JSONValue] = [
             "workbook": .string(AIWorkbooks.label(document)),
             "path": document.fileURL.map { .string($0.path) } ?? .null,
             "kind": LoadedWorkbook.isDelimitedText(url: document.fileURL, typeName: document.fileType) ? "csv" : "xlsx",
-            "unsaved_changes": .bool(document.isDocumentEdited),
+            "save_state": .string(save.code),
+            "unsaved_changes": .bool(save.hasUnsavedChanges),
             "current": .bool(current),
             "sheets": .array(sheets),
             "user_is_on": .string(session.sheet.name),
             "selection": .string(selection),
         ]
+        if let reason = save.reason { summary["save_error"] = .string(reason) }
+        return .object(summary)
     }
 
     /// 有内容的格子（有值或公式）围成的范围；只刷了样式的空格子不算（Sheet.contentRange）。

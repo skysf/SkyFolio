@@ -26,12 +26,7 @@ extension WorkbookDocument {
                        contextInfo: UnsafeMutableRawPointer?) {
         session?.commitEditing(groupUndo: true)
         finishAutosave()
-        if beforeUnconfirmedAI != nil, autosaveWriter != nil {
-            beforeUnconfirmedAI = nil
-            saveStep(String(localized: "Apply AI Changes"))
-            finishAutosave()
-        }
-        if autosaveWriter != nil, latestEdit == nil, lastSaveIssue == nil, beforeUnconfirmedAI == nil, !isDocumentEdited {
+        if autosaveWriter != nil, latestEdit == nil, lastSaveIssue == nil, !isDocumentEdited {
             report(didSave: true, to: delegate, didSaveSelector, contextInfo)
             return
         }
@@ -117,8 +112,7 @@ extension WorkbookDocument {
                                          history: WorkbookHistory(file: url), presenter: self)
         latestEdit = nil
         lastSaveIssue = nil
-        beforeUnconfirmedAI = nil
-        session?.saveStatus = String(localized: "Saved")
+        session?.saveState = .saved
         if operation == .saveAsOperation {
             // 另存出来的新文件是我们自己刚写的，不用再备份；以后存的就是它，并同步记入工作区 Recent。
             backedUp = true

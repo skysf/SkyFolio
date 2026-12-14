@@ -78,8 +78,7 @@ extension AIWorkbookTools {
         }
         if let other {
             other.finishAutosave()
-            if other.isDocumentEdited || other.session?.editing != nil || other.lastSaveIssue != nil
-                || other.beforeUnconfirmedAI != nil {
+            if other.isDocumentEdited || other.session?.editing != nil || other.lastSaveIssue != nil {
                 throw AIToolError("""
                     Conflict: \(url.lastPathComponent) is open in another SkyFolio window with changes that are not in \
                     the file yet. Nothing was overwritten. Ask the user to finish or undo them there first.
