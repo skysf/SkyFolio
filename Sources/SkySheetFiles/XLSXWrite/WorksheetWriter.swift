@@ -172,7 +172,7 @@ enum WorksheetWriter {
             } else {
                 inner += "<\(p)f>\(source)</\(p)f>"
             }
-            switch cell.value {
+            switch FormulaElements.cachedValueForWrite(formula, displayedValue: cell.value) {
             case .number(let number): value(XLSXNumber.text(number))
             case .text(let text): type = "str"; value(XMLText.text(text))
             case .bool(let flag): type = "b"; value(flag ? "1" : "0")

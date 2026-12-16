@@ -15,6 +15,12 @@ import SkySheetCore
 ///   没动的照原样留着。主格动了，这几格的公式写不出来，拒绝保存，绝不写成引用错的公式（读文件排查第 2 条，2026-11-16）。
 ///   这种组整组本来就改不了（Workbook.lockedFormulaChange，改之前就拒绝），这里只是兜底。
 enum FormulaElements {
+    /// 写的是公式缓存。界面用于表示无缓存的 #NAME? 也不能补进原文件。
+    static func cachedValueForWrite(_ formula: CellFormula, displayedValue: CellValue) -> CellValue {
+        if case .notRecalculated = formula.status { return formula.cachedValue ?? .empty }
+        return displayedValue
+    }
+
     static func kept(in sheet: Sheet, stored: [CellAddress: StoredFormula]) throws(XLSXWriteError)
         -> [CellAddress: StoredFormula] {
         func unchanged(_ address: CellAddress, _ record: StoredFormula) -> Bool { record.describes(sheet.cells[address]) }

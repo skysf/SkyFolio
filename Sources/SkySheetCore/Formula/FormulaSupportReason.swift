@@ -10,8 +10,10 @@ public enum FormulaSupportReason: Equatable, Sendable {
     case definedName(String)
     case missingSheet(String)
     case dynamicRange
+    case unknownConditionalTarget(function: String)
     case array(CellRange?)
     case circular
+    case possibleIndexCycle
     case dataTable(CellRange)
     case sharedFollower(master: CellAddress?)
     case lockedSharedGroup(CellRange)
@@ -44,12 +46,16 @@ public enum FormulaSupportReason: Equatable, Sendable {
             "sheet \(name) is not in this workbook"
         case .dynamicRange:
             "ranges built from expressions (such as A1:INDEX(…)) are not supported yet"
+        case .unknownConditionalTarget(let name):
+            "\(name) cannot determine how far its target reference may extend"
         case .array(let range?):
             "array formulas are not supported yet (range \(range.a1))"
         case .array(nil):
             "array formulas are not supported yet"
         case .circular:
             "the formula is part of a circular reference"
+        case .possibleIndexCycle:
+            "a dynamic INDEX target in a conditional aggregate may cause a circular reference"
         case .dataTable(let range):
             "Excel what-if data table \(range.a1) cannot be recalculated or edited in SkyFolio"
         case .sharedFollower(let master?):

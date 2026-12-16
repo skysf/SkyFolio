@@ -5,17 +5,30 @@ struct FunctionSpec: Sendable {
     let name: String
     private let arguments: ClosedRange<Int>
     private let pairedAfter: Int?
+    let canReturnReference: Bool
     let returnsArray: (@Sendable ([FormulaNode]) -> Bool)?
-    let evaluate: @Sendable (FunctionArguments) throws(CellError) -> CellValue
+    let evaluate: @Sendable (FunctionArguments) throws(CellError) -> EvalValue
 
     init(_ name: String, _ arguments: ClosedRange<Int>,
          _ evaluate: @escaping @Sendable (FunctionArguments) throws(CellError) -> CellValue,
          pairedAfter: Int? = nil, returnsArray: (@Sendable ([FormulaNode]) -> Bool)? = nil) {
         self.name = name
         self.arguments = arguments
-        self.evaluate = evaluate
         self.pairedAfter = pairedAfter
+        canReturnReference = false
         self.returnsArray = returnsArray
+        self.evaluate = { arguments throws(CellError) in .value(try evaluate(arguments)) }
+    }
+
+    init(_ name: String, _ arguments: ClosedRange<Int>,
+         returningReference evaluate: @escaping @Sendable (FunctionArguments) throws(CellError) -> EvalValue,
+         pairedAfter: Int? = nil, returnsArray: (@Sendable ([FormulaNode]) -> Bool)? = nil) {
+        self.name = name
+        self.arguments = arguments
+        self.pairedAfter = pairedAfter
+        canReturnReference = true
+        self.returnsArray = returnsArray
+        self.evaluate = evaluate
     }
 
     /// 求值前也查这里，让成对参数的实现可以安全地每次取两个参数。

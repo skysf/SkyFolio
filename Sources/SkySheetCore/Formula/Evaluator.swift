@@ -6,6 +6,11 @@ struct Area: Hashable, Sendable {
     let range: CellRange
 }
 
+enum AreaEntryFilter {
+    case all
+    case subtotal(ignoreHiddenRows: Bool)
+}
+
 /// 求值时看得到的东西，由 Recalculator 提供（设计 5.5 节）。
 protocol EvaluationContext {
     var currentSheet: Int { get }
@@ -15,8 +20,17 @@ protocol EvaluationContext {
     func sheetIndex(named name: String) -> Int?
     func value(sheet: Int, at address: CellAddress) -> CellValue
     /// 区域里有值的格子（空格子不在里面），行优先。
-    func entries(in area: Area) -> [(address: CellAddress, value: CellValue)]
+    func entries(in area: Area, filter: AreaEntryFilter) -> [(address: CellAddress, value: CellValue)]
+    func validateSubtotal(in area: Area, ignoreHiddenRows: Bool) throws(CellError)
     func usedRange(sheet: Int) -> CellRange?
+}
+
+extension EvaluationContext {
+    func entries(in area: Area) -> [(address: CellAddress, value: CellValue)] {
+        entries(in: area, filter: .all)
+    }
+
+    func validateSubtotal(in area: Area, ignoreHiddenRows: Bool) throws(CellError) {}
 }
 
 /// 求值的中间结果：一个值、一块区域（交给函数自己决定怎么用），或者函数里空着的参数。
@@ -37,17 +51,21 @@ struct Evaluator {
         case .error(let error): return .value(.error(error))
         case .missing: return .missing
         case .reference(let reference):
-            let sheet = reference.sheet.map { context.sheetIndex(named: $0) } ?? context.currentSheet
-            guard let sheet else { return .value(.error(.ref)) }
-            return .area(Area(sheet: sheet, range: reference.range))
+            guard let area = resolve(reference) else { return .value(.error(.ref)) }
+            return .area(area)
         case .name: return .value(.error(.name))
         case .dynamicRange: return .value(.error(.value))
         case .negate(let operand): return .value(Operators.negate(scalar(operand)))
         case .unaryPlus(let operand): return evaluate(operand)
         case .percent(let operand): return .value(Operators.percent(scalar(operand)))
         case .binary(let op, let left, let right): return .value(Operators.apply(op, scalar(left), scalar(right)))
-        case .call(let name, let arguments): return .value(call(name, arguments))
+        case .call(let name, let arguments): return call(name, arguments)
         }
+    }
+
+    func resolve(_ reference: ReferenceToken) -> Area? {
+        let sheet = reference.sheet.map { context.sheetIndex(named: $0) } ?? context.currentSheet
+        return sheet.map { Area(sheet: $0, range: reference.range) }
     }
 
     func scalar(_ node: FormulaNode) -> CellValue {
@@ -79,14 +97,14 @@ struct Evaluator {
         return .error(.value)
     }
 
-    private func call(_ name: String, _ arguments: [FormulaNode]) -> CellValue {
-        guard let spec = FunctionLibrary.spec(named: name) else { return .error(.name) }
-        guard spec.argumentCountIssue(arguments.count) == nil else { return .error(.value) }
-        let values = FunctionArguments(values: arguments.map(evaluate), evaluator: self)
+    private func call(_ name: String, _ arguments: [FormulaNode]) -> EvalValue {
+        guard let spec = FunctionLibrary.spec(named: name) else { return .value(.error(.name)) }
+        guard spec.argumentCountIssue(arguments.count) == nil else { return .value(.error(.value)) }
+        let values = FunctionArguments(nodes: arguments, evaluator: self)
         do throws(CellError) {
             return try spec.evaluate(values)
         } catch {
-            return .error(error)
+            return .value(.error(error))
         }
     }
 }
