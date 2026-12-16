@@ -82,6 +82,9 @@ final class WorksheetPart: XMLScanHandler {
         case "sheetFormatPr":
             sheet.defaultRowHeight = attributes["defaultRowHeight"].flatMap { Double($0) }
             sheet.defaultColumnWidth = attributes["defaultColWidth"].flatMap { Double($0) }
+        case "autoFilter", "tablePart":
+            // 表格的筛选可以写在另一个部件里。这里只记可能性，原来的筛选规则由保存端照抄。
+            sheet.mayHaveAutoFilter = true
         default:
             break
         }

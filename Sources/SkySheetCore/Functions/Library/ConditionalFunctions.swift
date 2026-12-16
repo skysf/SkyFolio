@@ -32,8 +32,7 @@ enum ConditionalFunctions {
 
     /// COUNTIFS(条件区域1, 条件1, …)：第一个条件区域定大小。
     private static func countIfs(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
-        let shape = try arguments.conditionalRange(0)
-        return .number(Decimal(countMatching(try pairs(arguments, from: 0, shape: shape))))
+        return .number(Decimal(countMatching(try pairs(arguments, from: 0))))
     }
 
     private static func averageIf(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
@@ -60,12 +59,13 @@ enum ConditionalFunctions {
     }
 
     /// 从 `first` 开始的「区域, 条件」对。每个区域的原始大小都要和第一个一样，否则是 #VALUE!。
-    private static func pairs(_ arguments: FunctionArguments, from first: Int, shape: ConditionalRange) throws(CellError)
+    private static func pairs(_ arguments: FunctionArguments, from first: Int, shape: ConditionalRange? = nil) throws(CellError)
         -> [(ConditionalRange, Criterion)] {
-        // 大小的基准是第 0 个参数：SUMIFS 的求和区域、COUNTIFS 的第一个条件区域。
+        // COUNTIFS 直接用已经读到的第一个条件区域定大小，免得再读一次。
         var result: [(ConditionalRange, Criterion)] = []
         for index in stride(from: first, to: arguments.count, by: 2) {
-            result.append((try arguments.conditionalRange(index, shapedLike: shape), try criterion(arguments, index + 1)))
+            result.append((try arguments.conditionalRange(index, shapedLike: shape ?? result.first?.0),
+                           try criterion(arguments, index + 1)))
         }
         return result
     }

@@ -8,12 +8,31 @@ func formulaCompatibilityChecks() {
         let groups = FunctionLibrary.groups
         checkEqual(groups.map(\.category), groups.map(\.category).sorted(), "categories in alphabetical order")
         checkEqual(groups.flatMap(\.names).sorted(), FunctionLibrary.names, "every function occurs in exactly one group")
+        checkEqual(FunctionLibrary.names.count, 86, "catalog includes the nine scalar functions")
         for group in groups {
             checkEqual(group.names, group.names.sorted(), group.category)
             check(!group.names.isEmpty, group.category)
         }
         check(groups.first { $0.category == "Statistical" }?.names.contains("SUM") == true, "existing SUM family")
         check(groups.first { $0.category == "Financial" }?.names.contains("PMT") == true, "existing PMT family")
+    }
+
+    group("formula support: scalar calls and conditional INDEX targets") {
+        var exact = makeSheet("Exact", id: 1, ["B1": "1", "B2": "1", "C1": "10", "C2": "20",
+            "C3": "=SUMIF(B1:B2,1,INDEX(C1:C2,1))", "E1": "=SWITCH(1,1,7)", "E2": "=SWITCH(2,1,7,8)",
+            "E3": "=IFNA(#N/A,7)", "E4": "=HLOOKUP(1,B1:C2,2,FALSE)", "E5": "=TRIM(\" a \" )",
+            "E6": "=FIND(\"a\",\"ab\")", "E7": "=SUBSTITUTE(\"a\",\"a\",\"b\")", "E8": "=WEEKDAY(61)",
+            "E9": "=MEDIAN(C1:C2)", "E10": "=SUBTOTAL(9,C1:C2)"])
+        let address = CellAddress(a1: "C3")!
+        let cache = RecalcCache()
+        let cold = FormulaParseCache.shared.entryCount
+        check(Workbook(sheets: [exact]).formulaIssues(cache: cache).isEmpty, "both SWITCH arities and scalar INDEX are supported")
+        exact.cells[address]?.formula?.source = "SUMIF(B1:B2,1,INDEX(C1:C2,D1))"
+        exact.cells[address]?.formula?.cachedValue = .number(30)
+        let workbook = Workbook(sheets: [exact])
+        checkEqual(workbook.formulaIssues(cache: cache).first?.reasons, [.possibleIndexCycle], "a possible cycle has its own diagnostic")
+        checkEqual([cache.planBuilds, FormulaParseCache.shared.entryCount], [0, cold], "the diagnostic leaves the recalc caches alone")
+        checkEqual(workbook.sheets[0].cells[address]?.formula?.status, .pending, "inspection does not change formula status")
     }
 
     group("formula support: pending formulas, syntax and cross-sheet cycles") {

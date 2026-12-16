@@ -15,10 +15,10 @@
 
 ## 一、接下来先做（作者 2026-12-13 更新顺序）
 
-1. **Excel 公式兼容性和支持情况查询**（作者报告 FUN-004 后续，2026-11-28 确认兼容目标）。
-   - PR 1 支持情况查询已完成并提交 PR（`feat/formula-support-query`），待 CI 和合并验收。
-   - PR 2 补只返回一个值的常用函数：`IFNA`、`SUBTOTAL`、`HLOOKUP`、`TRIM`、`FIND`、`SUBSTITUTE`、`WEEKDAY`、`MEDIAN`、`SWITCH` 等，用 Excel 保存的结果对照重算。
-   - PR 3 动态数组（`FILTER`、`UNIQUE`、`SORT`）和表格结构化引用求值：动手前先写方案，用 Excel 保存的结果对照重算。
+1. **Excel 公式兼容性**（作者报告 FUN-004 后续，2026-11-28 确认兼容目标）。
+   - PR 2 的 9 个常用标量函数已在 `feat/excel-scalar-functions` 实现，PR #40 待合并。
+   - PR 3 的动态数组（`FILTER`、`UNIQUE`、`SORT`）和表格结构化引用求值待实现。动手前先写方案，用 Excel 保存的结果对照重算。
+   - 以后解析筛选规则，区分手动隐藏和筛选隐藏。当前 `SUBTOTAL` 的 1–11 遇到引用中来源不明的隐藏行时显示 Excel 缓存值。
 
 ## 二、要作者做的
 

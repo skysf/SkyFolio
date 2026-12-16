@@ -19,6 +19,8 @@ func formulaSupportUIChecks() async {
     checkEqual(catalog["groups"]?.arrayValue?.compactMap { $0["category"]?.stringValue }, FunctionLibrary.groups.map(\.category))
     checkEqual(SupportedFunctionsView.names(category: "Financial", search: " pMt "), ["CUMIPMT", "IPMT", "PMT", "PPMT"])
     checkEqual(SupportedFunctionsView.names(category: "Text", search: "PMT"), [])
+    checkEqual(SupportedFunctionsView.names(category: "Text", search: "sub"), ["SUBSTITUTE"])
+    checkEqual(SupportedFunctionsView.names(category: "Statistical", search: "sub"), ["SUBTOTAL"])
     checkEqual(SupportedFunctionsView.names(category: nil, search: ""), FunctionLibrary.names)
     let menu = MainMenu.build()
     check(menu.items.contains { $0.submenu?.item(withTitle: String(localized: "Formula Support…"))?.action ==

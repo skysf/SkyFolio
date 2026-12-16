@@ -11,6 +11,8 @@ public struct Sheet: Hashable, Sendable {
     /// 列宽和隐藏，按 xlsx 的 `<col min max>` 一段一段记。
     public var columns: [ColumnFormat]
     public var rowFormats: [Int: RowFormat]
+    /// 原文件的筛选可能藏了行。xlsx 的行标记只说是否隐藏，没记是谁藏的。
+    public var mayHaveAutoFilter = false
     public var frozen: FrozenPanes?
     public var merges: [CellRange]
     /// 页签颜色，xlsx 里的 ARGB 十六进制（如 "FFFFFFFF"）。

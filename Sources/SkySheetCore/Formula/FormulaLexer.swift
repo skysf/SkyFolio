@@ -1,5 +1,9 @@
 import Foundation
 
+enum FormulaCallPresence {
+    case present, absent, unknown
+}
+
 /// 把公式原文切成词（不带开头的 "="）。
 struct FormulaLexer {
     private let scalars: [Unicode.Scalar]
@@ -41,6 +45,23 @@ struct FormulaLexer {
             }
         }
         return tokens
+    }
+
+    /// 语法树读不出来时，还能从已读到的词认出调用。碰到切不了的内容，就不能断言没有调用。
+    static func callPresence(_ name: String, in source: String) -> FormulaCallPresence {
+        guard !source.isEmpty else { return .unknown }
+        guard source.range(of: name, options: .caseInsensitive) != nil else { return .absent }
+        var lexer = FormulaLexer(source)
+        do {
+            while let token = try lexer.next() {
+                if case .function(let function) = token.kind, FormulaParser.canonicalFunctionName(function) == name {
+                    return .present
+                }
+            }
+            return .absent
+        } catch {
+            return .unknown
+        }
     }
 
     mutating func next() throws(FormulaSyntaxError) -> FormulaToken? {

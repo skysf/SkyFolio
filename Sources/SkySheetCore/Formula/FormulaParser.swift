@@ -19,6 +19,16 @@ indirect enum FormulaNode: Equatable, Sendable {
     case name(String)
     /// 引用和函数结果拼成的区域（A1:INDEX(…)）：第一版不支持。
     case dynamicRange(FormulaNode, FormulaNode)
+
+    func containsCall(_ name: String) -> Bool {
+        switch self {
+        case .call(let function, let arguments): return function == name || arguments.contains { $0.containsCall(name) }
+        case .negate(let operand), .unaryPlus(let operand), .percent(let operand): return operand.containsCall(name)
+        case .binary(_, let left, let right), .dynamicRange(let left, let right):
+            return left.containsCall(name) || right.containsCall(name)
+        default: return false
+        }
+    }
 }
 
 enum BinaryOperator: String, Sendable {

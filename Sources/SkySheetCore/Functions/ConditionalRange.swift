@@ -24,9 +24,7 @@ extension FunctionArguments {
         let columns = expand ? shape?.columns ?? range.columnCount : range.columnCount
         if let shape {
             if expand {
-                let end = CellAddress(row: min(CellAddress.maxRows - 1, range.start.row + rows - 1),
-                                      column: min(CellAddress.maxColumns - 1, range.start.column + columns - 1))
-                range = CellRange(range.start, end)
+                range = CellRange(range.start).extendingEnd(byRows: rows - 1, byColumns: columns - 1)
             } else {
                 guard range.rowCount == shape.rows, range.columnCount == shape.columns else { throw CellError.value }
             }
