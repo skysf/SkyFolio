@@ -10,6 +10,9 @@ enum TextFunctions {
         FunctionSpec("RIGHT", 1...2, right),
         FunctionSpec("MID", 3...3, middle),
         FunctionSpec("LEN", 1...1, length),
+        FunctionSpec("TRIM", 1...1, trim),
+        FunctionSpec("FIND", 2...3, find),
+        FunctionSpec("SUBSTITUTE", 3...4, substitute),
     ]
 
     /// TEXT(值, 格式)：和格子按这个格式显示出来的一样（同一个 ValueFormatter）。像数字的文字先转成数字。
@@ -69,5 +72,64 @@ enum TextFunctions {
 
     private static func length(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
         .number(Decimal(try arguments.text(0).unicodeScalars.count))
+    }
+
+    private static func trim(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
+        let text = try arguments.text(0)
+        // 按标量拆分，普通空格即使连着组合音标也照样算空格。
+        return .text(text.unicodeScalars.split(separator: " ").map { String($0) }.joined(separator: " "))
+    }
+
+    private static func find(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
+        let needle = try arguments.text(0)
+        let text = try arguments.text(1)
+        let units = text.unicodeScalars
+        let position = try arguments.number(2, default: 1)
+        guard let start = DecimalMath.int(position), start >= 1, start <= units.count + 1 else { throw CellError.value }
+        guard !needle.isEmpty else { return .number(Decimal(start)) }
+        let lower = units.index(units.startIndex, offsetBy: start - 1)
+        guard let match = text.range(of: needle, options: .literal, range: lower..<units.endIndex) else { throw CellError.value }
+        return .number(Decimal(units.distance(from: units.startIndex, to: match.lowerBound) + 1))
+    }
+
+    private static func substitute(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
+        let text = try arguments.text(0)
+        let old = try arguments.text(1)
+        let replacement = try arguments.text(2)
+        let requested = try arguments.number(3, default: 1)
+        guard requested >= 1 else { throw CellError.value }
+        let replaceAll = arguments.isOmitted(3)
+        let instance = DecimalMath.int(requested)
+        let input = text as NSString
+        let length = input.length
+        var count = 0
+        var selected: NSRange?
+        if !old.isEmpty, replaceAll || instance != nil {
+            var start = 0
+            while start < length {
+                let match = input.range(of: old, options: .literal, range: NSRange(location: start, length: length - start))
+                guard match.location != NSNotFound else { break }
+                count += 1
+                if !replaceAll, count == instance {
+                    selected = match
+                    break
+                }
+                start = NSMaxRange(match)
+            }
+        }
+
+        let replacements = replaceAll ? count : (selected == nil ? 0 : 1)
+        // Excel 按 UTF-16 限制存入格子的长度。匹配互不重叠，移除部分至多等于原串；用除法检查剩余容量。
+        let remaining = length - old.utf16.count * replacements
+        let limit = 32_767
+        let replacementLength = replacement.utf16.count
+        guard remaining <= limit,
+              replacements == 0 || replacementLength <= (limit - remaining) / replacements else { throw CellError.value }
+        if let selected { return .text(input.replacingCharacters(in: selected, with: replacement)) }
+        if replacements > 0 {
+            return .text(input.replacingOccurrences(of: old, with: replacement, options: .literal,
+                                                    range: NSRange(location: 0, length: length)))
+        }
+        return .text(text)
     }
 }

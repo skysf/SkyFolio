@@ -76,7 +76,7 @@ enum FinancialFunctions {
     private static func netPresentValue(_ a: FunctionArguments) throws(CellError) -> CellValue {
         let rate = try a.double(0)
         guard rate != -1 else { throw CellError.div0 }
-        let values = try Aggregate.numbers(a, from: 1, includeDirectBooleans: false).map(DecimalMath.double)
+        let values = try Aggregate(a, from: 1).numbers(includeDirectBooleans: false).map(DecimalMath.double)
         return try result(CashFlow.presentValue(rate: rate, values: values, firstPeriod: 1))
     }
 

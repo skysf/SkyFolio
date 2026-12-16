@@ -3,55 +3,106 @@ import Foundation
 /// 求和、平均、最值、计数。取数规则都在 `Aggregate` 里（设计 5.2 节）。
 enum StatisticalFunctions {
     static let all: [FunctionSpec] = [
-        FunctionSpec("SUM", 1...FunctionSpec.many, sum),
-        FunctionSpec("AVERAGE", 1...FunctionSpec.many, average),
-        FunctionSpec("MIN", 1...FunctionSpec.many, minimum),
-        FunctionSpec("MAX", 1...FunctionSpec.many, maximum),
-        FunctionSpec("COUNT", 1...FunctionSpec.many, count),
-        FunctionSpec("COUNTA", 1...FunctionSpec.many, countNonEmpty),
-        FunctionSpec("PRODUCT", 1...FunctionSpec.many, product),
+        summarySpec("SUM", .sum),
+        summarySpec("AVERAGE", .average),
+        summarySpec("MIN", .minimum),
+        summarySpec("MAX", .maximum),
+        summarySpec("COUNT", .count),
+        summarySpec("COUNTA", .countNonEmpty),
+        summarySpec("PRODUCT", .product),
+        FunctionSpec("MEDIAN", 1...FunctionSpec.many, median),
+        FunctionSpec("SUBTOTAL", 2...FunctionSpec.many, subtotal),
         FunctionSpec("SUMPRODUCT", 1...FunctionSpec.many, sumProduct),
         FunctionSpec("RANK", 2...3, rank),
         FunctionSpec("RANK.EQ", 2...3, rank),
     ]
 
-    private static func sum(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
-        var total: Decimal = 0
-        for number in try Aggregate.numbers(arguments) { total += number }
-        return .number(try Operators.checked(total))
+    private static func summarySpec(_ name: String, _ operation: Summary) -> FunctionSpec {
+        FunctionSpec(name, 1...FunctionSpec.many) { arguments throws(CellError) in
+            try summarize(operation, Aggregate(arguments))
+        }
     }
 
-    private static func average(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
-        let numbers = try Aggregate.numbers(arguments)
-        guard !numbers.isEmpty else { throw CellError.div0 }
-        var total: Decimal = 0
-        for number in numbers { total += number }
-        return .number(try Operators.checked(total / Decimal(numbers.count)))
+    /// 编号就是 SUBTOTAL 的 1–11，普通聚合和小计共用同一个计算。
+    private enum Summary: Int, Sendable {
+        case average = 1, count, countNonEmpty, maximum, minimum, product
+        case sampleDeviation, populationDeviation, sum, sampleVariance, populationVariance
     }
 
-    /// 一个数都没有时是 0，和 Excel 一样。
-    private static func minimum(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
-        .number(try Aggregate.numbers(arguments).min() ?? 0)
+    private static func summarize(_ operation: Summary, _ inputs: Aggregate) throws(CellError) -> CellValue {
+        switch operation {
+        case .count: return .number(Decimal(inputs.countNumbers()))
+        case .countNonEmpty: return .number(Decimal(inputs.countNonEmpty()))
+        case .sum: return .number(try Operators.checked(try inputs.numbers().reduce(0, +)))
+        case .average:
+            let numbers = try inputs.numbers()
+            guard !numbers.isEmpty else { throw CellError.div0 }
+            return .number(try Operators.checked(numbers.reduce(0, +) / Decimal(numbers.count)))
+        case .minimum: return .number(try inputs.numbers().min() ?? 0)
+        case .maximum: return .number(try inputs.numbers().max() ?? 0)
+        case .product:
+            let numbers = try inputs.numbers()
+            return .number(try Operators.checked(numbers.isEmpty ? 0 : numbers.reduce(1, *)))
+        case .sampleDeviation, .sampleVariance:
+            return try dispersion(inputs.numbers(), sample: true, standardDeviation: operation == .sampleDeviation)
+        case .populationDeviation, .populationVariance:
+            return try dispersion(inputs.numbers(), sample: false, standardDeviation: operation == .populationDeviation)
+        }
     }
 
-    private static func maximum(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
-        .number(try Aggregate.numbers(arguments).max() ?? 0)
-    }
-
-    private static func count(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
-        .number(Decimal(Aggregate.countNumbers(arguments)))
-    }
-
-    private static func countNonEmpty(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
-        .number(Decimal(Aggregate.countNonEmpty(arguments)))
-    }
-
-    private static func product(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
-        let numbers = try Aggregate.numbers(arguments)
-        guard !numbers.isEmpty else { return .number(0) }
-        var result: Decimal = 1
-        for number in numbers { result *= number }
+    private static func median(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
+        let numbers = try Aggregate(arguments).numbers().sorted()
+        guard !numbers.isEmpty else { throw CellError.num }
+        let middle = numbers.count / 2
+        if !numbers.count.isMultiple(of: 2) { return .number(numbers[middle]) }
+        let lower = numbers[middle - 1]
+        let upper = numbers[middle]
+        // 同号大数先减半可避开加法溢出；两个相同的极值直接取原值，避免两次舍入。
+        // 用乘法减半，Decimal 的除法会把有些可表示的极小数也算成 NaN。
+        var result = lower
+        if lower != upper {
+            let half: Decimal = 0.5
+            let sum = lower + upper
+            result = sum.isNaN ? lower * half + upper * half : sum * half
+        }
         return .number(try Operators.checked(result))
+    }
+
+    private static func subtotal(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
+        guard let code = DecimalMath.int(try arguments.number(0)) else { throw CellError.value }
+        let ignoreHiddenRows = code >= 101
+        guard let operation = Summary(rawValue: ignoreHiddenRows ? code - 100 : code) else { throw CellError.value }
+        for index in 1..<arguments.count {
+            switch arguments[index] {
+            case .area(let area): try arguments.context.validateSubtotal(in: area, ignoreHiddenRows: ignoreHiddenRows)
+            case .value(.error(let error)): throw error
+            default: throw CellError.value
+            }
+        }
+        return try summarize(operation, Aggregate(arguments, from: 1, filter: .subtotal(ignoreHiddenRows: ignoreHiddenRows)))
+    }
+
+    private static func dispersion(_ numbers: [Decimal], sample: Bool, standardDeviation: Bool) throws(CellError) -> CellValue {
+        let divisor = numbers.count - (sample ? 1 : 0)
+        guard divisor > 0 else { throw CellError.div0 }
+        let origin = numbers[0]
+        // 先平移再转成 Double，保留大数之间的小差值。平方前缩放，避免中间结果溢出。
+        let offsets = numbers.map { number in
+            let offset = number - origin
+            return offset.isNaN ? DecimalMath.double(number) - DecimalMath.double(origin) : DecimalMath.double(offset)
+        }
+        let mean = offsets.reduce(0, +) / Double(offsets.count)
+        let deviations = offsets.lazy.map { $0 - mean }
+        let scale = deviations.lazy.map(abs).max() ?? 0
+        guard scale != 0 else { return .number(0) }
+        let squared = deviations.reduce(0.0) { total, deviation in
+            let scaled = deviation / scale
+            return total + scaled * scaled
+        }
+        let variance = squared / Double(divisor)
+        let result = standardDeviation ? sqrt(variance) * scale : variance * scale * scale
+        guard let decimal = DecimalMath.decimal(result) else { throw CellError.num }
+        return .number(try Operators.checked(decimal))
     }
 
     /// 几块一样大的区域对应位置相乘再求和。不是数字的格子按 0 算；大小不一样是 #VALUE!。

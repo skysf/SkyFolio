@@ -4,8 +4,9 @@ import Foundation
 enum LookupFunctions {
     static let all: [FunctionSpec] = [
         FunctionSpec("VLOOKUP", 3...4, verticalLookup),
+        FunctionSpec("HLOOKUP", 3...4, horizontalLookup),
         FunctionSpec("MATCH", 2...3, match),
-        FunctionSpec("INDEX", 2...3, index),
+        FunctionSpec("INDEX", 2...3, returningReference: index),
         FunctionSpec("XLOOKUP", 3...6, xlookup),
         FunctionSpec("ROW", 0...1, row),
         FunctionSpec("COLUMN", 0...1, column),
@@ -41,19 +42,46 @@ enum LookupFunctions {
         .number(Decimal(arguments.area(0)?.range.columnCount ?? 1))
     }
 
-    /// VLOOKUP(值, 表, 第几列, [近似=TRUE])。近似匹配要求第一列从小到大排好：取不超过它的最后一行。
     private static func verticalLookup(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
+        try tableLookup(arguments, vertical: true)
+    }
+
+    private static func horizontalLookup(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
+        try tableLookup(arguments, vertical: false)
+    }
+
+    /// 只读查找的一行或一列。返回格即使在已用范围之外，只要还在引用里就应该算空格子。
+    private static func tableLookup(_ arguments: FunctionArguments, vertical: Bool) throws(CellError) -> CellValue {
         let target = try lookupValue(arguments, 0)
-        let table = try arguments.grid(1)
-        let column = try arguments.integer(2)
-        guard column >= 1 else { throw CellError.value }
-        guard column <= table.columns else { throw CellError.ref }
-        let keys = (0..<table.rows).map { table[$0, 0] }
-        let row = try arguments.bool(3, default: true)
+        let table = arguments.area(1)
+        let single = table == nil ? try lookupValue(arguments, 1) : .empty
+        let requested = try arguments.number(2)
+        let resultCount = table.map { vertical ? $0.range.columnCount : $0.range.rowCount } ?? 1
+        guard requested >= 1 else { throw CellError.value }
+        guard let offset = DecimalMath.int(requested), offset <= resultCount else { throw CellError.ref }
+        let approximate = arguments.count == 3 ? true : try Coercion.bool(arguments.scalar(3))
+
+        let keys: [CellValue]
+        let header: [(address: CellAddress, value: CellValue)]
+        if let table {
+            let (start, end) = (table.range.start, table.range.end)
+            let last = vertical ? CellAddress(row: end.row, column: start.column) : CellAddress(row: start.row, column: end.column)
+            header = arguments.context.entries(in: Area(sheet: table.sheet, range: CellRange(start, last)))
+            keys = header.map(\.value)
+        } else {
+            header = []
+            keys = [single]
+        }
+        let found = approximate
             ? lastNotGreater(target, in: keys)
             : exactIndex(of: target, in: keys, wildcards: true)
-        guard let row else { throw CellError.na }
-        return table[row, column - 1]
+        guard let found else { throw CellError.na }
+        guard let table else { return single }
+        let key = header[found].address
+        let result = vertical ? CellAddress(row: key.row, column: key.column + offset - 1)
+                              : CellAddress(row: key.row + offset - 1, column: key.column)
+        let value = arguments.context.value(sheet: table.sheet, at: result)
+        return value == .empty ? .number(0) : value
     }
 
     /// MATCH(值, 一行或一列, [方式=1])：1 不超过它的最后一个（从小到大排好），0 精确，-1 不小于它的最后一个（从大到小排好）。
@@ -73,15 +101,22 @@ enum LookupFunctions {
 
     /// INDEX(区域, 行, [列])。只有一行的区域，INDEX(区域, n) 的 n 是列号。
     /// 行或列给 0（取整行整列）要返回数组，第一版不支持，报 #VALUE!。
-    private static func index(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
-        var row = try arguments.integer(1)
-        var column = try arguments.integer(2, default: 1)
+    private static func index(_ arguments: FunctionArguments) throws(CellError) -> EvalValue {
+        let row = try arguments.integer(1)
+        let column = arguments.isOmitted(2) ? nil : try arguments.integer(2)
         guard let area = arguments.area(0) else {
-            guard row <= 1, column <= 1 else { throw CellError.ref }
-            return arguments.scalar(0)
+            guard row <= 1, (column ?? 1) <= 1 else { throw CellError.ref }
+            return .value(arguments.scalar(0))
         }
-        let range = area.range
-        if arguments.isOmitted(2) {
+        let address = try indexCell(in: area.range, row: row, column: column)
+        return .area(Area(sheet: area.sheet, range: CellRange(address)))
+    }
+
+    /// 静态依赖收集和求值共用坐标规则，避免对单行区域、省略列号的解释不一致。
+    static func indexCell(in range: CellRange, row requestedRow: Int, column requestedColumn: Int?) throws(CellError) -> CellAddress {
+        var row = requestedRow
+        var column = requestedColumn ?? 1
+        if requestedColumn == nil {
             if range.rowCount == 1 {
                 (row, column) = (1, row)
             } else if range.columnCount > 1 {
@@ -90,8 +125,7 @@ enum LookupFunctions {
         }
         guard row >= 1, column >= 1 else { throw CellError.value }
         guard row <= range.rowCount, column <= range.columnCount else { throw CellError.ref }
-        return arguments.context.value(sheet: area.sheet,
-                                       at: CellAddress(row: range.start.row + row - 1, column: range.start.column + column - 1))
+        return CellAddress(row: range.start.row + row - 1, column: range.start.column + column - 1)
     }
 
     /// XLOOKUP(值, 查找的一行或一列, 返回的区域, [找不到时], [匹配方式=0], [搜索方式=1])。

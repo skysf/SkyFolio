@@ -12,6 +12,7 @@ enum DateFunctions {
         FunctionSpec("EOMONTH", 2...2, endOfMonth),
         FunctionSpec("DATEDIF", 3...3, difference),
         FunctionSpec("DAYS", 2...2, days),
+        FunctionSpec("WEEKDAY", 1...2, weekday),
     ]
 
     private static func today(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
@@ -52,6 +53,21 @@ enum DateFunctions {
 
     private static func days(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
         .number(Decimal(try serial(arguments, 0) - serial(arguments, 1)))
+    }
+
+    private static func weekday(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
+        let serial = try serial(arguments, 0)
+        let system = arguments.context.dateSystem
+        guard serial <= DateSerial.maximumSerial(system: system) else { throw CellError.num }
+        let day = DateSerial.weekday(serial: serial, system: system) - 1
+        let type = try arguments.integer(1, default: 1)
+        switch type {
+        case 1, 17: return .number(Decimal(day + 1))
+        case 2, 11: return .number(Decimal((day + 6) % 7 + 1))
+        case 3: return .number(Decimal((day + 6) % 7))
+        case 12...16: return .number(Decimal((day + 17 - type) % 7 + 1))
+        default: throw CellError.num
+        }
     }
 
     /// 日期参数：取整数部分（时刻不要），负数是 #NUM!。

@@ -39,6 +39,13 @@ public struct CellRange: Hashable, Sendable, CustomStringConvertible {
         (start.row...end.row).contains(address.row) && (start.column...end.column).contains(address.column)
     }
 
+    /// 条件聚合把目标从左上角向右下方展开。计划和求值在工作表边界按同一规则收窄。
+    func extendingEnd(byRows rows: Int, byColumns columns: Int) -> CellRange {
+        let extended = CellAddress(row: min(CellAddress.maxRows - 1, end.row + rows),
+                                   column: min(CellAddress.maxColumns - 1, end.column + columns))
+        return CellRange(start, extended)
+    }
+
     public func intersection(_ other: CellRange) -> CellRange? {
         let top = max(start.row, other.start.row)
         let bottom = min(end.row, other.end.row)

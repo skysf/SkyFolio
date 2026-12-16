@@ -96,6 +96,37 @@ final class FormulaParseCache: Sendable {
     }
 }
 
+/// 依赖收集和求值用同一份识别结果，避免每碰到一个小计区域就重新分析一遍公式。
+struct SubtotalReferences {
+    private(set) var nested: Set<FormulaLocation> = []
+    private(set) var uncertain: [Int: [CellAddress]] = [:]
+
+    init() {}
+
+    /// 单条公式求值没有重算计划，只有遇到小计时才建这份索引。
+    init(workbook: Workbook) {
+        for (sheet, model) in workbook.sheets.enumerated() {
+            model.cells.forEachUnordered { address, cell in
+                guard let source = cell.formula?.source else { return }
+                record(FormulaLocation(sheet: sheet, address: address), source: source,
+                       parsed: FormulaParseCache.shared.parse(source))
+            }
+        }
+    }
+
+    mutating func record(_ location: FormulaLocation, source: String, parsed: Result<FormulaNode, FormulaSyntaxError>) {
+        let presence: FormulaCallPresence = switch parsed {
+        case .success(let node): node.containsCall("SUBTOTAL") ? .present : .absent
+        case .failure: FormulaLexer.callPresence("SUBTOTAL", in: source)
+        }
+        switch presence {
+        case .present: nested.insert(location)
+        case .unknown: uncertain[location.sheet, default: []].append(location.address)
+        case .absent: break
+        }
+    }
+}
+
 /// 一次重算的准备（设计 5.5 节）：解析每个公式、挑出算不了的、找出公式之间的依赖、排好先后。
 ///
 /// 排序不用递归：几百行的还款计划表每一行都引用上一行，递归深度就是行数，会把后台线程的栈撑爆。
@@ -106,6 +137,7 @@ struct RecalcPlan {
     private(set) var unsupported: [FormulaLocation: String] = [:]
     private(set) var order: [FormulaLocation] = []
     private(set) var circular: Set<FormulaLocation> = []
+    private(set) var subtotalReferences = SubtotalReferences()
 
     init(workbook: Workbook) {
         self.init(layout: FormulaLayout(workbook), workbook: workbook)
@@ -117,11 +149,13 @@ struct RecalcPlan {
         var formulaCells: [Int: [Int: [Int]]] = [:]
         for (location, formula) in layout.formulas {
             formulaCells[location.sheet, default: [:]][location.address.column, default: []].append(location.address.row)
+            let result = FormulaParseCache.shared.parse(formula.source)
+            subtotalReferences.record(location, source: formula.source, parsed: result)
             if formula.arrayRange != nil {
                 unsupported[location] = "array formulas are not supported yet"
                 continue
             }
-            switch FormulaParseCache.shared.parse(formula.source) {
+            switch result {
             case .failure(let error):
                 unsupported[location] = "could not read the formula (\(error))"
             case .success(let node):
@@ -140,23 +174,47 @@ struct RecalcPlan {
         }
 
         var dependencies: [FormulaLocation: [FormulaLocation]] = [:]
+        var definiteDependencies: [FormulaLocation: [FormulaLocation]] = [:]
         for (location, node) in parsed {
             var found: [FormulaLocation] = []
-            Self.forEachReference(in: node) { reference in
-                guard let sheet = reference.sheet.map({ workbook.sheetIndex(named: $0) }) ?? location.sheet,
+            var possible: [FormulaLocation] = []
+            Self.forEachReference(in: node) { name, range, use in
+                guard let sheet = name.map({ workbook.sheetIndex(named: $0) }) ?? location.sheet,
                       let columns = formulaColumns[sheet] else { return }
-                let range = reference.range
                 for (column, rows) in columns where (range.start.column...range.end.column).contains(column) {
                     var index = rows.lowerBound(of: range.start.row)
                     while index < rows.count, rows[index] <= range.end.row {
-                        found.append(FormulaLocation(sheet: sheet, address: CellAddress(row: rows[index], column: column)))
+                        let dependency = FormulaLocation(sheet: sheet, address: CellAddress(row: rows[index], column: column))
                         index += 1
+                        // 小计不读别的小计。自己引用自己仍是循环；行隐藏状态随编辑变化，留到求值时判断。
+                        if use == .subtotal, dependency != location, subtotalReferences.nested.contains(dependency) { continue }
+                        if use == .possibleTarget { possible.append(dependency) } else { found.append(dependency) }
                     }
                 }
             }
-            dependencies[location] = found
+            if possible.isEmpty {
+                dependencies[location] = found
+            } else {
+                definiteDependencies[location] = found
+                dependencies[location] = found + possible
+            }
         }
-        (order, circular) = Self.topologicalOrder(parsed.keys.sorted(), dependencies)
+        let (evaluationOrder, possibleCycles) = Self.topologicalOrder(parsed.keys.sorted(), dependencies)
+        order = evaluationOrder
+        circular = possibleCycles
+        if definiteDependencies.keys.contains(where: possibleCycles.contains) {
+            // 全图决定计算顺序。只用确定的边复查成环的格子，仍成环才写循环错误。
+            var confirmedEdges: [FormulaLocation: [FormulaLocation]] = [:]
+            for location in possibleCycles {
+                let edges = definiteDependencies[location] ?? dependencies[location] ?? []
+                confirmedEdges[location] = edges.filter(possibleCycles.contains)
+            }
+            (_, circular) = Self.topologicalOrder(possibleCycles.sorted(), confirmedEdges)
+            for location in possibleCycles.subtracting(circular) {
+                parsed[location] = nil
+                unsupported[location] = "A dynamic INDEX target in a conditional aggregate may cause a circular reference"
+            }
+        }
     }
 
     /// 为什么算不了；能算返回 nil。
@@ -166,6 +224,9 @@ struct RecalcPlan {
             guard let spec = FunctionLibrary.spec(named: name) else { return "function \(name) is not supported yet" }
             guard spec.arguments.contains(arguments.count) else {
                 return "\(name) takes \(spec.arguments.lowerBound) to \(spec.arguments.upperBound) arguments, got \(arguments.count)"
+            }
+            if case .unknown = expandedTarget(of: name, arguments: arguments) {
+                return "\(name) cannot determine how far its target reference may extend"
             }
             return arguments.lazy.compactMap { unsupportedReason($0, workbook: workbook) }.first
         case .name(let name):
@@ -186,21 +247,120 @@ struct RecalcPlan {
         }
     }
 
-    static func forEachReference(in node: FormulaNode, _ body: (ReferenceToken) -> Void) {
+    private enum ReferenceUse {
+        case ordinary, subtotal, expandedTarget, possibleTarget
+    }
+
+    private static func forEachReference(in node: FormulaNode, use: ReferenceUse = .ordinary,
+                                         _ body: (String?, CellRange, ReferenceUse) -> Void) {
         switch node {
-        case .reference(let reference): body(reference)
-        case .negate(let operand), .unaryPlus(let operand), .percent(let operand): forEachReference(in: operand, body)
+        case .reference(let reference):
+            if use != .expandedTarget { body(reference.sheet, reference.range, use) }
+        case .unaryPlus(let operand): forEachReference(in: operand, use: use, body)
+        case .negate(let operand), .percent(let operand): forEachReference(in: operand, body)
         case .binary(_, let left, let right), .dynamicRange(let left, let right):
             forEachReference(in: left, body)
             forEachReference(in: right, body)
-        case .call(_, let arguments): arguments.forEach { forEachReference(in: $0, body) }
+        case .call(let name, let arguments):
+            let target = expandedTarget(of: name, arguments: arguments)
+            for (index, argument) in arguments.enumerated() {
+                if index == 2, case .range(let sheet, let range, let possible) = target {
+                    body(sheet, range, possible ? .possibleTarget : .ordinary)
+                    // 展开的范围已经覆盖目标；INDEX 的行列参数还需要单独收集依赖。
+                    forEachReference(in: argument, use: .expandedTarget, body)
+                } else if name == "SUBTOTAL", index > 0 {
+                    forEachReference(in: argument, use: .subtotal, body)
+                } else {
+                    forEachReference(in: argument, use: name == "INDEX" && index == 0 ? use : .ordinary, body)
+                }
+            }
         case .number, .text, .bool, .error, .missing, .name: break
+        }
+    }
+
+    private enum ReferenceSelection {
+        case wholeRange, fixedCell, possibleCell
+    }
+
+    private enum ReferenceBounds {
+        case scalar, unknown
+        case reference(sheet: String?, bounds: CellRange, selection: ReferenceSelection)
+
+        var size: (rows: Int, columns: Int)? {
+            switch self {
+            case .scalar, .reference(_, _, .fixedCell), .reference(_, _, .possibleCell): (1, 1)
+            case .reference(_, let bounds, .wholeRange): (bounds.rowCount, bounds.columnCount)
+            case .unknown: nil
+            }
+        }
+    }
+
+    private static func referenceBounds(of node: FormulaNode) -> ReferenceBounds {
+        switch node {
+        case .reference(let reference): return .reference(sheet: reference.sheet, bounds: reference.range, selection: .wholeRange)
+        case .unaryPlus(let operand): return referenceBounds(of: operand)
+        case .call("INDEX", let arguments):
+            guard let source = arguments.first else { return .scalar }
+            let bounds = referenceBounds(of: source)
+            guard case .reference(let sheet, let area, let selection) = bounds else { return bounds }
+            if selection != .possibleCell, let cell = literalIndexCell(in: area, arguments: arguments) {
+                return .reference(sheet: sheet, bounds: CellRange(cell), selection: .fixedCell)
+            }
+            return .reference(sheet: sheet, bounds: area, selection: .possibleCell)
+        case .call(let name, _): return FunctionLibrary.spec(named: name)?.canReturnReference == false ? .scalar : .unknown
+        case .name, .dynamicRange: return .unknown
+        default: return .scalar
+        }
+    }
+
+    private static func literalIndexCell(in range: CellRange, arguments: [FormulaNode]) -> CellAddress? {
+        guard arguments.count >= 2, let row = literalInteger(arguments[1]) else { return nil }
+        var column: Int?
+        if arguments.count > 2, arguments[2] != .missing {
+            guard let literal = literalInteger(arguments[2]) else { return nil }
+            column = literal
+        }
+        return try? LookupFunctions.indexCell(in: range, row: row, column: column)
+    }
+
+    private static func literalInteger(_ node: FormulaNode) -> Int? {
+        let value: CellValue
+        switch node {
+        case .number(let number): value = .number(number)
+        case .text(let text): value = .text(text)
+        case .bool(let flag): value = .bool(flag)
+        case .missing: value = .empty
+        case .unaryPlus(let operand): return literalInteger(operand)
+        default: return nil
+        }
+        guard let number = try? Coercion.number(value) else { return nil }
+        return DecimalMath.int(number)
+    }
+
+    private enum ConditionalTarget {
+        case none, unknown
+        case range(sheet: String?, range: CellRange, possible: Bool)
+    }
+
+    private static func expandedTarget(of name: String, arguments: [FormulaNode]) -> ConditionalTarget {
+        guard (name == "SUMIF" || name == "AVERAGEIF"), arguments.count == 3 else { return .none }
+        let target = referenceBounds(of: arguments[2])
+        switch target {
+        case .scalar: return .none
+        case .unknown: return .unknown
+        case .reference(let sheet, let bounds, let selection):
+            guard let size = referenceBounds(of: arguments[0]).size else { return .unknown }
+            // 动态 INDEX 的起点可随值变化，覆盖整个包围盒，编辑值时仍能复用计划。
+            let possible = selection == .possibleCell
+            let starts = possible ? bounds : CellRange(bounds.start)
+            let expanded = starts.extendingEnd(byRows: size.rows - 1, byColumns: size.columns - 1)
+            return .range(sheet: sheet, range: expanded, possible: possible)
         }
     }
 
     /// 计算顺序和循环引用：按强连通分量来（Tarjan，显式的栈，一万层深的链也不爆栈）。
     ///
-    /// 一个分量里的公式两两能互相走到：有两个以上、或者只有一个但引用了自己，就是一个环，里面**每一个**都标
+    /// 在给定的图上，一个分量里的公式两两能互相走到：有两个以上、或者只有一个但引用了自己，就是一个环，里面**每一个**都标
     /// 「循环引用」（设计 5.5 节）。分量只由依赖关系定，和从哪开始走、先走哪个引用无关，所以标哪些格子每次都一样。
     /// 原来深度优先碰到「还在栈上的格子」才把栈上那一段标上，同一个环里从别的路走到、当时已经走完的公式会漏标：
     /// A1 = SUM(B1:C1)、B1 = A1、C1 = IFERROR(B1,7)，先走 B1 就漏了 C1，C1 显示 7（2026-11-15，Codex 审 PR #10 时指出，

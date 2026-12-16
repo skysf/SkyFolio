@@ -25,6 +25,7 @@ public enum FormulaEvaluation {
         let corner = CellAddress(row: CellAddress.maxRows - 1, column: CellAddress.maxColumns - 1)
         let evaluator = Evaluator(context: RecalcContext(state: state, currentSheet: sheet, currentCell: corner))
         let result = evaluator.scalar(evaluator.evaluate(node))
+        if let reason = state.deferred[FormulaLocation(sheet: sheet, address: corner)] { return .unsupported(reason) }
         // =A1 引用一个空格子显示 0，和重算时一样。
         return .value(result == .empty ? .number(0) : result)
     }

@@ -7,7 +7,9 @@ enum LogicalFunctions {
         FunctionSpec("OR", 1...FunctionSpec.many, any),
         FunctionSpec("NOT", 1...1, not),
         FunctionSpec("IFERROR", 2...2, ifError),
+        FunctionSpec("IFNA", 2...2, ifNA),
         FunctionSpec("IFS", 2...FunctionSpec.many, ifs),
+        FunctionSpec("SWITCH", 3...254, switchValue),
     ]
 
     /// IF(条件, [真], [假])。参数写了但空着算 0；「假」干脆没写时返回 FALSE。和 Excel 一样。
@@ -34,6 +36,33 @@ enum LogicalFunctions {
         let value = arguments.scalar(0)
         if case .error = value { return arguments.scalar(1) }
         return value
+    }
+
+    private static func ifNA(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
+        let value = arguments.scalar(0)
+        let selected = value == .error(.na) ? 1 : 0
+        let result = selected == 0 ? value : arguments.scalar(selected)
+        guard result == .empty else { return result }
+        return arguments.isOmitted(selected) ? .number(0) : .text("")
+    }
+
+    private static func switchValue(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
+        let expression = arguments.scalar(0)
+        if case .error(let error) = expression { throw error }
+        // 表达式加上成对的参数是奇数个，多出的最后一项才是默认值。
+        var selected = arguments.count.isMultiple(of: 2) ? arguments.count - 1 : nil
+        cases: for index in stride(from: 1, to: arguments.count - 1, by: 2) {
+            switch Operators.apply(.equal, expression, arguments.scalar(index)) {
+            case .bool(true):
+                selected = index + 1
+                break cases
+            case .error(let error): throw error
+            default: continue
+            }
+        }
+        guard let selected else { throw CellError.na }
+        let result = arguments.scalar(selected)
+        return result == .empty ? .number(0) : result
     }
 
     /// IFS(条件1, 值1, 条件2, 值2, …)：第一个成立的条件对应的值；都不成立是 #N/A。

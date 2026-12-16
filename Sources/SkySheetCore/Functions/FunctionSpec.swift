@@ -4,12 +4,22 @@ import Foundation
 struct FunctionSpec: Sendable {
     let name: String
     let arguments: ClosedRange<Int>
-    let evaluate: @Sendable (FunctionArguments) throws(CellError) -> CellValue
+    let canReturnReference: Bool
+    let evaluate: @Sendable (FunctionArguments) throws(CellError) -> EvalValue
 
     init(_ name: String, _ arguments: ClosedRange<Int>,
          _ evaluate: @escaping @Sendable (FunctionArguments) throws(CellError) -> CellValue) {
         self.name = name
         self.arguments = arguments
+        canReturnReference = false
+        self.evaluate = { arguments throws(CellError) in .value(try evaluate(arguments)) }
+    }
+
+    init(_ name: String, _ arguments: ClosedRange<Int>,
+         returningReference evaluate: @escaping @Sendable (FunctionArguments) throws(CellError) -> EvalValue) {
+        self.name = name
+        self.arguments = arguments
+        canReturnReference = true
         self.evaluate = evaluate
     }
 

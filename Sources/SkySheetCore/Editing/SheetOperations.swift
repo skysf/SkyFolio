@@ -28,6 +28,8 @@ extension Workbook {
         }
         copy.id = nextSheetID
         copy.visibility = .visible
+        // 副本只带模型里的行和格子，xlsx 的筛选部件留在原表。
+        copy.mayHaveAutoFilter = false
         insertSheet(copy, at: index + 1)
         nextSheetID += 1
         return index + 1
