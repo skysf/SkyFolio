@@ -6,13 +6,35 @@ enum LookupFunctions {
         FunctionSpec("VLOOKUP", 3...4, verticalLookup),
         FunctionSpec("HLOOKUP", 3...4, horizontalLookup),
         FunctionSpec("MATCH", 2...3, match),
-        FunctionSpec("INDEX", 2...3, returningReference: index),
-        FunctionSpec("XLOOKUP", 3...6, xlookup),
+        FunctionSpec("INDEX", 2...3, returningReference: index, returnsArray: indexReturnsArray),
+        FunctionSpec("XLOOKUP", 3...6, xlookup, returnsArray: xlookupReturnsArray),
         FunctionSpec("ROW", 0...1, row),
         FunctionSpec("COLUMN", 0...1, column),
         FunctionSpec("ROWS", 1...1, rows),
         FunctionSpec("COLUMNS", 1...1, columns),
     ]
+
+    private static func indexReturnsArray(_ arguments: [FormulaNode]) -> Bool {
+        // INDEX 的标量分支本来就能返回一个值；只诊断引用上明确写出的整行或整列。
+        guard case .reference = arguments[0] else { return false }
+        return arguments.dropFirst().contains(where: isLiteralZero)
+    }
+
+    private static func isLiteralZero(_ node: FormulaNode) -> Bool {
+        switch node {
+        case .number(let value): value == 0
+        case .unaryPlus(let operand), .negate(let operand): isLiteralZero(operand)
+        default: false
+        }
+    }
+
+    private static func xlookupReturnsArray(_ arguments: [FormulaNode]) -> Bool {
+        guard case .reference(let lookup) = arguments[1], case .reference(let result) = arguments[2] else { return false }
+        let keys = lookup.range, values = result.range
+        // 查找轴长度必须吻合，另一轴有多格才是数组返回。查找轴不合仍由求值报告普通错误。
+        return (keys.columnCount == 1 && keys.rowCount == values.rowCount && values.columnCount > 1)
+            || (keys.rowCount == 1 && keys.columnCount == values.columnCount && values.rowCount > 1)
+    }
 
     /// ROW([引用])：引用（不给就是公式所在的格子）是第几行。区域取左上角那一行（不做数组）。
     /// 2026-10-09 和 Claude Code 端到端时它要用 =ROW(Loan!A5) 标出数据来自哪一行，补上的。

@@ -16,9 +16,9 @@ public enum FormulaEvaluation {
         do {
             node = try FormulaParser.parse(source)
         } catch {
-            return .unsupported("could not read the formula (\(error))")
+            return .unsupported(FormulaSupportReason.syntax(error).english)
         }
-        if let reason = RecalcPlan.unsupportedReason(node, workbook: workbook) { return .unsupported(reason) }
+        if let reason = RecalcPlan.unsupportedReason(node, workbook: workbook) { return .unsupported(reason.english) }
         let today = options.today ?? CivilDate.today()
         let state = RecalcState(workbook: workbook, todaySerial: DateSerial.serial(from: today, system: workbook.dateSystem))
         // 放在表格最右下角那一格算：相对引用、ROW() 这类从这一格算起，不会碰到真的数据。

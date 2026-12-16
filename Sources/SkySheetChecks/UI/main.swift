@@ -25,6 +25,7 @@ Task { @MainActor in
         case "appearance": chromeContrastChecks()
         case "locale": sizeLocaleChecks()
         case "ai": lockedFormulaRoundChecks(); aiSessionChecks(); lockedFormulaAIChecks(); saveCopyReplaceChecks()
+            await formulaSupportUIChecks()
         case "reader": await readerChecks()
         case "workspace": await workspaceUIChecks()
         case "drawing":

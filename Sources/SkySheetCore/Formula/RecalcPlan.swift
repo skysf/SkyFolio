@@ -84,6 +84,8 @@ final class FormulaParseCache: Sendable {
     private static let limit = 500_000
     private let storage = Mutex<[ExactText: Result<FormulaNode, FormulaSyntaxError>]>([:])
 
+    var entryCount: Int { storage.withLock { $0.count } }
+
     func parse(_ source: String) -> Result<FormulaNode, FormulaSyntaxError> {
         let key = ExactText(source)
         if let hit = storage.withLock({ $0[key] }) { return hit }
@@ -132,35 +134,46 @@ struct SubtotalReferences {
 /// 排序不用递归：几百行的还款计划表每一行都引用上一行，递归深度就是行数，会把后台线程的栈撑爆。
 /// 所以先用显式的栈排出顺序，再按顺序一个个算，每个格子算的时候它引用的公式都已经算好了。
 struct RecalcPlan {
+    /// 计划会被每次改值后的重算复用，英文状态文字只在排计划时生成一次。
+    struct Unsupported {
+        let reason: FormulaSupportReason
+        let english: String
+
+        init(_ reason: FormulaSupportReason) {
+            self.reason = reason
+            english = reason.english
+        }
+    }
+
     private(set) var parsed: [FormulaLocation: FormulaNode] = [:]
     /// 算不了的公式和原因。它们显示文件里的缓存值（设计 5.3 节）。
-    private(set) var unsupported: [FormulaLocation: String] = [:]
+    private(set) var unsupported: [FormulaLocation: Unsupported] = [:]
     private(set) var order: [FormulaLocation] = []
     private(set) var circular: Set<FormulaLocation> = []
     private(set) var subtotalReferences = SubtotalReferences()
 
-    init(workbook: Workbook) {
-        self.init(layout: FormulaLayout(workbook), workbook: workbook)
+    init(workbook: Workbook, parseCache: FormulaParseCache = .shared) {
+        self.init(layout: FormulaLayout(workbook), workbook: workbook, parseCache: parseCache)
     }
 
     /// `layout` 是 `workbook` 里的公式（FormulaLayout）。计划只由公式的位置、原文和 sheet 名定，和别的格子的值无关。
-    init(layout: FormulaLayout, workbook: Workbook) {
+    init(layout: FormulaLayout, workbook: Workbook, parseCache: FormulaParseCache = .shared) {
         // 每张 sheet 上哪些格子有公式：sheet → 列 → 行（从小到大）。找依赖时按列二分查找。
         var formulaCells: [Int: [Int: [Int]]] = [:]
         for (location, formula) in layout.formulas {
             formulaCells[location.sheet, default: [:]][location.address.column, default: []].append(location.address.row)
-            let result = FormulaParseCache.shared.parse(formula.source)
+            let result = parseCache.parse(formula.source)
             subtotalReferences.record(location, source: formula.source, parsed: result)
-            if formula.arrayRange != nil {
-                unsupported[location] = "array formulas are not supported yet"
+            if let range = formula.arrayRange {
+                unsupported[location] = Unsupported(.array(range))
                 continue
             }
             switch result {
             case .failure(let error):
-                unsupported[location] = "could not read the formula (\(error))"
+                unsupported[location] = Unsupported(.syntax(error))
             case .success(let node):
                 if let reason = Self.unsupportedReason(node, workbook: workbook) {
-                    unsupported[location] = reason
+                    unsupported[location] = Unsupported(reason)
                 } else {
                     parsed[location] = node
                 }
@@ -212,30 +225,28 @@ struct RecalcPlan {
             (_, circular) = Self.topologicalOrder(possibleCycles.sorted(), confirmedEdges)
             for location in possibleCycles.subtracting(circular) {
                 parsed[location] = nil
-                unsupported[location] = "A dynamic INDEX target in a conditional aggregate may cause a circular reference"
+                unsupported[location] = Unsupported(.possibleIndexCycle)
             }
         }
     }
 
     /// 为什么算不了；能算返回 nil。
-    static func unsupportedReason(_ node: FormulaNode, workbook: Workbook) -> String? {
+    static func unsupportedReason(_ node: FormulaNode, workbook: Workbook) -> FormulaSupportReason? {
         switch node {
         case .call(let name, let arguments):
-            guard let spec = FunctionLibrary.spec(named: name) else { return "function \(name) is not supported yet" }
-            guard spec.arguments.contains(arguments.count) else {
-                return "\(name) takes \(spec.arguments.lowerBound) to \(spec.arguments.upperBound) arguments, got \(arguments.count)"
-            }
-            if case .unknown = expandedTarget(of: name, arguments: arguments) {
-                return "\(name) cannot determine how far its target reference may extend"
-            }
-            return arguments.lazy.compactMap { unsupportedReason($0, workbook: workbook) }.first
+            guard let spec = FunctionLibrary.spec(named: name) else { return .function(name) }
+            // 成对参数和数组返回由兼容性检查报告。这里保留这些调用，让外层函数处理它们求出的值或错误。
+            if let reason = spec.argumentCountRangeIssue(arguments.count) { return reason }
+            if let reason = arguments.lazy.compactMap({ unsupportedReason($0, workbook: workbook) }).first { return reason }
+            if case .unknown = expandedTarget(of: name, arguments: arguments) { return .unknownConditionalTarget(function: name) }
+            return nil
         case .name(let name):
-            return "defined names such as \(name) are not supported yet"
+            return .definedName(name)
         case .dynamicRange:
-            return "ranges built from functions (A1:INDEX(…)) are not supported yet"
+            return .dynamicRange
         case .reference(let reference):
             if let sheet = reference.sheet, workbook.sheetIndex(named: sheet) == nil {
-                return "sheet \(sheet) is not in this workbook"
+                return .missingSheet(sheet)
             }
             return nil
         case .negate(let operand), .unaryPlus(let operand), .percent(let operand):

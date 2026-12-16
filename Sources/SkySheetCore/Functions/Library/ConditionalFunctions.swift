@@ -5,11 +5,11 @@ import Foundation
 enum ConditionalFunctions {
     static let all: [FunctionSpec] = [
         FunctionSpec("SUMIF", 2...3, sumIf),
-        FunctionSpec("SUMIFS", 3...FunctionSpec.many, sumIfs),
+        FunctionSpec("SUMIFS", 3...FunctionSpec.many, sumIfs, pairedAfter: 1),
         FunctionSpec("COUNTIF", 2...2, countIf),
-        FunctionSpec("COUNTIFS", 2...FunctionSpec.many, countIfs),
+        FunctionSpec("COUNTIFS", 2...FunctionSpec.many, countIfs, pairedAfter: 0),
         FunctionSpec("AVERAGEIF", 2...3, averageIf),
-        FunctionSpec("AVERAGEIFS", 3...FunctionSpec.many, averageIfs),
+        FunctionSpec("AVERAGEIFS", 3...FunctionSpec.many, averageIfs, pairedAfter: 1),
     ]
 
     /// SUMIF(区域, 条件, [求和区域])：求和区域从它自己的左上角开始、取和条件区域一样的大小（Excel 就是这样）。
@@ -61,7 +61,6 @@ enum ConditionalFunctions {
     /// 从 `first` 开始的「区域, 条件」对。每个区域的原始大小都要和第一个一样，否则是 #VALUE!。
     private static func pairs(_ arguments: FunctionArguments, from first: Int, shape: ConditionalRange? = nil) throws(CellError)
         -> [(ConditionalRange, Criterion)] {
-        guard (arguments.count - first) % 2 == 0 else { throw CellError.value }
         // COUNTIFS 直接用已经读到的第一个条件区域定大小，免得再读一次。
         var result: [(ConditionalRange, Criterion)] = []
         for index in stride(from: first, to: arguments.count, by: 2) {
