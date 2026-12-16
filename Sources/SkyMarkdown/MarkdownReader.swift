@@ -16,8 +16,13 @@ public enum MarkdownReader {
 
     public static func read(_ data: Data) throws -> MarkdownDocumentContent {
         guard data.count <= byteLimit else { throw DocumentReadError.tooLarge }
-        guard let decoded = TextEncodingSniffer.decode(data) else { throw DocumentReadError.unreadableText }
-        let source = MarkdownSource(decoded.text)
+        guard let original = try? OriginalText(data) else { throw DocumentReadError.unreadableText }
+        return try read(original)
+    }
+
+    public static func read(_ original: OriginalText) throws -> MarkdownDocumentContent {
+        guard original.bytes.count <= byteLimit else { throw DocumentReadError.tooLarge }
+        let source = MarkdownSource(original.text)
         let state = MarkdownParse(source: source)
         var parser = MD_PARSER()
         parser.flags = UInt32(MD_FLAG_NOHTML | MD_FLAG_TABLES | MD_FLAG_TASKLISTS | MD_FLAG_STRIKETHROUGH
