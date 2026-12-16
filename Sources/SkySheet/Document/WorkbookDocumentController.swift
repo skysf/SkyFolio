@@ -29,6 +29,10 @@ final class WorkbookDocumentController: NSDocumentController {
             document.session?.commitEditing(groupUndo: true)
             document.finishAutosave()
         }
+        for case let document as MarkdownDocument in documents {
+            document.editor?.commitText()
+            document.finishAutosave()
+        }
         return super.hasEditedDocuments
     }
 }

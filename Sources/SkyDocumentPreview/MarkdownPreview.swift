@@ -22,6 +22,9 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
     private var readBlocks: Set<String> = []
     private var selected: String?
     private var scrollTarget: String?
+    private var scrollAlignment = "center"
+    public private(set) var visibleBlock: String?
+    public var onVisibleBlock: ((String) -> Void)?
 
     public init(openDocument: @escaping (URL) -> Void) {
         self.openDocument = openDocument
@@ -33,17 +36,32 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
         view = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         view.navigationDelegate = self
+        configuration.userContentController.add(PreviewScrollMessages(self), contentWorld: .defaultClient, name: "skyfolioScroll")
     }
 
-    public func load(_ content: MarkdownDocumentContent, from url: URL) {
+    public func load(_ content: MarkdownDocumentContent, from url: URL, preservingBlock block: String? = nil) {
         sourceURL = url
         images.reset(source: url, paths: content.images)
         links = content.links
         selected = nil
         readBlocks = []
-        scrollTarget = nil
+        visibleBlock = block
+        scrollTarget = block
+        scrollAlignment = "start"
         pageHTML = Self.page(content.bodyHTML)
         restoredWebContent = false
+        loadPage()
+    }
+
+    public func showUnavailable(from url: URL) {
+        sourceURL = url
+        images.reset(source: url, paths: [:])
+        links = [:]
+        selected = nil
+        scrollTarget = nil
+        visibleBlock = nil
+        let message = String(localized: "Preview is unavailable for this Markdown. You can keep editing in Source.")
+        pageHTML = Self.page("<p>\(message)</p>")
         loadPage()
     }
 
@@ -68,6 +86,14 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
     public func show(_ id: String) {
         selected = id
         scrollTarget = id
+        scrollAlignment = "center"
+        updateMarks()
+    }
+
+    public func scroll(to id: String) {
+        visibleBlock = id
+        scrollTarget = id
+        scrollAlignment = "start"
         updateMarks()
     }
 
@@ -100,6 +126,24 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard navigation === self.navigation else { return }
         ready = true
+        view.callAsyncJavaScript("""
+            let scheduled = false;
+            let last = null;
+            function report() {
+                scheduled = false;
+                const first = [...document.querySelectorAll("[data-block]")]
+                    .find(block => block.getBoundingClientRect().bottom > 0);
+                const id = first?.dataset.block;
+                if (id && id !== last) {
+                    last = id;
+                    window.webkit.messageHandlers.skyfolioScroll.postMessage({ id,
+                        synced: performance.now() < (window.skyfolioScrollUntil || 0) });
+                }
+            }
+            window.addEventListener("scroll", () => {
+                if (!scheduled) { scheduled = true; requestAnimationFrame(report); }
+            }, {passive: true});
+            """, arguments: [:], in: nil, in: .defaultClient, completionHandler: nil)
         updateMarks()
         updateImages()
     }
@@ -159,7 +203,7 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
         guard ready else { return }
         // 只在应用的脚本域执行，页面的脚本和事件处理属性仍禁用。
         let arguments: [String: Any] = ["readBlocks": Array(readBlocks), "selected": selected as Any? ?? NSNull(),
-                                      "target": scrollTarget as Any? ?? NSNull()]
+                                      "target": scrollTarget as Any? ?? NSNull(), "alignment": scrollAlignment]
         scrollTarget = nil
         view.callAsyncJavaScript("""
             const read = new Set(readBlocks);
@@ -167,9 +211,18 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
                 const id = block.dataset.block;
                 block.classList.toggle("ai-read", read.has(id));
                 block.classList.toggle("ai-selected", id === selected);
-                if (id === target) block.scrollIntoView({block: "center"});
+                if (id === target) {
+                    window.skyfolioScrollUntil = performance.now() + 100;
+                    block.scrollIntoView({block: alignment});
+                }
             }
             """, arguments: arguments, in: nil, in: .defaultClient, completionHandler: nil)
+    }
+
+    fileprivate func receiveScroll(_ body: Any) {
+        guard ready, let fields = body as? [String: Any], let id = fields["id"] as? String else { return }
+        visibleBlock = id
+        if fields["synced"] as? Bool != true { onVisibleBlock?(id) }
     }
 
     private static func page(_ body: String) -> String {
@@ -199,5 +252,17 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
         .ai-read{box-shadow:-3px 0 var(--read)} .ai-selected{outline:2px solid var(--read);outline-offset:3px}
         </style></head><body>\(body)</body></html>
         """
+    }
+}
+
+@MainActor
+private final class PreviewScrollMessages: NSObject, WKScriptMessageHandler {
+    private weak var preview: MarkdownPreview?
+
+    init(_ preview: MarkdownPreview) { self.preview = preview }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame else { return }
+        preview?.receiveScroll(message.body)
     }
 }
