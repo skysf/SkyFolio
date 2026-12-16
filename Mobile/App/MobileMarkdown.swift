@@ -24,13 +24,14 @@ final class MobileMarkdown {
     private var writer: TextAutosave
     private var latest: UUID?
     private var revision = 0
+    private var reloadGeneration = 0
     private var recoveryID = UUID()
     private var undoSteps: [OriginalText] = []
     private var redoSteps: [OriginalText] = []
     private let presenter: MarkdownFilePresenter
     private let recoveries = RecoveryStore()
     @ObservationIgnored private var parseTask: Task<Void, Never>?
-    @ObservationIgnored private var inputInProgress = false
+    private(set) var inputInProgress = false
     @ObservationIgnored private var hasExternalNotification = false
     @ObservationIgnored private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
@@ -40,13 +41,21 @@ final class MobileMarkdown {
         self.preview = preview
         presenter = MarkdownFilePresenter(url: access.url)
         writer = TextAutosave(url: access.url, source: source, history: WorkbookHistory(file: access.url), presenter: presenter)
-        let path = access.url.standardizedFileURL.path
-        recovery = recoveries.entries().first { $0.textFormat != nil && $0.originalPath == path }
+        let path = Self.recoveryPath(access.url)
+        recovery = recoveries.entries().first {
+            $0.textFormat != nil && ($0.originalPath == path || $0.originalPath == access.url.standardizedFileURL.path)
+        }
         presenter.onChange = { [weak self] in await self?.diskChanged() }
-        NSFileCoordinator.addFilePresenter(presenter)
+        presenter.resume()
     }
 
-    deinit { NSFileCoordinator.removeFilePresenter(presenter) }
+    deinit { presenter.pause() }
+
+    private static func recoveryPath(_ url: URL) -> String {
+        let path = url.standardizedFileURL.path
+        let home = URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL.path + "/"
+        return path.hasPrefix(home) ? "~/" + String(path.dropFirst(home.count)) : path
+    }
 
     static func open(_ access: DocumentFileAccess) async throws -> MobileMarkdown {
         let (source, preview) = try await read(access)
@@ -90,13 +99,13 @@ final class MobileMarkdown {
     }
 
     func undo() {
-        guard let last = undoSteps.popLast() else { return }
+        guard !inputInProgress, let last = undoSteps.popLast() else { return }
         redoSteps.append(source)
         apply(last, title: String(localized: "Undo Edit"))
     }
 
     func redo() {
-        guard let last = redoSteps.popLast() else { return }
+        guard !inputInProgress, let last = redoSteps.popLast() else { return }
         undoSteps.append(source)
         apply(last, title: String(localized: "Redo Edit"))
     }
@@ -135,11 +144,12 @@ final class MobileMarkdown {
             recoveries.remove(recoveryID)
             if hasExternalNotification { Task { await diskChanged() } }
         } else {
-            writeRecovery()
+            recoverIfNeeded()
         }
     }
 
     func finish() async -> Bool {
+        guard !inputInProgress else { return false }
         let writer = writer
         if let receipt = await Task.detached(operation: { writer.flush() }).value { accept(receipt) }
         return !hasPendingEdits
@@ -147,7 +157,7 @@ final class MobileMarkdown {
 
     func saveInBackground() {
         guard hasPendingEdits, backgroundTask == .invalid else { return }
-        writeRecovery()
+        recoverIfNeeded()
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Markdown autosave") { [weak self] in
             Task { @MainActor in self?.endBackgroundTask() }
         }
@@ -169,10 +179,20 @@ final class MobileMarkdown {
         if let receipt = await Task.detached(operation: { writer.flush(overwriting: conflict) }).value { accept(receipt) }
     }
 
+    func pauseMonitoring() { presenter.pause() }
+
+    func resumeMonitoring() async {
+        presenter.resume()
+        await diskChanged()
+    }
+
     func saveLocalCopy() async throws {
-        let source = source
-        let stem = access.url.deletingPathExtension().lastPathComponent
-        let target = try await Task.detached {
+        copyURL = try await Self.saveCopy(source, name: access.url.lastPathComponent)
+    }
+
+    private static func saveCopy(_ source: OriginalText, name: String) async throws -> URL {
+        let stem = (name as NSString).deletingPathExtension
+        return try await Task.detached {
             for number in 1...10_000 {
                 let name = number == 1 ? String(localized: "\(stem) (Copy).md") : String(localized: "\(stem) (Copy \(number)).md")
                 let url = URL.documentsDirectory.appendingPathComponent(name)
@@ -184,44 +204,49 @@ final class MobileMarkdown {
             }
             throw CocoaError(.fileWriteFileExists)
         }.value
-        copyURL = target
     }
 
     func versions() -> [WorkbookHistory.Version] { (try? writer.history.versions()) ?? [] }
 
     func restore(_ version: WorkbookHistory.Version) {
+        guard !inputInProgress else { return }
         do { try register(writer.history.loadText(version), title: String(localized: "Restore \(version.title)")) }
         catch { problem = error.localizedDescription }
     }
 
-    func writeRecovery() {
+    func writeRecovery() throws {
+        guard !inputInProgress else {
+            throw CocoaError(.userCancelled)
+        }
         guard hasPendingEdits else { return }
-        let entry = RecoveryStore.Entry(id: recoveryID, originalPath: access.url.standardizedFileURL.path,
+        let entry = RecoveryStore.Entry(id: recoveryID, originalPath: Self.recoveryPath(access.url),
                                         displayName: access.url.lastPathComponent, savedAt: Date(), textFormat: source.format)
-        // 先保存副本，后台挂起或强退之后仍可恢复未进原文件的编辑。
-        try? recoveries.save(source.bytes, entry: entry)
+        // 恢复副本写好以后才能承诺安全关闭。
+        try recoveries.save(source.bytes, entry: entry)
     }
 
-    func restoreRecovery() {
-        guard let entry = recovery, let format = entry.textFormat else { return }
-        do {
-            let restored = try OriginalText(Data(contentsOf: recoveries.dataURL(entry)), format: format)
-            recoveryID = entry.id
-            recovery = nil
-            // 恢复先留在内存，用户决定是保存它、另存，还是重新载入磁盘版本。
-            let change = TextAutosave.Change(String(localized: "Restore Unsaved Changes"), source: restored)
-            undoSteps.append(source)
-            source = restored
-            revision += 1
-            latest = change.id
-            problem = String(localized: "Unsaved changes restored.")
-            schedulePreview()
-        } catch { problem = error.localizedDescription }
+    func recoverIfNeeded() {
+        do { try writeRecovery() }
+        catch {
+            if !inputInProgress { problem = error.localizedDescription }
+        }
     }
 
-    func saveRestored() {
-        guard hasPendingEdits else { return }
-        apply(source, title: String(localized: "Save Restored Changes"))
+    static func restoreRecovery(_ entry: RecoveryStore.Entry) async throws -> URL {
+        let store = RecoveryStore()
+        guard let format = entry.textFormat else { throw DocumentReadError.unreadableText }
+        let restored = try OriginalText(Data(contentsOf: store.dataURL(entry)), format: format)
+        // 上一次的云端版本可能在别的设备又改过。只恢复到新文件，不把它作为当前原件的自动保存基准。
+        let url = try await saveCopy(restored, name: entry.displayName)
+        store.remove(entry.id)
+        return url
+    }
+
+    func openRecoveryCopy() async throws -> URL? {
+        guard let recovery else { return nil }
+        let url = try await Self.restoreRecovery(recovery)
+        self.recovery = nil
+        return url
     }
 
     func discardRecovery() {
@@ -237,11 +262,18 @@ final class MobileMarkdown {
     }
 
     func reload(discarding: Bool) async {
+        guard !inputInProgress else { return }
+        reloadGeneration += 1
+        let generation = reloadGeneration
         let version = revision
         let original = writer.lastSaved
         do {
             let (next, rendered) = try await Self.read(access)
-            guard version == revision, discarding || (!hasPendingEdits && !inputInProgress) else { return }
+            guard reloadGeneration == generation else { return }
+            guard version == revision, discarding || (!hasPendingEdits && !inputInProgress) else {
+                hasExternalNotification = true
+                return
+            }
             hasExternalNotification = false
             if original.bytes != next.bytes {
                 try BackupStore().backUp(original.bytes, of: access.url)
@@ -259,7 +291,7 @@ final class MobileMarkdown {
             undoSteps = []
             redoSteps = []
             recoveries.remove(recoveryID)
-        } catch { problem = error.localizedDescription }
+        } catch { if reloadGeneration == generation { problem = error.localizedDescription } }
     }
 }
 
@@ -267,6 +299,24 @@ private final class MarkdownFilePresenter: NSObject, NSFilePresenter, @unchecked
     let presentedItemURL: URL?
     let presentedItemOperationQueue = OperationQueue()
     var onChange: (@Sendable () async -> Void)?
+    private let lock = NSLock()
+    private var observing = false
+
+    func resume() {
+        lock.withLock {
+            guard !observing else { return }
+            NSFileCoordinator.addFilePresenter(self)
+            observing = true
+        }
+    }
+
+    func pause() {
+        lock.withLock {
+            guard observing else { return }
+            NSFileCoordinator.removeFilePresenter(self)
+            observing = false
+        }
+    }
 
     init(url: URL) {
         presentedItemURL = url

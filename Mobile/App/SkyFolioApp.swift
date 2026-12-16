@@ -71,6 +71,8 @@ struct DocumentLibrary: View {
 
     @State private var book: MobileWorkbook?
     @State private var document: MobileDocument?
+    @State private var markdownRecoveries: [RecoveryStore.Entry] = []
+    @State private var showMarkdownRecoveries = false
     @State private var recentSessionItems: [MobileSessionItem] = []
     /// 按路径缓存当前会话中已打开的工作簿实例，切换标签再切回时保留各自的撤销栈与活动工作表。
     @State private var openWorkbooks: [String: MobileWorkbook] = [:]
@@ -429,11 +431,33 @@ struct DocumentLibrary: View {
         .navigationTitle(String(localized: "SkyFolio"))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
+                if !markdownRecoveries.isEmpty {
+                    Button(String(localized: "Recovered Markdown"), systemImage: "clock.arrow.circlepath") { showMarkdownRecoveries = true }
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Button { activeSheet = .newFile } label: {
                     Image(systemName: "plus")
                 }
                 .accessibilityLabel(String(localized: "New File"))
                 .accessibilityIdentifier("new-file")
+            }
+        }
+        .sheet(isPresented: $showMarkdownRecoveries) {
+            NavigationStack {
+                List(markdownRecoveries, id: \.id) { entry in
+                    Button(entry.displayName) {
+                        Task {
+                            do {
+                                let restored = try await MobileMarkdown.restoreRecovery(entry)
+                                showMarkdownRecoveries = false
+                                open(restored)
+                            } catch { problem = error.localizedDescription }
+                        }
+                    }
+                }
+                .navigationTitle(String(localized: "Recovered Markdown"))
+                .toolbar { Button(String(localized: "Done")) { showMarkdownRecoveries = false } }
             }
         }
     }
@@ -532,6 +556,7 @@ struct DocumentLibrary: View {
 
     /// 异步刷新目录快照：把文件系统递归扫描放到后台线程，界面搜索与筛选只过滤内存缓存。
     private func refresh() {
+        markdownRecoveries = RecoveryStore().entries().filter { $0.textFormat != nil }
         let snap = store.snapshot
         projects = snap.projects
         defaultStorage = snap.defaultStorage
@@ -670,6 +695,12 @@ struct DocumentLibrary: View {
         // 若该工作簿仍在当前会话缓存中，先核对磁盘是否被其他设备修改：未变则直接恢复原实例（保留撤销栈与活动工作表），
         // 已变化则失效缓存并从磁盘重新加载，避免展示旧值。
         let cacheKey = targetURL.standardizedFileURL.path
+        // 文档切换都走 open 的 Markdown 保存门槛，不能直接用工作簿缓存替换未保存的编辑器。
+        if case .markdown = document?.content {
+            let parent = resolvedParentScope(for: item.projectID) ?? resolvedParentScope(forURL: targetURL)
+            open(targetURL, bookmark: item.bookmark, projectID: item.projectID, parentScope: parent)
+            return
+        }
         if let cached = openWorkbooks[cacheKey] {
             if cached === book { return }
             guard book?.finish() != false else { return }
@@ -839,6 +870,10 @@ struct DocumentLibrary: View {
         Task {
             defer { if opening == request { opening = nil } }
             do {
+                if case .markdown(let markdown) = document?.content, !(await markdown.finish()) {
+                    problem = String(localized: "Finish or resolve the current Markdown edits before opening another file.")
+                    return
+                }
                 if kind.isWorkbook {
                     let loaded = try await MobileWorkbook.open(access)
                     if opening == request {

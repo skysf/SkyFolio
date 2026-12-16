@@ -191,6 +191,7 @@ final class ReaderUITests: XCTestCase {
         source.typeText("Q")
         XCTAssertTrue((source.value as? String ?? "").contains("Q"))
         app.buttons["close-document"].tap()
+        XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 12))
         let deadline = Date().addingTimeInterval(10)
         var saved = try Data(contentsOf: url)
         while !saved.contains(0x51), Date() < deadline {
@@ -203,6 +204,7 @@ final class ReaderUITests: XCTestCase {
         app.open(url)
         XCTAssertTrue(edit.waitForExistence(timeout: 25))
         edit.tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 10))
         XCTAssertTrue((source.value as? String ?? "").contains("Q"))
         app.buttons["close-document"].tap()
     }
