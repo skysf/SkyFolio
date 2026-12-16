@@ -14,7 +14,7 @@ func mcpChecks() {
         let opening = String(instructions.prefix(512))
         let firstParagraph = instructions.components(separatedBy: "\n\n")[0]
         check(firstParagraph.utf16.count <= 512 && firstParagraph.hasSuffix("."), "the opening fits in one complete paragraph")
-        for name in ["get_status", "describe_sheet", "add_sheet", "write_cells", "list_functions", "check_formulas"] {
+        for name in ["get_status", "describe_sheet", "add_sheet", "write_cells", "list_functions", "check_formulas", "edit_document"] {
             check(opening.contains(name), "the first 512 characters already name \(name)")
         }
         for tool in MCPToolName.allCases {

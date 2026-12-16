@@ -25,7 +25,7 @@ func readerChecks() async {
         let original = try Data(contentsOf: url)
         let opened = await tool(.openFile, ["path": .string(url.path)])
         checkEqual(opened["kind"]?.stringValue, "md")
-        checkEqual(opened["editable"]?.boolValue, false)
+        checkEqual(opened["editable"]?.boolValue, true)
         guard let document = AIDocumentTools.current, let preview = document.markdownPreview else {
             fail("The normal file entry did not create the Markdown window")
             return

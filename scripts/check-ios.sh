@@ -79,9 +79,10 @@ PY
                    WordTable.docx WordFootnotes.docx WordComments.docx WordRevisions.docx WordStrict.docx)
   for fixture in "${reader_fixtures[@]}"; do cp "Fixtures/Documents/$fixture" "$container/Documents/$fixture"; done
   # 苹果自己的 Files 先建立副本，选文件那条排在最后，给提供方留出建索引的时间（它偶尔卡死，见下面的判定）。
-  # 准备这条不重跑：重跑会再复制出一份。
+  # 位置列表偶尔超时；准备这条重试一次。已登记的副本会被复用，末尾仍核对只有一份并且确实写回。
   if ! xcodebuild "${settings[@]}" -destination "id=$device" -parallel-testing-enabled NO \
     -only-testing:SkyFolioUITests/WorkbookUITests/testPrepareFileUsingSystemProvider \
+    -retry-tests-on-failure -test-iterations 2 \
     -collect-test-diagnostics never -resultBundlePath "$work/$family-prepare.xcresult" test-without-building; then
     failed=1
     xcrun xcresulttool export attachments --path "$work/$family-prepare.xcresult" --output-path "$results/$family-preparation"

@@ -14,6 +14,7 @@ final class MarkdownParse {
         var fence: CChar = 0
         var row: [String] = []
         var rows: [[String]] = []
+        var rowLines: [Int?] = []
         var headers = 0
         var note: String?
         var image: String?
@@ -192,8 +193,12 @@ final class MarkdownParse {
         }
         switch frame.tag {
         case "th", "td": parent?.row.append(frame.text)
-        case "tr": parent?.rows.append(frame.row)
-        case "thead", "tbody": parent?.rows.append(contentsOf: frame.rows)
+        case "tr":
+            parent?.rows.append(frame.row)
+            parent?.rowLines.append(frame.offsets.map { source.line(at: $0.lowerBound) })
+        case "thead", "tbody":
+            parent?.rows.append(contentsOf: frame.rows)
+            parent?.rowLines.append(contentsOf: frame.rowLines)
         default: break
         }
 
@@ -287,15 +292,33 @@ final class MarkdownParse {
             let underline = content(in: last + 1)
             if let mark = underline.first, "-=".contains(mark), underline.allSatisfy({ $0 == mark }) { end = last + 1 }
         }
+        if frame.tag == "table" {
+            // 用有文字的实际行反推出表头。空表头不发回调，不能把数据行当成表头去扩范围。
+            let heads = Set(frame.rowLines.enumerated().compactMap { index, line in
+                line.map { $0 - index - (index == 0 ? 0 : 1) }
+            })
+            guard heads.count == 1, let first = heads.first, first > lastLine else { return nil }
+            start = first
+            end = first + frame.rows.count
+        }
         if frame.fence != 0, let mark = Unicode.Scalar(Int(frame.fence)) {
             let fence = Character(mark)
-            let markerLine = (start ?? lastLine + 2) - 1
+            var markerLine = (start ?? lastLine + 2) - 1
+            while markerLine > lastLine + 1, content(in: markerLine).isEmpty { markerLine -= 1 }
             if content(in: markerLine).prefix(while: { $0 == fence }).count >= 3 {
                 start = markerLine
-                let next = (end ?? markerLine) + 1
+                var next = (end ?? markerLine) + 1
+                let last = source.line(at: source.bytes.count)
+                while next < last, content(in: next).isEmpty { next += 1 }
                 let closing = content(in: next)
                 let minimum = content(in: markerLine).prefix(while: { $0 == fence }).count
-                end = closing.count >= minimum && closing.allSatisfy({ $0 == fence }) ? next : (end ?? markerLine)
+                if closing.count >= minimum && closing.allSatisfy({ $0 == fence }) {
+                    end = next
+                } else if next >= last && closing.isEmpty {
+                    end = max(end ?? markerLine, last - (source.line(last).isEmpty ? 1 : 0))
+                } else {
+                    return nil
+                }
             }
         }
         guard let start, let end, start <= end else { return nil }
