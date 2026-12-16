@@ -20,6 +20,7 @@
 		CAD9EEEE72A8140148C1A793 /* SkyFolioApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA18814CA413EE1BDA8A0E87 /* SkyFolioApp.swift */; };
 		DB01D0A3BCDE4410BC793001 /* MobileMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB01D0A3BCDE4410BC793002 /* MobileMarkdown.swift */; };
 		DB01D0A3BCDE4410BC793003 /* MobileMarkdownEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB01D0A3BCDE4410BC793004 /* MobileMarkdownEditor.swift */; };
+		DB01D0A3BCDE4410BC793005 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = DB01D0A3BCDE4410BC793006 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -45,6 +46,7 @@
 		F4C36ABE759D14084DECE477 /* WorkbookUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WorkbookUITests.swift; sourceTree = "<group>"; };
 		DB01D0A3BCDE4410BC793002 /* MobileMarkdown.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobileMarkdown.swift; sourceTree = "<group>"; };
 		DB01D0A3BCDE4410BC793004 /* MobileMarkdownEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobileMarkdownEditor.swift; sourceTree = "<group>"; };
+		DB01D0A3BCDE4410BC793006 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -91,6 +93,7 @@
 				1CB41FC25E998B69DC1653C8 /* WorkbookEditor.swift */,
 				E32E78C8C13E6DEDD160B1E6 /* WorkbookGrid.swift */,
 				CCA716DBDDF7B8E6DDF1D572 /* Info.plist */,
+				DB01D0A3BCDE4410BC793006 /* PrivacyInfo.xcprivacy */,
 			);
 			name = App;
 			path = App;
@@ -221,6 +224,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				89FFDE249DCB53349418F6E5 /* Assets.xcassets in Resources */,
+				DB01D0A3BCDE4410BC793005 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -357,6 +361,7 @@
 				CODE_SIGN_ENTITLEMENTS = App/SkyFolio.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 26TVX3S9FR;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = App/Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -441,6 +446,7 @@
 				CODE_SIGN_ENTITLEMENTS = App/SkyFolio.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 26TVX3S9FR;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = App/Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;

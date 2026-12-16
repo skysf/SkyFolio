@@ -23,7 +23,7 @@ Claude Code、Codex 等通过 Mac 的 MCP（`skyfolio`）读表和文档，把�
 3. 不认识的东西原样保留：xlsx 里读不懂的部件和元素、公式原文、文件里的缓存值，一律不改、不丢。
 4. 不通过包管理器引第三方库（`Package.swift` 没有 `dependencies`）。别人的开源代码只能按设计第 7 条复制进 `ThirdParty/<项目名>/`：
    许可证和 AGPL-3.0 兼容，带原许可证和 `SOURCE.md`（出处、提交、改了什么），从此当自己的代码维护。
-5. 签名只经 `scripts/signing/` 里的脚本（`sign-app.sh` 签名，`notarize.sh` 公证）。证书按发布渠道选（作者 2026-11-26 定，细节见 `docs/release.md`）：
+5. 签名只经 `scripts/signing/` 里的脚本（`sign-app.sh` 签名，`notarize.sh` 公证，`upload-ios.sh` 归档、上传 iPhone 和 iPad 版）。证书按发布渠道选（作者 2026-11-26 定，细节见 `docs/release.md`）：
    商店外的 Mac 版用 Developer ID 并公证，上 App Store 用 Apple Distribution。签名和公证只在本机做，私钥和凭据不进 CI、
    不进仓库。证书永远不重建（包括旧的「Skylu Signing」），这台机器上没有就停下来问作者。
    Mac 版的签名和公证这台机器上已经配好（作者 2026-12-14 定）：证书 `Developer ID Application: TIANYU LU (26TVX3S9FR)`，

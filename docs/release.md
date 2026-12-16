@@ -47,6 +47,69 @@ Mac 为什么先走商店外：Mac App Store 要求 App Sandbox。AI 按路径�
   以后同一个 Team 换版本、续证书都不用再给。
 - 证书 2027-12-25 到期。续了新证书，改 `packaging/signing-identity.sha1`。
 
+## iPhone、iPad 上 App Store（2026-12-17 起）
+
+作者 2026-12-17 定：
+- **先免费**：不用签付费协议，也不用填税务和银行信息。
+- **Mac 继续走商店外的 DMG**，以后也上 Mac App Store（等沙盒改造，见 `TODO.md`）。
+- **商店名 `SkyFolio - Document Workspace`**，不带「AI」：手机、平板上没有连接 AI 的功能，名字带 AI，审核员会问 AI 在哪。
+  - 名字往宽里起，因为以后还要开 PDF、Keynote、CAD 这类文件。现在能开哪些格式写在副标题里，副标题每次发新版都能改。
+  - 名字、副标题、简介、关键词都只写已经做到的功能，写了还没做的会被拒。
+  - 同一个 App 记录下，名字和副标题是 iPhone、iPad、Mac 共用的；简介、关键词每个平台各写一份，Mac 那份照样可以讲 AI。
+- **商店页先只做英文**。
+- **版权行**写 `2026 TIANYU LU`：个人开发者，商店上显示的开发者就是这个名字。**审核联系人**和 SkyPair 用同一份。
+- 分类：效率（主）、商务（副）。声明不含第三方内容。除中国大陆和欧盟 27 国外，所有地区都卖。
+- 支持邮箱 support@skystudioai.com，写在支持页面和隐私政策上。
+- **欧盟**：开发者账号从来没声明过交易商身份。2026-12-17 用 API 查，SkyPair 在欧盟 27 国都是「没提供交易商身份、不能销售」。
+  交易商身份先在账号上确认一次（App Store Connect 网页「商务」→ Agreements → Compliance，填联系信息并核实），
+  之后每个 App 还能单独设（App → General → App Compliance）。不确认，SkyFolio 和 SkyPair 都上不了欧盟。
+  个人账号可以填家以外的地址（比如公司地址、邮政信箱），但要上传能证明本人和这个地址有关联的文件（苹果说明，2026-12-17 查）。
+  SkyPair 收费，账号在做买卖，所以不能声明「不是交易商」（2026-12-17 作者一度同意这么选，得知 SkyPair 收费后作废）。
+  作者 2026-12-17 定：**SkyFolio 先不上欧盟**，这次不声明交易商，以后有空再处理。到时候声明是交易商，以个人开发者身份填个人地址，
+  上传证明文件；苹果核实后，地址、电话、邮箱会公开显示在欧盟的商店页上。
+
+2026-12-17 已经用 API 写进 App Store Connect：名字、分类、不含第三方内容、iOS 版本号（1.0 改成 0.9.0）、版权行、审核联系人。
+- **隐私政策和支持页面**放在个人网站 skylu.ai 的 `/projects/skyfolio/` 下（仓库 `skylu_ai_personal_web`），
+  和 `sky-studio`、`photo-to-3d` 一样，不另开子域名：同一个静态站、同一套部署和安全头，不用再配 DNS 和 Pages 项目。
+
+### 版本号
+
+- iPhone、iPad 和 Mac 用同一串版本号，从本机已装的 Mac 版往上加（2026-12-17 是 0.8.3）。版本号只能往上走，
+  所以原计划「M5 验收后发 v0.4.0」已经用不上了。
+- 跟里程碑走：第一次在 App Store 上架就是 M10 公开发布，用 **0.9.0**。上架前传 TestFlight 的测试包用下一个要发的号；
+  送审的那个包必须是 0.9.0。App Store Connect 里原来建的 iOS 版本是 1.0，2026-12-17 已经改成 0.9.0（作者同意）。
+  Mac 那个版本记录还是 1.0，等 Mac 上商店时再改。
+- 构建号是提交数，`upload-ios.sh` 自己算：同一个版本号下每次上传都得比上次大，main 的提交数只增不减。
+
+### 归档、签名、上传
+
+```
+VERSION=0.9.0 scripts/signing/upload-ios.sh            # 归档并上传，处理完在 TestFlight 里出现
+VERSION=0.9.0 UPLOAD=0 scripts/signing/upload-ios.sh   # 只导出 .ipa 到 dist/ios/export/，自己核对
+```
+
+- 从 main、在干净的工作区上传：一个构建号只对应一个提交。
+- 签名用 Xcode 自动签名，靠 Xcode 里登录的 Apple 账号。本机钥匙串里没有 Apple Distribution 的私钥：
+  2026-12-17 用 API 查只看到 Developer ID 和开发证书，可 SkyPair 12-11、12 两次都照样传上去了，
+  说明导出时用的是苹果那边替团队管理的分发证书（云端管理）。所以不新建、不导入任何证书。
+- 第一次跑时，Xcode 会在开发者账号里替 App ID 打开 iCloud，并生成描述文件。如果报 iCloud 容器 `iCloud.ai.skylu.skyfolio`
+  不存在，就请作者先在开发者网站建好容器、在 App ID 上选上它，再跑一次。
+- 脚本上传前会核对包里的版本号、构建号、加密声明、隐私清单和 iCloud entitlement，有一样不对就不传。
+- 传完以后：在 TestFlight 里装到作者的 iPhone、iPad 上验收。商店资料用 `asc.mjs` 填（改之前告诉作者）；
+  App 隐私标签由作者在网页上填；送审由作者自己点。
+
+### 工程里为上架做的（2026-12-17）
+
+- **隐私清单** `Mobile/App/PrivacyInfo.xcprivacy`：不追踪，不收集数据。只声明了「文件时间戳」这一类 API，
+  因为 iOS 用到的共享代码调了 `stat`、`fstat`、`lstat`、`fstatat` 和 `contentModificationDate`。理由写了两条：
+  C617.1（App 自己容器里的文件）和 3B52.1（用户从「文件」选给 App 的文件）。
+  2026-12-17 用 `nm -u` 扫过 Release 包，只有这一类。以后 iOS 链进来的模块要是用了 UserDefaults、开机时间、磁盘空间
+  这几类 API，要在清单里补上，不然上传会被打回。
+- **加密声明** `ITSAppUsesNonExemptEncryption = NO`（`Mobile/App/Info.plist`）：App 只用 CryptoKit 给版本历史算 SHA-256 摘要，
+  不加密数据，自己也不联网。写上这一项，每次上传就不用再回答出口合规的问题。
+- **开发团队** 26TVX3S9FR 写进了手机工程的 App 目标：脚本归档要用，在 Xcode 里直接装到真机也要用。
+- 已经合格、不用改的：图标是 1024 像素、没有透明通道；iPad 四个方向都支持，满足分屏的要求。
+
 App Store 那一路还没做完的，记在 `TODO.md`「App Store 和真机」。
 
 ## 账号和凭据的现状
@@ -63,7 +126,7 @@ App Store 那一路还没做完的，记在 `TODO.md`「App Store 和真机」�
     2026-12-14 只试过读：App、版本、App ID、证书、描述文件都查得到；还没用它写过。
   - 密钥和 ID 只放在 `~/.appstoreconnect/`。不打印密钥和令牌，不复制进仓库，不进 CI、issue、PR。
   - 查：`node ~/.appstoreconnect/asc.mjs GET '/v1/apps?filter[bundleId]=ai.skylu.skyfolio'`。2026-12-14 试过，能查到
-    「SkyFolio - AI Sheets & Docs」。改：`asc.mjs <POST|PATCH|DELETE> <路径> '<JSON>'`。脚本里也能 `import { api, all }`，`all` 会翻完所有页。
+    「SkyFolio - AI Sheets & Docs」（2026-12-17 改名「SkyFolio - Document Workspace」）。改：`asc.mjs <POST|PATCH|DELETE> <路径> '<JSON>'`。脚本里也能 `import { api, all }`，`all` 会翻完所有页。
 - **本机**：装了 Xcode 27.2（2026-12-14 核对，`xcode-select` 指着它；以前只有命令行工具），`notarytool`、`stapler` 都有。证书链需要的 Developer ID G2 中间证书已经手动装好。
 - **钥匙串授权**：2026-11-26 在这台机器上签名没有弹窗，私钥已经允许 `codesign` 用。
   换机器、重新导入证书以后，第一次签会弹钥匙串授权窗口，要作者输入登录密码、点「始终允许」：
