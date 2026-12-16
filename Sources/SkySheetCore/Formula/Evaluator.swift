@@ -99,7 +99,7 @@ struct Evaluator {
 
     private func call(_ name: String, _ arguments: [FormulaNode]) -> EvalValue {
         guard let spec = FunctionLibrary.spec(named: name) else { return .value(.error(.name)) }
-        guard spec.arguments.contains(arguments.count) else { return .value(.error(.value)) }
+        guard spec.argumentCountIssue(arguments.count) == nil else { return .value(.error(.value)) }
         let values = FunctionArguments(nodes: arguments, evaluator: self)
         do throws(CellError) {
             return try spec.evaluate(values)

@@ -19,6 +19,8 @@ public enum MCPToolName: String, CaseIterable, Sendable {
     case readRange = "read_range"
     case query = "query"
     case evaluate = "evaluate"
+    case listFunctions = "list_functions"
+    case checkFormulas = "check_formulas"
     case exportSheet = "export_sheet"
     case show = "show"
     case addSheet = "add_sheet"
@@ -37,7 +39,8 @@ public enum MCPToolName: String, CaseIterable, Sendable {
 
     public var definition: MCPToolDefinition {
         switch self {
-        case .getStatus, .openFile, .describeSheet, .readRange, .query, .evaluate, .exportSheet, .show, .saveCopy:
+        case .getStatus, .openFile, .describeSheet, .readRange, .query, .evaluate, .listFunctions, .checkFormulas,
+             .exportSheet, .show, .saveCopy:
             return MCPReadTools.definition(for: self)
         case .addSheet, .writeCells, .formatCells, .editRowsColumns, .editSheet, .undo:
             return MCPWriteTools.definition(for: self)

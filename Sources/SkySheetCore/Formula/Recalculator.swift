@@ -20,11 +20,17 @@ public struct RecalcOptions: Sendable {
 /// 一样就直接用上一次的计划，只把值重新算一遍。结果和从头排一模一样：计划只由这几样定。
 /// 一个窗口一份（SheetSession 带着），读文件时那一次重算也用它，打开后第一次编辑就不用再排。
 public final class RecalcCache: Sendable {
-    /// 上一次的计划，和排它时 sheet 的顺序（编号）、名字。
-    private let state = Mutex<(sheetIDs: [Int], sheetNames: [String], plan: RecalcPlan)?>(nil)
-    /// 每张表（按编号）上一次看到的格子和里面的公式：下一次只看改过的行（SparseGrid.rowsDiffering），
-    /// 十万行的表改一格不用再把两百万个格子走一遍找公式。
-    private let sheets = Mutex<[Int: (cells: SparseGrid<Cell>, formulas: FormulaLayout.SheetFormulas)]>([:])
+    private typealias CachedSheets = [Int: (cells: SparseGrid<Cell>, formulas: FormulaLayout.SheetFormulas)]
+
+    private struct Snapshot {
+        let sheetIDs: [Int]
+        let sheetNames: [String]
+        let plan: RecalcPlan
+        var sheets: CachedSheets
+    }
+
+    // 后台预检可和前台重算同时运行，计划和用于判断命中的格子必须一起读取。
+    private let state = Mutex<Snapshot?>(nil)
     private let builds = Mutex(0)
     private let scans = Mutex(0)
     private let rescans = Mutex(0)
@@ -41,11 +47,13 @@ public final class RecalcCache: Sendable {
     /// 算完、值写回去以后的格子记下来：下一次编辑只和它比。要是记的是写回之前的，公式多的表每个公式格子的值都变了，
     /// 下一次就成了每一行都「改过」（2026-11-14 实测，一万行的还款表改一格从约 95 毫秒退到 150）。写回只改值和状态，
     /// 公式本身（原文、数组范围）没变，记下的公式接着用。
-    func noteCalculated(_ workbook: Workbook) {
-        sheets.withLock { known in
-            for sheet in workbook.sheets {
-                guard let previous = known[sheet.id] else { continue }
-                known[sheet.id] = (sheet.cells, previous.formulas)
+    func noteCalculated(_ workbook: Workbook, from original: Workbook) {
+        state.withLock { snapshot in
+            guard snapshot?.sheetIDs == original.sheets.map(\.id), snapshot?.sheetNames == original.sheets.map(\.name) else { return }
+            for (before, after) in zip(original.sheets, workbook.sheets) {
+                guard let previous = snapshot?.sheets[before.id],
+                      SparseGrid<Cell>.sameStorage(before.cells.rows, previous.cells.rows) else { continue }
+                snapshot?.sheets[before.id] = (after.cells, previous.formulas)
             }
         }
     }
@@ -53,9 +61,21 @@ public final class RecalcCache: Sendable {
     /// 这个工作簿的计划。上一次见过的表只看改过的行：改过的行里公式（原文、数组范围）都没变、sheet 的顺序和名字也没变，
     /// 就是上一次的计划（计划只由这几样定），连整本的公式表都不用拼、不用比；否则拼出整本的公式（FormulaLayout）重排。
     func plan(for workbook: Workbook) -> RecalcPlan {
-        let known = sheets.withLock { $0 }
-        var next: [Int: (cells: SparseGrid<Cell>, formulas: FormulaLayout.SheetFormulas)] = [:]
+        plan(for: workbook, updatingCache: true)
+    }
+
+    /// 缓存未命中也只在本次检查里建计划，避免诊断挤掉打开工作簿的重算缓存。
+    func inspectionPlan(for workbook: Workbook) -> RecalcPlan {
+        plan(for: workbook, updatingCache: false)
+    }
+
+    private func plan(for workbook: Workbook, updatingCache: Bool) -> RecalcPlan {
+        let previous = state.withLock { $0 }
+        let known = previous?.sheets ?? [:]
+        var next: CachedSheets = [:]
         var perSheet: [FormulaLayout.SheetFormulas] = []
+        var fullScans = 0
+        var rowsRescanned = 0
         var formulasChanged = known.count != workbook.sheets.count
         for sheet in workbook.sheets {
             var formulas: FormulaLayout.SheetFormulas
@@ -71,30 +91,39 @@ public final class RecalcCache: Sendable {
                         formulasChanged = true
                     }
                 }
-                rescans.withLock { $0 += changed.count }
+                rowsRescanned += changed.count
             } else {
                 formulas = FormulaLayout.formulas(in: sheet.cells)
                 formulasChanged = true
-                scans.withLock { $0 += 1 }
+                fullScans += 1
             }
-            next[sheet.id] = (sheet.cells, formulas)
+            if updatingCache { next[sheet.id] = (sheet.cells, formulas) }
             perSheet.append(formulas)
         }
-        sheets.withLock { $0 = next }
         let ids = workbook.sheets.map(\.id)
         let names = workbook.sheets.map(\.name)
-        if !formulasChanged, let previous = state.withLock({ $0 }), previous.sheetIDs == ids, previous.sheetNames == names {
-            return previous.plan
+        let plan: RecalcPlan
+        let built: Bool
+        if !formulasChanged, let previous, previous.sheetIDs == ids, previous.sheetNames == names {
+            plan = previous.plan
+            built = false
+        } else {
+            plan = RecalcPlan(layout: FormulaLayout(workbook, sheets: perSheet), workbook: workbook,
+                              parseCache: updatingCache ? .shared : FormulaParseCache())
+            built = true
         }
-        let plan = RecalcPlan(layout: FormulaLayout(workbook, sheets: perSheet), workbook: workbook)
-        state.withLock { $0 = (ids, names, plan) }
-        builds.withLock { $0 += 1 }
+        if updatingCache {
+            state.withLock { $0 = Snapshot(sheetIDs: ids, sheetNames: names, plan: plan, sheets: next) }
+            scans.withLock { $0 += fullScans }
+            rescans.withLock { $0 += rowsRescanned }
+            if built { builds.withLock { $0 += 1 } }
+        }
         return plan
     }
 
     /// 整本的公式（自检拿它和从头找的对照）。
     func layout(for workbook: Workbook) -> FormulaLayout {
-        let known = sheets.withLock { $0 }
+        let known = state.withLock { $0?.sheets ?? [:] }
         return FormulaLayout(workbook, sheets: workbook.sheets.map { known[$0.id]?.formulas ?? FormulaLayout.formulas(in: $0.cells) })
     }
 }
@@ -150,7 +179,7 @@ public enum Recalculator {
             cell.formula = formula
             workbook.sheets[location.sheet].cells[location.address] = cell
         }
-        options.cache?.noteCalculated(workbook)
+        options.cache?.noteCalculated(workbook, from: state.workbook)
         report.circular = plan.circular
         return report
     }
@@ -173,7 +202,7 @@ final class RecalcState {
         self.workbook = workbook
         self.todaySerial = todaySerial
         readsStoredResults = plan == nil
-        deferred = plan?.unsupported ?? [:]
+        deferred = plan?.unsupported.mapValues(\.english) ?? [:]
         if let plan { subtotalReferences = plan.subtotalReferences }
     }
 }

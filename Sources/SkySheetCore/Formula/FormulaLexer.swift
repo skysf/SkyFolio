@@ -32,8 +32,17 @@ struct FormulaLexer {
     static func tokenize(_ source: String) throws(FormulaSyntaxError) -> [FormulaToken] {
         var lexer = FormulaLexer(source)
         var tokens: [FormulaToken] = []
-        while let token = try lexer.next() {
-            tokens.append(token)
+        do throws(FormulaSyntaxError) {
+            while let token = try lexer.next() { tokens.append(token) }
+        } catch FormulaSyntaxError.unexpectedCharacter("#") {
+            // 错误字面量由 errorLiteral 先认；只有引用或右括号后剩下的 # 才是溢出运算符。
+            guard let previous = tokens.last, previous.range.upperBound == lexer.indices[lexer.position] else {
+                throw FormulaSyntaxError.unexpectedCharacter("#")
+            }
+            switch previous.kind {
+            case .reference, .closeParen, .name: throw FormulaSyntaxError.unsupported("dynamic array spill operator (#)")
+            default: throw FormulaSyntaxError.unexpectedCharacter("#")
+            }
         }
         return tokens
     }
@@ -68,6 +77,8 @@ struct FormulaLexer {
         case ")": return punctuation(.closeParen)
         case ",": return punctuation(.comma)
         case ":": return punctuation(.colon)
+        case "@": throw FormulaSyntaxError.unsupported("implicit-intersection operator (@)")
+        case "[": throw FormulaSyntaxError.unsupported("bracketed reference (structured table or external workbook reference)")
         case "{": return punctuation(.openBrace)
         case "}": return punctuation(.closeBrace)
         case ";": return punctuation(.semicolon)

@@ -165,7 +165,11 @@ struct FormulaParser {
         case .semicolon: ";"
         case .openBrace: "{"
         case .closeBrace: "}"
-        default: "\(kind)"
+        case .reference: "cell reference"
+        case .text: "text literal"
+        case .number(let number): "\(number)"
+        case .error(let error): error.code
+        case .bool(let flag): flag ? "TRUE" : "FALSE"
         }
     }
 }

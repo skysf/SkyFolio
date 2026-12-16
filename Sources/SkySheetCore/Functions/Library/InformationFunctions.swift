@@ -19,6 +19,6 @@ enum InformationFunctions {
     }
 
     private static func test(_ name: String, _ predicate: @escaping @Sendable (CellValue) -> Bool) -> FunctionSpec {
-        FunctionSpec(name, 1...1) { .bool(predicate($0.scalar(0))) }
+        FunctionSpec(name, 1...1, { .bool(predicate($0.scalar(0))) })
     }
 }

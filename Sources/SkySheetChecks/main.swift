@@ -14,6 +14,15 @@ if CommandLine.arguments.contains("--format-regressions") {
     formatRegressionChecks()
     finishChecks()
 }
+if CommandLine.arguments.contains("--formula-support") {
+    formulaCompatibilityChecks()
+    formulaChecks()
+    circularChecks()
+    functionChecks()
+    storedFormulaChecks()
+    mcpChecks()
+    finishChecks()
+}
 if CommandLine.arguments.contains("--formula-checks") {
     formulaChecks()
     functionChecks()
@@ -52,6 +61,7 @@ if CommandLine.arguments.contains("--readers") {
 zipChecks()
 formatChecks()
 formulaChecks()
+formulaCompatibilityChecks()
 circularChecks()
 functionChecks()
 conditionalRegressionChecks()
