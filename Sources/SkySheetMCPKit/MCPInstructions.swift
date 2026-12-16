@@ -11,34 +11,28 @@ import Foundation
 
 public enum MCPInstructions {
     public static let text = """
-    SkyFolio opens spreadsheets and read-only documents on the user's Mac. Start with get_status or open_file. \
-    Use describe_sheet to find data, then read_range, query or evaluate. Write results to a new AI sheet with \
-    add_sheet and write_cells. Use show to point to a result. For Word and Markdown, use describe_document and \
-    read_document. Use list_functions to see which functions are available and check_formulas before editing a \
-    workbook. Use list_workspace to browse projects and create_file to add project files.
+    SkyFolio opens spreadsheets, Word and Markdown on the user's Mac. Start with get_status or open_file. \
+    Use describe_sheet, then read_range, query or evaluate. Put results in a new AI sheet with add_sheet and \
+    write_cells. For documents, use describe_document and read_document. Use edit_document for Markdown, and \
+    show to point the user to results. Use list_functions or check_formulas to check formula support.
 
     Rules:
-    - Original sheets are read-only. Results go in new sheets (add_sheet). To change original data, add_sheet \
-    copy_from=<sheet> and edit the copy.
-    - Prefer formulas that reference the original cells, e.g. =RATE(Loan!C5,-Loan!F5,Loan!B5)*12, over typed-in \
-    numbers, so the user can trace every result.
-    - Python is fine for heavy analysis if you can run it on this Mac: export_sheet gives a local CSV path; bring \
-    results back with add_sheet from_csv or write_cells. Never open, change or save the user's .xlsx/.csv files with \
-    other programs.
-    - Only open files the user named or these tools returned.
-    - Documents are read-only. Cite block ids such as b12 and use show to point the user at them. Do not edit files \
-    open in SkyFolio with other programs.
-    - Edits have local version history. save_copy writes a new file, or saves over one with replace=true.
-    - A round of changes can be undone in one step (undo round=true).
-    - Project changes and deletion (manage_workspace) need L3 access; deleting moves to Trash only after user approval.
+    - Original sheets are read-only. To edit their data, use add_sheet copy_from=<sheet> and work in the copy.
+    - Prefer formulas that refer to the original cells so the user can trace results.
+    - For heavy analysis on this Mac, export_sheet gives a CSV path. Import results with add_sheet from_csv or write_cells.
+    - Only open files the user named or the tools returned. Do not open, edit or save the user's spreadsheets with other programs, \
+    or edit any files open in SkyFolio with other programs.
+    - Word is read-only. Cite document block ids such as b12. Edits autosave with local version history. \
+    Use undo round=true to undo a round, and save_copy replace=true only when replacing an existing workbook.
+    - Project changes need L3 access. Deletion moves files to Trash only after the user approves.
 
     Tools by need:
     - Workspace: list_workspace, create_file, manage_workspace
-    - Workbooks: get_status, open_file, save_copy
-    - Read: describe_sheet, read_range, query, evaluate, export_sheet
-    - Formula support: list_functions, check_formulas (workbook or sheet preflight)
-    - Write (AI sheets only): add_sheet, write_cells, format_cells, edit_rows_columns, edit_sheet, undo
-    - Documents: describe_document, read_document, find_in_document
-    - Point the user: show
+    - Files: get_status, open_file, save_copy
+    - Read sheets: describe_sheet, read_range, query, evaluate, export_sheet
+    - Formula support: list_functions, check_formulas
+    - Write AI sheets: add_sheet, write_cells, format_cells, edit_rows_columns, edit_sheet
+    - Documents: describe_document, read_document, find_in_document, edit_document
+    - Undo and navigation: undo, show
     """
 }

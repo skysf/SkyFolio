@@ -81,6 +81,7 @@ final class AIToolRouter {
         case .describeDocument: return try await AIDocumentTools.describe(arguments)
         case .readDocument: return try AIDocumentTools.read(arguments)
         case .findInDocument: return try AIDocumentTools.find(arguments)
+        case .editDocument: return try AIMarkdownTools.edit(arguments)
         case .listWorkspace: return try await AIWorkspaceTools.list(arguments)
         case .createFile: return try await AIWorkspaceTools.createFile(arguments, client: client)
         case .manageWorkspace: return try await AIWorkspaceTools.manage(arguments, client: client, arrivedAt: arrivedAt)
@@ -96,7 +97,12 @@ final class AIToolRouter {
         case .formatCells: return try AIWriteTools.formatCells(arguments)
         case .editRowsColumns: return try AIRowColumnTools.edit(arguments)
         case .editSheet: return try AIWriteTools.editSheet(arguments)
-        case .undo: return try AIWriteTools.undo(arguments)
+        case .undo:
+            if arguments.has("document") || (!arguments.has("workbook") && AIWorkbooks.open.isEmpty && !AIDocumentTools.open.isEmpty) {
+                guard !arguments.has("workbook") else { throw AIToolError("Undo a workbook or a document in one call.") }
+                return try AIMarkdownTools.undo(arguments)
+            }
+            return try AIWriteTools.undo(arguments)
         }
     }
 }

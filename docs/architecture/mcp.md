@@ -87,10 +87,13 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skyfolio-mcp ─�
 14. **一个参数不许让 App 崩溃**：参数的数字转换一律先看范围（`Int(exactly:)`、`abs < 1e9`），字符串参数收到的数字走
    `JSONValue.numberText`（`1e100` 回参数错误，2026-11-16 以前是直接崩溃）。
 
-15. **只读文档**：`get_status` 的 `documents` 和 `workbooks` 各自记录当前文件。文档用 `describe_document` 查目录和表格，
+15. **文档**：`get_status` 的 `documents` 和 `workbooks` 各自记录当前文件。文档用 `describe_document` 查目录和表格，
    `read_document` 按章节或块范围读取，用 `next` 接着读。表格用 `table` 按格子取，`next_row` 从下一页接续。
    Word 的脚注、尾注、批注和修订通过 `include` 请求。Markdown 的已读块在这一轮用紫线标记，`show` 可以定位。
-   Word 的 `show` 将系统预览移到前面，块定位能力在返回结果里说明。外部改动使文档重新载入后，工具会提示调用方重新读取块编号。
+   Word 保持只读，`show` 将系统预览移到前面。外部改动使文档重新载入后，工具会提示调用方重新读取块编号。
+   `edit_document` 只在 Mac 上编辑已打开的 Markdown。每项操作带原文或 `read_document` 返回的指纹，
+   批次全部验证通过才提交一步撤销，正文和改动标记分开。AI 的 `undo document=…` 不会撤掉用户后续编辑；
+   整轮撤销还检查轮内是否有用户编辑。Markdown 统一走逐步自动保存和本机历史，外部冲突留给用户处理。
 
 16. **工作区与项目（L2 / L3）**：`list_workspace` 只读返回已登记项目、最近与置顶文件及当前权限级别。`create_file` 在 L2 和 L3 均可用，
    限定只能在已登记项目文件夹内新建 `.xlsx`（首张表为 AI 表，方便立即写入）或 `.md`，绝不覆盖已有文件，拒绝路径穿越与符号链接逃逸。

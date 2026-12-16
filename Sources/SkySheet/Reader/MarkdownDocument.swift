@@ -13,6 +13,11 @@ final class MarkdownDocument: ReadOnlyDocument {
     private var writer: TextAutosave?
     private var latest: UUID?
     private var saveError: (any Error)?
+    var saveErrorDescription: String? { saveError?.localizedDescription }
+    var aiRound: MarkdownAIRound?
+    var aiMarks: [NSRange] = []
+    private var blockCounters: [Character: Int] = [:]
+    private var pendingBlockChanges: [[MarkdownSourceChange]?] = []
     private var previewTask: Task<Void, Never>?
     private var presentingConflict = false
     private(set) var isEditingLocked = false
@@ -42,6 +47,7 @@ final class MarkdownDocument: ReadOnlyDocument {
     override func makeWindowControllers() {
         guard let snapshot, let original = snapshot.source, let url = fileURL ?? recoveredFrom else { return }
         source = original
+        if let content = snapshot.markdown { seedBlockCounters(from: content) }
         if fileURL != nil { attachWriter(to: url, source: original) }
         let editor = MarkdownEditorController(document: self)
         markdownPreview = editor.preview
@@ -52,16 +58,27 @@ final class MarkdownDocument: ReadOnlyDocument {
         editor.loadPreview(snapshot.markdown, from: url)
     }
 
-    func replaceSource(_ next: OriginalText, title: String, aiRound: UUID? = nil, fromEditor: Bool = false) {
+    func replaceSource(_ next: OriginalText, title: String, aiRound: UUID? = nil, fromEditor: Bool = false, ranges: [MarkdownSourceChange]? = nil) {
         guard !isEditingLocked, let previous = source, previous.bytes != next.bytes || previous.format != next.format else { return }
         AIUndoGrouping.step(undoManager) {
             undoManager?.registerUndo(withTarget: self) { document in
                 MainActor.assumeIsolated { document.replaceSource(previous, title: title) }
             }
             undoManager?.setActionName(title)
+            if !aiMarks.isEmpty, let change = OriginalText.editorDifference(from: previous.text, to: next.text) {
+                aiMarks = aiMarks.compactMap { mark in
+                    if NSMaxRange(mark) <= change.old.location { return mark }
+                    if mark.location >= NSMaxRange(change.old) {
+                        return NSRange(location: mark.location + change.new.length - change.old.length, length: mark.length)
+                    }
+                    return nil
+                }
+            }
+            pendingBlockChanges.append(ranges)
             source = next
             revision += 1
             if !fromEditor { editor?.updateSource(next.text) }
+            editor?.markAI(aiMarks)
             submit(next, title: title, aiRound: aiRound)
             schedulePreview()
         }
@@ -72,8 +89,9 @@ final class MarkdownDocument: ReadOnlyDocument {
         guard let source else { throw DocumentReadError.unreadableText }
         if let snapshot, snapshot.bytes == source.bytes, snapshot.source?.format == source.format,
            let markdown = snapshot.markdown { return markdown }
-        let content = try MarkdownReader.read(source)
-        snapshot = Snapshot(bytes: source.bytes, model: content.model, markdown: content, source: source)
+        let content = installContent(try MarkdownReader.read(source), for: source)
+        previewTask?.cancel()
+        if let url = fileURL ?? recoveredFrom { editor?.loadPreview(content, from: url) }
         return content
     }
 
@@ -86,9 +104,11 @@ final class MarkdownDocument: ReadOnlyDocument {
             guard !Task.isCancelled else { return }
             let result = await Task.detached(priority: .utility) { Result { try MarkdownReader.read(source) } }.value
             guard let self, self.revision == revision, !Task.isCancelled else { return }
-            let content = try? result.get()
-            snapshot = Snapshot(bytes: source.bytes, model: content?.model ?? DocumentModel(blocks: []),
-                                markdown: content, source: source)
+            let content = (try? result.get()).map { installContent($0, for: source) }
+            if content == nil {
+                snapshot = Snapshot(bytes: source.bytes, model: DocumentModel(blocks: []), markdown: nil, source: source)
+                pendingBlockChanges.removeAll()
+            }
             if let url = fileURL ?? recoveredFrom { editor?.loadPreview(content, from: url) }
         }
     }
@@ -249,12 +269,19 @@ final class MarkdownDocument: ReadOnlyDocument {
         source = original
         revision += 1
         readBlocks = []
+        aiRound = nil
+        pendingBlockChanges.removeAll()
+        clearAIMarks()
         undoManager?.removeAllActions()
         attachWriter(to: url, source: original)
         updateChangeCount(.changeCleared)
         RecoveryCoordinator.shared.forget(self)
         editor?.updateSource(original.text)
-        editor?.loadPreview(snapshot.markdown, from: url)
+        let content = snapshot.markdown.map {
+            $0.retainingIDs(from: nil, oldText: "", newText: original.text, changes: [], counters: &blockCounters)
+        }
+        self.snapshot = Snapshot(bytes: snapshot.bytes, model: content?.model ?? snapshot.model, markdown: content, source: original)
+        editor?.loadPreview(content, from: url)
         WorkspaceWindowController.shared.refreshTab(for: self)
     }
 
@@ -288,6 +315,54 @@ final class MarkdownDocument: ReadOnlyDocument {
         recoveryID = entry.id
         fileType = Self.writableTypes[0]
         updateChangeCount(.changeDone)
+    }
+
+    func clearAIMarks() {
+        aiMarks = []
+        editor?.markAI([])
+        editor?.showAIBanner(nil)
+    }
+
+    private func installContent(_ parsed: MarkdownDocumentContent, for text: OriginalText) -> MarkdownDocumentContent {
+        if let snapshot, snapshot.bytes == text.bytes, snapshot.source?.format == text.format,
+           let same = snapshot.markdown { return same }
+        let content = parsed.retainingIDs(from: snapshot?.markdown, oldText: snapshot?.source?.text ?? "",
+                                          newText: text.text, changes: pendingBlockChanges, counters: &blockCounters)
+        pendingBlockChanges.removeAll()
+        snapshot = Snapshot(bytes: text.bytes, model: content.model, markdown: content, source: text)
+        return content
+    }
+
+    private func seedBlockCounters(from content: MarkdownDocumentContent) {
+        for block in content.model.blocks {
+            if let prefix = block.id.first, let index = Int(block.id.dropFirst()) {
+                blockCounters[prefix] = max(blockCounters[prefix, default: 0], index)
+            }
+        }
+    }
+
+    func publishAIContent(_ parsed: MarkdownDocumentContent, for text: OriginalText, touched: [NSRange]) -> Set<String> {
+        previewTask?.cancel()
+        let content = installContent(parsed, for: text)
+        if let url = fileURL ?? recoveredFrom { editor?.loadPreview(content, from: url) }
+        if let round = aiRound {
+            let summary = String(localized: "\(round.client) edited \(round.changes) places")
+            editor?.showAIBanner(summary)
+        }
+        editor?.markAI(aiMarks)
+        let index = MarkdownLineIndex(text.text)
+        return Set(content.model.blocks.compactMap { block in
+            guard let lines = block.lines, let range = index.range(of: lines, includingEnding: true),
+                  touched.contains(where: { edit in
+                      edit.length == 0 ? NSLocationInRange(edit.location, range) : NSIntersectionRange(range, edit).length > 0
+                  }) else { return nil }
+            return block.id
+        })
+    }
+
+    func undoAIFromBanner() {
+        do { try AIMarkdownTools.undoRound(self) }
+        catch { editor?.showAIBanner(String(localized: "This round includes your edits."), canUndo: false) }
     }
 
     @objc func showVersionHistory(_ sender: Any?) {

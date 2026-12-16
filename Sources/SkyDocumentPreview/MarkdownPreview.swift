@@ -20,6 +20,7 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
     private var restoredWebContent = false
     private var ready = false
     private var readBlocks: Set<String> = []
+    private var changedBlocks: Set<String> = []
     private var selected: String?
     private var scrollTarget: String?
     private var scrollAlignment = "center"
@@ -45,6 +46,7 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
         links = content.links
         selected = nil
         readBlocks = []
+        changedBlocks = []
         visibleBlock = block
         scrollTarget = block
         scrollAlignment = "start"
@@ -83,6 +85,12 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
         updateMarks()
     }
 
+    public func markChanged(_ ids: Set<String>) {
+        guard changedBlocks != ids else { return }
+        changedBlocks = ids
+        updateMarks()
+    }
+
     public func show(_ id: String) {
         selected = id
         scrollTarget = id
@@ -101,6 +109,12 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
         public let block: String?
         public let selectedBlocks: [String]
         public let selectedText: String
+
+        public init(block: String?, selectedBlocks: [String], selectedText: String) {
+            self.block = block
+            self.selectedBlocks = selectedBlocks
+            self.selectedText = selectedText
+        }
     }
 
     public func position() async -> Position? {
@@ -202,14 +216,16 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
     private func updateMarks() {
         guard ready else { return }
         // 只在应用的脚本域执行，页面的脚本和事件处理属性仍禁用。
-        let arguments: [String: Any] = ["readBlocks": Array(readBlocks), "selected": selected as Any? ?? NSNull(),
+        let arguments: [String: Any] = ["readBlocks": Array(readBlocks), "changedBlocks": Array(changedBlocks), "selected": selected as Any? ?? NSNull(),
                                       "target": scrollTarget as Any? ?? NSNull(), "alignment": scrollAlignment]
         scrollTarget = nil
         view.callAsyncJavaScript("""
             const read = new Set(readBlocks);
+            const changed = new Set(changedBlocks);
             for (const block of document.querySelectorAll("[data-block]")) {
                 const id = block.dataset.block;
                 block.classList.toggle("ai-read", read.has(id));
+                block.classList.toggle("ai-changed", changed.has(id));
                 block.classList.toggle("ai-selected", id === selected);
                 if (id === target) {
                     window.skyfolioScrollUntil = performance.now() + 100;
@@ -250,6 +266,7 @@ public final class MarkdownPreview: NSObject, WKNavigationDelegate {
         .note-number{float:inline-start;margin-inline-end:.6em}
         [data-block]{scroll-margin:20px}
         .ai-read{box-shadow:-3px 0 var(--read)} .ai-selected{outline:2px solid var(--read);outline-offset:3px}
+        .ai-changed{background-color:rgba(175,82,222,.16)}
         </style></head><body>\(body)</body></html>
         """
     }
