@@ -7,7 +7,7 @@
 > - 第一次回复作者时，用两三句话提醒他还剩哪些事，先说第一节「接下来先做」和第二节「要作者做的」。
 > - 做完一项就从这里删掉，提交说明里写上 PR 号；新发现、这次不修的问题也记到这里。
 >
-> 最后更新：2026-12-16。
+> 最后更新：2026-12-17。
 >
 > 2026-11-29 以后合进来、这一页当时没记的：PR #32 M7 Markdown、M8 Word 只读；PR #33 统一工作区主页（项目栏、多标签、分屏、
 > 新建文件、多 AI 客户端连接面板、MCP 的 `list_workspace` / `create_file` / `manage_workspace`，方案见
@@ -30,10 +30,14 @@
    - 在模拟运算表的区域里改一格：应该弹提示说只能在 Excel 里改，什么都没变。
    - 打开大表（比如 `m5-performance.md` 里造的 `data-100k.xlsx`）：速度和 0.3.4 差不多。PR #17 让读文件多了命名空间判断，没测过读大表的耗时。
 3. **日常用一周**，看有没有卡壳。这是 M5 的验收。
-4. **上 App Store 之前，在开发者网站建三样东西**（见第六节「App Store 和真机」；2026-12-14 用 API 查过：证书和描述文件没有，App ID 没打开 iCloud；容器建没建 API 查不到）：
-   - Apple Distribution 证书；
-   - iCloud 容器 `iCloud.ai.skylu.skyfolio`，并在 SkyFolio 的 App ID 上打开 iCloud（PR #33 起移动端带了这个 entitlement）；
-   - SkyFolio 的 App Store 描述文件（要在上一条之后建，里面才有 iCloud）。
+4. **上 App Store 之前要作者做的**（见第六节「App Store 和真机」，流程见 `docs/release.md`）：
+   - 分发证书和描述文件不用手动建了：`scripts/signing/upload-ios.sh` 和 SkyPair 一样用 Xcode 自动签名，用的是云端管理的分发证书（2026-12-17）。
+   - iCloud 容器 `iCloud.ai.skylu.skyfolio`：2026-12-17 用 API 查，App ID 只开了内购，没开 iCloud；容器建没建 API 查不到。
+     第一次跑脚本时 Xcode 会试着替 App ID 打开 iCloud；报容器不存在，就在开发者网站建好容器、在 App ID 上选上它。
+   - 同意第一次跑 `upload-ios.sh`：它会在开发者账号里生成描述文件，再把测试包传到 App Store Connect（只进 TestFlight，不送审）。
+   - 网页上填 App 隐私标签：代码里看不到收集数据，应该选「不收集数据」。
+   - 在 App Store Connect 网页的「商务」里声明「不是交易商」（作者 2026-12-17 定）。账号从来没声明过，所以 SkyPair 在欧盟也没上；整个账号填一次就行。
+   - 最后自己点 Submit。
 5. **M7 和 M8 真机验收**。按 [Markdown](docs/testing/m7-markdown.md) 和 [Word](docs/testing/m8-word.md) 的清单，
    用 `Fixtures/Documents/` 的同一组样例在 Mac、iPad、iPhone 打开，核对预览和原文件字节。
 6. **工作区主页（PR #33）真机验收**。CI 只在后台自检里关掉统一窗口跑过，真窗口、iCloud 和真机都没验证：
@@ -189,7 +193,7 @@ PR #17（2026-11-16、17）修读文件、保存、恢复时留下的。都是�
   - 已接入 `arithmetic.xlsx` 和 numfmt 的百分比、千位缩放组（3 条）。其余样例待分批核对。
   - 逐个核对我们的公式和数字格式；对不上的列成清单，按函数排期修。
   - 见新方案第十二节。
-- M5 验收（作者日常用一周没卡壳）过了以后，发 v0.4.0。
+- M5 验收（作者日常用一周没卡壳）过了以后打 tag 发版。版本号接着本机那一串往上加：Mac 已经到 0.8.3，原定的 v0.4.0 用不上了（规则见 `docs/release.md`「版本号」）。
 
 ## 六、以后
 
@@ -200,20 +204,27 @@ PR #17（2026-11-16、17）修读文件、保存、恢复时留下的。都是�
 - **M6 还差模块改名**。App 名、bundle id、MCP 服务名（PR #23）、GitHub 仓库名和本机文件夹（都是 2026-12-14）都改好了。
   - 管整个 App 的四个模块改名（`SkySheet`、`SkySheetMCP`、`SkySheetMCPKit`、`SkySheetChecks`，新方案第 12 条），单独一个 PR；
     `scripts/ci-scope.sh` 的白名单、自检和打包脚本里的名字要跟着改。表格引擎三个模块和 xlsx 里的 `SkySheet.AI.` 标记不改。
-- **M10 公开发布（v0.9.0）**面向所有人。第四节里会影响新用户的问题要先清掉，比如 App Translocation 的临时路径、套接字不核对对方身份。
+- **M10 公开发布（v0.9.0）**面向所有人，iPhone、iPad 第一次上 App Store 就用这个号。第四节里会影响新用户的问题要先清掉，比如 App Translocation 的临时路径、套接字不核对对方身份。
 
 ### App Store 和真机
 
-发布渠道（作者 2026-11-26 定）：iPhone、iPad 上 App Store；Mac 先在商店外发 Developer ID 签名、公证过的 DMG（PR #26 已做好），等沙盒改造完也上 App Store。证书和凭据的现状见 `docs/release.md`。
+发布渠道（作者 2026-11-26 定）：iPhone、iPad 上 App Store；Mac 先在商店外发 Developer ID 签名、公证过的 DMG（PR #26 已做好），等沙盒改造完也上 App Store。
+2026-12-17 作者补充：先免费；Mac 以后最好也上商店。证书、凭据、版本号和上传流程见 `docs/release.md`。
 
-- **建 Apple Distribution 证书和 SkyFolio 的 App Store 描述文件**（要作者在开发者网站操作）。本机那几个描述文件都是别的旧 App 的，早已过期。
-  PR #33 起移动端要 iCloud 容器 `iCloud.ai.skylu.skyfolio`：先建容器、在 App ID 上打开 iCloud，再建描述文件。
+- **第一次实跑 `upload-ios.sh`**（2026-12-17 写好。只在本机验过不签名的 Release 编译，签名和上传都还没跑过）：
+  要作者先同意（见第二节第 4 条）。传一个测试包，在 TestFlight 里装到作者的 iPhone、iPad 上，顺便做下面的真机验收。
+- **商店资料还没填的**（只做英文）。名字、分类、版权行、审核联系人、版本号 0.9.0 已经在 2026-12-17 填好。用 `asc.mjs` 填，改之前告诉作者：
+  - 副标题（打算写现在能开的格式，比如 `Spreadsheets, Markdown & Word`）、简介、关键词、审核备注、年龄分级问卷；
+  - 价格（免费）、销售地区（不选中国大陆；欧盟要等作者声明交易商身份）；
+  - iPhone 6.9 寸和 iPad 13 寸的截图（用 `Fixtures/` 的演示数据在模拟器里拍，先给作者看）；
+  - 隐私政策网址、支持网址（等下面的网页上线）。
+- **隐私政策和支持页面**：放到个人网站仓库 `skylu_ai_personal_web` 的 `/projects/skyfolio/`（作者 2026-12-17 定放这个仓库，路径见 `docs/release.md`）。
+  那个仓库的 AGENTS.md 规定 SkyFolio 的文案只写已经发布的功能，不提 iPhone、iPad；上架时一起改。
 - **Mac 版和 iCloud 容器**（读代码看出来的，没实测）：商店外的 Developer ID 版没有 iCloud entitlement，
   `WorkspaceStore.detectICloudLocation` 只能直接找 `~/Library/Mobile Documents/iCloud~ai~skylu~skyfolio`。这个目录要等移动端在同一个账号下
   建过才有；没有时退回 iCloud Drive 根目录下的 `SkyFolio` 文件夹，iPhone、iPad 的 SkyFolio 容器里看不到那里。第二节第 6 条验过才算数。
-- **定 iPhone、iPad 的包怎么归档、签名、上传**：本机已经装了 Xcode 27.2，可以在本机归档，流程还没定。
 - **iPhone、iPad 真机验收**：本地「文件」和 iCloud Drive 里的表格打开、编辑、写回。模拟器上验过，真机还没有。
-- **Mac 上 App Store 之前的沙盒改造**：AI 按路径打开文件、MCP 的 socket、连接 Claude Code 时改它的配置，在沙盒里都得重做。商店签名、沙盒里的文件访问和 AI 连接都还没验证。
+- **Mac 上 App Store 之前的沙盒改造**（作者 2026-12-17：以后最好也上）：AI 按路径打开文件、MCP 的 socket、连接 Claude Code 时改它的配置，在沙盒里都得重做。商店签名、沙盒里的文件访问和 AI 连接都还没验证。
 - **上 App Store 或正式推广之前，正式查一次商标**：USPTO、EUIPO、中国商标网（设计第 1 条）。
 - 第一次上架不选中国大陆（作者定，要 ICP 备案）。
 
