@@ -1,12 +1,17 @@
 import Foundation
+import SkyDocs
 import SkyText
 
 /// 跟工作簿一样，一次已提交的编辑就是一个历史版本。磁盘冲突时继续记历史，等用户处理写回。
 public final class TextAutosave: @unchecked Sendable {
     public struct Conflict: LocalizedError {
         fileprivate let currentBytes: Data?
+        fileprivate var movedLink = false
+        public var mayOverwrite: Bool { !movedLink }
         public var errorDescription: String? {
-            String(localized: "Another app changed this file. Your edits are in Version History.")
+            movedLink
+                ? String(localized: "This link now points to another file. Reopen it or save a separate copy.")
+                : String(localized: "Another app changed this file. Your edits are in Version History.")
         }
     }
 
@@ -30,6 +35,7 @@ public final class TextAutosave: @unchecked Sendable {
 
     public let url: URL
     public let history: WorkbookHistory
+    private let originalTarget: URL
     private let backups: BackupStore
     private weak var presenter: (any NSFilePresenter)?
     private let queue = DispatchQueue(label: "ai.skylu.skyfolio.text-autosave", qos: .userInitiated)
@@ -43,6 +49,7 @@ public final class TextAutosave: @unchecked Sendable {
     public init(url: URL, source: OriginalText, history: WorkbookHistory, backups: BackupStore = BackupStore(),
                 presenter: (any NSFilePresenter)? = nil) {
         self.url = url
+        originalTarget = url.standardizedFileURL.resolvingSymlinksInPath()
         saved = source
         opened = source
         self.history = history
@@ -66,7 +73,7 @@ public final class TextAutosave: @unchecked Sendable {
         queue.sync {
             _ = processPending()
             guard pending.isEmpty else { return lastReceipt }
-            if let change = unwritten, let conflict {
+            if let change = unwritten, let conflict, conflict.mayOverwrite {
                 write(change, expected: conflict.currentBytes, backUp: true)
             } else if let change = unwritten, !(lastReceipt?.error is Conflict) {
                 write(change, expected: saved.bytes, backUp: needsBackup)
@@ -98,9 +105,10 @@ public final class TextAutosave: @unchecked Sendable {
 
     private func write(_ change: Change, expected: Data?, backUp: Bool) {
         do {
-            try Self.write(change.source, to: url, expecting: expected, presenter: presenter, backup: backUp ? backups : nil)
+            let replaced = try Self.write(change.source, to: url, expecting: expected, presenter: presenter,
+                                          backup: backUp ? backups : nil, originalTarget: originalTarget)
             saved = change.source
-            needsBackup = false
+            if replaced { needsBackup = false }
             unwritten = nil
             lastReceipt = Receipt(id: change.id, error: nil)
         } catch {
@@ -108,45 +116,64 @@ public final class TextAutosave: @unchecked Sendable {
         }
     }
 
-    public static func saveNew(_ source: OriginalText, to url: URL) throws {
-        try write(source, to: url, expecting: nil, presenter: nil, backup: nil, followLink: false)
+    public static func saveNew(_ source: OriginalText, to url: URL, history: WorkbookHistory? = nil) throws {
+        if let history {
+            try history.recordText(id: UUID(), title: String(localized: "Saved As"), aiRound: nil,
+                                   source: source, opened: nil, fileName: url.lastPathComponent)
+        }
+        _ = try write(source, to: url, expecting: nil, presenter: nil, backup: nil)
     }
 
     private static func write(_ source: OriginalText, to url: URL, expecting expected: Data?,
-                              presenter: (any NSFilePresenter)?, backup: BackupStore?, followLink: Bool = true) throws {
+                              presenter: (any NSFilePresenter)?, backup: BackupStore?, originalTarget: URL? = nil) throws -> Bool {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let fm = FileManager.default
         let link = (try? fm.destinationOfSymbolicLink(atPath: url.path)) != nil
-        let target = link && followLink ? url.resolvingSymlinksInPath() : url
-        if link && target == url { throw CocoaError(.fileWriteFileExists) }
+        let target = url.standardizedFileURL.resolvingSymlinksInPath()
+        if let originalTarget {
+            guard originalTarget == target else { throw Conflict(currentBytes: nil, movedLink: true) }
+        } else if link {
+            throw CocoaError(.fileWriteFileExists)
+        }
+        if link && target == url.standardizedFileURL { throw CocoaError(.fileWriteFileExists) }
         func read(_ file: URL) throws -> Data? {
-            do { return try Data(contentsOf: file) }
-            catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+            do { return try DocumentBytes.read(file, limit: 8 * 1024 * 1024) }
+            catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) { return nil }
         }
         let coordinator = NSFileCoordinator(filePresenter: presenter)
         var coordination: NSError?
-        var result: Result<Void, Error> = .failure(CocoaError(.fileWriteUnknown))
+        var result: Result<Bool, Error> = .failure(CocoaError(.fileWriteUnknown))
         coordinator.coordinate(writingItemAt: target, options: .forReplacing, error: &coordination) { destination in
             result = Result {
                 let current = try read(destination)
                 guard current == expected else { throw Conflict(currentBytes: current) }
-                guard current != source.bytes else { return }
+                guard current != source.bytes else { return false }
+                #if os(iOS)
+                // Files 可能只授权了这一份文稿。系统在同一卷上提供可原子替换的临时目录。
+                let staging = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                         appropriateFor: destination, create: true)
+                #else
                 let staging = destination.deletingLastPathComponent().appendingPathComponent(".skyfolio-\(UUID())", isDirectory: true)
                 try fm.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                #endif
                 defer { try? fm.removeItem(at: staging) }
                 let temp = staging.appendingPathComponent(destination.lastPathComponent)
                 try source.bytes.write(to: temp)
                 try source.verify(Data(contentsOf: temp))
                 if current != nil { try backup?.backUp(destination) }
                 // 协调区之外的程序未必使用 NSFileCoordinator，替换前尽量晚地再比一次。
+                if let originalTarget, url.standardizedFileURL.resolvingSymlinksInPath() != originalTarget {
+                    throw Conflict(currentBytes: nil, movedLink: true)
+                }
                 let latest = try read(destination)
                 guard latest == expected else { throw Conflict(currentBytes: latest) }
                 if current == nil { try fm.moveItem(at: temp, to: destination) }
                 else { _ = try fm.replaceItemAt(destination, withItemAt: temp) }
+                return true
             }
         }
         if let coordination { throw coordination }
-        try result.get()
+        return try result.get()
     }
 }

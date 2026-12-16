@@ -90,7 +90,11 @@ public struct OriginalText: Sendable {
         default:
             offsets = try gb18030Offsets(range)
         }
-        guard let encoded = replacement.data(using: format.encoding, allowLossyConversion: false),
+        // Foundation 的 GB18030 编码器会吃掉开头的 FEFF，用 ASCII 字节把它和文件标记区分开。
+        let prefix = format.encoding == TextEncodingSniffer.gb18030 && replacement.unicodeScalars.first?.value == 0xFEFF ? "a" : ""
+        guard let data = (prefix + replacement).data(using: format.encoding, allowLossyConversion: false) else { throw Issue.unencodable }
+        let encoded = data.dropFirst(prefix.utf8.count)
+        guard
               let decoded = Self.decode(encoded, format: Format(encoding: format.encoding, hasBOM: false)),
               decoded.utf8.elementsEqual(replacement.utf8) else { throw Issue.unencodable }
         let bomLength = format.bom.count
@@ -134,6 +138,12 @@ public struct OriginalText: Sendable {
         let body = bytes.dropFirst(bom.count)
         // Foundation 读 UTF-8 时会额外吞一个 FEFF，即便已经把真正的 BOM 剥掉了。
         if format.encoding == .utf8 { return String(validating: body, as: UTF8.self) }
+        if format.encoding == .utf16LittleEndian || format.encoding == .utf16BigEndian {
+            guard body.count.isMultiple(of: 2) else { return nil }
+        }
+        if format.encoding == TextEncodingSniffer.gb18030, body.starts(with: [0x84, 0x31, 0x95, 0x33]) {
+            return String(data: Data([0x61]) + body, encoding: format.encoding).map { String($0.dropFirst()) }
+        }
         return String(data: body, encoding: format.encoding)
     }
 }
