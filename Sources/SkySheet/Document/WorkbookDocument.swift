@@ -12,6 +12,7 @@ final class WorkbookDocument: NSDocument {
     nonisolated(unsafe) var loaded: LoadedWorkbook?
     /// 窗口建好以后的编辑状态。保存时从这里拿工作簿。
     nonisolated(unsafe) var session: SheetSession?
+    weak var formulaSupportModel: FormulaSupportModel?
     /// 原包：保存时没改过的部件照抄（设计 7.2 节）。打开的是 csv 时没有。换了原包（存过、重新载入）就重新判断哪些表能插删行列。
     nonisolated(unsafe) var source: XLSXSource? {
         didSet { structureLocks = [:] }
@@ -141,7 +142,9 @@ final class WorkbookDocument: NSDocument {
     }
 
     override func close() {
+        formulaSupportModel?.workbookDidClose()
         session?.commitEditing()
+        session?.formulaIssueCache.invalidate()
         finishAutosave()
         RecoveryCoordinator.shared.forget(self)
         WorkspaceWindowController.shared.detach(self)
