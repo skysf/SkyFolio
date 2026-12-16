@@ -36,7 +36,8 @@
      第一次跑脚本时 Xcode 会试着替 App ID 打开 iCloud；报容器不存在，就在开发者网站建好容器、在 App ID 上选上它。
    - 同意第一次跑 `upload-ios.sh`：它会在开发者账号里生成描述文件，再把测试包传到 App Store Connect（只进 TestFlight，不送审）。
    - 网页上填 App 隐私标签：代码里看不到收集数据，应该选「不收集数据」。
-   - 在 App Store Connect 网页的「商务」里声明「不是交易商」（作者 2026-12-17 定）。账号从来没声明过，所以 SkyPair 在欧盟也没上；整个账号填一次就行。
+   - 欧盟交易商身份（待作者定）：账号从来没声明过，所以 SkyPair 在欧盟也没上。SkyPair 收费，不能选「不是交易商」；
+     要么声明是交易商（地址、电话、邮箱在欧盟商店页公开），要么暂时不上欧盟。整个账号填一次，见 `docs/release.md`。
    - 最后自己点 Submit。
 5. **M7 和 M8 真机验收**。按 [Markdown](docs/testing/m7-markdown.md) 和 [Word](docs/testing/m8-word.md) 的清单，
    用 `Fixtures/Documents/` 的同一组样例在 Mac、iPad、iPhone 打开，核对预览和原文件字节。

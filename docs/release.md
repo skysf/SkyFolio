@@ -61,7 +61,9 @@ Mac 为什么先走商店外：Mac App Store 要求 App Sandbox。AI 按路径�
 - 分类：效率（主）、商务（副）。声明不含第三方内容。除中国大陆外所有地区都卖。
 - 支持邮箱 support@skystudioai.com，写在支持页面和隐私政策上。
 - **欧盟**：开发者账号从来没声明过交易商身份。2026-12-17 用 API 查，SkyPair 在欧盟 27 国都是「没提供交易商身份、不能销售」。
-  作者定声明「不是交易商」，在 App Store Connect 网页的「商务」里填，整个账号一份。填完以后 SkyFolio 才能在欧盟上架，SkyPair 也一样。
+  交易商身份整个账号一份，在 App Store Connect 网页的「商务」里填，填了 SkyFolio 和 SkyPair 才能在欧盟上架。
+  SkyPair 收费，账号在做买卖，所以不能声明「不是交易商」（2026-12-17 作者一度同意这么选，得知 SkyPair 收费后作废）。
+  剩下两条路，待作者定：声明是交易商（苹果核实后，地址、电话、邮箱公开显示在欧盟的商店页上），或者暂时不上欧盟。
 
 2026-12-17 已经用 API 写进 App Store Connect：名字、分类、不含第三方内容、iOS 版本号（1.0 改成 0.9.0）、版权行、审核联系人。
 - **隐私政策和支持页面**放在个人网站 skylu.ai 的 `/projects/skyfolio/` 下（仓库 `skylu_ai_personal_web`），
