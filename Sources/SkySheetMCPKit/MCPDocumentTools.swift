@@ -22,7 +22,7 @@ enum MCPDocumentTools {
                     subsections, from/to for an inclusive block range, or table to get the cells and merges. Every page \
                     has about 20,000 characters. Pass the returned next with the same selection and include options \
                     to continue; for tables pass next_row as start_row. Use a table's block id with from/to to read \
-                    its text if any cells were truncated. Merged coordinates and start_row are zero-based.
+                    its text if any cells were truncated. Markdown includes edit fingerprints. Merged coordinates and start_row are zero-based.
                     """,
                 input: MCPSchema.object([
                     "document": document,
@@ -48,6 +48,27 @@ enum MCPDocumentTools {
                     "case_sensitive": MCPSchema.boolean("Match the query exactly, including case."),
                     "limit": MCPSchema.integer("Maximum matches. Default 100.", minimum: 1, maximum: 100)
                 ], required: ["query"]), readOnly: true)
+        case .editDocument:
+            return MCPToolDefinition(
+                .editDocument, title: "Edit Markdown",
+                description: """
+                    Edits an open Markdown document in one undo step. Read the document first. All edits refer to the \
+                    same pre-edit version. Every expect must be the exact block text or fingerprint from read_document; \
+                    append uses document_fingerprint or the full source. A mismatch or overlapping edit rejects the \
+                    entire call. Text, including line endings, is inserted literally. Save uses local version history \
+                    and never overwrites an external change without the user. Word is read-only.
+                    """,
+                input: MCPSchema.object([
+                    "document": document,
+                    "edits": MCPSchema.array(of: MCPSchema.object([
+                        "op": MCPSchema.string("Operation.", oneOf: ["replace", "insert_after", "delete", "replace_text", "append"]),
+                        "block": MCPSchema.string("Block id from read_document. Omit for append."),
+                        "expect": MCPSchema.string("Exact source text or fingerprint for the target."),
+                        "text": MCPSchema.string("Literal replacement or insertion, with any desired line breaks. Required except for delete."),
+                        "find": MCPSchema.string("Exact text that occurs once in the block. Required for replace_text.")
+                    ], required: ["op", "expect"]),
+                    "One to 100 edits. insert_after inserts after the block's last line ending, or at EOF.", minItems: 1)
+                ], required: ["edits"]), destructive: true)
         default:
             preconditionFailure("\(tool) is not a document tool")
         }

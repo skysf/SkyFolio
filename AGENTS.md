@@ -3,7 +3,7 @@
 所有 AI（Claude、Codex 或别的）共用这一份说明；CLAUDE.md 只有一句话，把这份引进来。
 这一页只放每次都得看的几条和一张文档目录，细节按需去对应的文档里找。要改哪方面，就改那份文档，别把细节写回这里，免得它越来越长。
 
-SkyFolio 是给 AI 用的轻量文件 App，读写 xlsx / csv，只读预览 Markdown 和 Word。Mac、iPhone、iPad 共用读取核心。
+SkyFolio 是给 AI 用的轻量文件 App，读写 xlsx / csv 和 Markdown，只读预览 Word。Mac、iPhone、iPad 共用文档核心。
 Claude Code、Codex 等通过 Mac 的 MCP（`skyfolio`）读表和文档，把计算结果写进新 sheet。原始工作表和只读文档保持原样。
 
 ## 开工前

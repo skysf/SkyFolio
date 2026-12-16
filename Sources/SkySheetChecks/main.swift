@@ -45,6 +45,7 @@ if CommandLine.arguments.contains("--workspace") {
 if CommandLine.arguments.contains("--markdown-writing") {
     markdownChecks()
     markdownWritingChecks()
+    mcpChecks()
     finishChecks()
 }
 

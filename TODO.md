@@ -18,7 +18,6 @@
 1. **Excel 公式兼容性**（作者报告 FUN-004 后续，2026-11-28 确认兼容目标）。
    - PR 3 的动态数组（`FILTER`、`UNIQUE`、`SORT`）和表格结构化引用求值待实现。动手前先写方案，用 Excel 保存的结果对照重算。
    - 以后解析筛选规则，区分手动隐藏和筛选隐藏。当前 `SUBTOTAL` 的 1–11 遇到引用中来源不明的隐藏行时显示 Excel 缓存值。
-2. **M9 Markdown 编辑**。接上 MCP 编辑、撤销与 AI 标记。
 
 ## 二、要作者做的
 
@@ -48,6 +47,10 @@
    - WorkBuddy 开着时点 Connect：显示 Restart Needed；点 Restart WorkBuddy，它正常退出、自己重新打开，然后连上。
    - 第一次连上显示 Trust Needed；在 WorkBuddy 里点信任以后变成已连接，能调 `get_status`。
    - `~/.workbuddy/mcp.json` 里别的条目（比如 skycut）一个字不变；Disconnect 只删 skyfolio 这一项。
+
+8. **M9 Markdown 真机验收**。在 Mac、iPad、iPhone 用同一份测试文稿检查原文、预览、并排、保存与版本历史；
+   检查断网恢复和冲突的另存、覆盖、重新载入、取消。另在 Mac 连接 MCP，验证改动底色、逐步撤销和整轮撤销；
+   在 iCloud Drive 上让 Mac AI 编辑，再由 iPad、iPhone 打开或重新载入同一文件核对结果。
 
 ## 三、作者使用报告里还没做的
 

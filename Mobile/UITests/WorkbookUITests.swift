@@ -36,14 +36,17 @@ final class WorkbookUITests: XCTestCase {
 
     @MainActor func testPrepareFileUsingSystemProvider() {
         let app = XCUIApplication()
+        defer { app.terminate() }
         let file = browseToLocalFiles(in: app)
+        let copy = generatedFile(in: app)
+        // Files 可能在上一次等待超时后才把副本登记好。重跑先找它，免得再复制出一份。
+        guard !copy.waitForExistence(timeout: 5) else { return }
         // 经过系统提供方创建一个文稿，让 Files 自己分配和登记文件标识。
         file.press(forDuration: 1.2)
         let duplicate = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Duplicate")).firstMatch
         XCTAssertTrue(duplicate.wait(for: \.isHittable, toEqual: true, timeout: 20), app.debugDescription)
         duplicate.tap()
-        XCTAssertTrue(generatedFile(in: app).wait(for: \.isHittable, toEqual: true, timeout: 30), app.debugDescription)
-        app.terminate()
+        XCTAssertTrue(copy.wait(for: \.isHittable, toEqual: true, timeout: 30), app.debugDescription)
     }
 
     @MainActor func testSelectExternalWorkbookFromFiles() {

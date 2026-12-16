@@ -39,7 +39,7 @@ extension AIDocumentTools {
     }
 
     static func readPage(_ arguments: AIToolArguments, model: DocumentModel, range: Range<Int>,
-                         includes: Set<DocumentAnnotation.Kind>) throws -> Page {
+                         includes: Set<DocumentAnnotation.Kind>, rawBlock: (DocumentBlock) -> String?) throws -> Page {
         // 批注和脚注也跟正文一起分页，否则一条很长的批注仍能挤满对话。
         let annotations = model.annotations.filter { annotation in
             includes.contains(annotation.kind) && (annotation.anchors.isEmpty ? range == model.blocks.indices
@@ -64,7 +64,8 @@ extension AIDocumentTools {
             let annotation = block == nil ? annotations[index - range.count] : nil
             let id = block?.id ?? annotation!.id
             if remaining <= 160 { page.next = "\(id):0"; break }
-            let text = block?.markdown ?? annotation!.text
+            let raw = block.flatMap(rawBlock)
+            let text = raw ?? block?.markdown ?? annotation!.text
             let scalars = text.unicodeScalars
             guard let start = scalars.index(scalars.startIndex, offsetBy: offset, limitedBy: scalars.endIndex) else {
                 throw AIToolError("The next cursor is past the end of that block.")
@@ -75,6 +76,7 @@ extension AIDocumentTools {
                 "id": .string(id), "text": .string(excerpt), "offset": .number(Double(offset))
             ]
             if let block {
+                if let raw { item["fingerprint"] = .string(AIMarkdownTools.fingerprint(raw)) }
                 item["kind"] = .string(block.kind.rawValue)
                 if let lines = block.lines {
                     item["line"] = .number(Double(lines.lowerBound))
