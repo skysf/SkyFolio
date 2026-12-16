@@ -81,7 +81,7 @@ struct Evaluator {
 
     private func call(_ name: String, _ arguments: [FormulaNode]) -> CellValue {
         guard let spec = FunctionLibrary.spec(named: name) else { return .error(.name) }
-        guard spec.arguments.contains(arguments.count) else { return .error(.value) }
+        guard spec.argumentCountIssue(arguments.count) == nil else { return .error(.value) }
         let values = FunctionArguments(values: arguments.map(evaluate), evaluator: self)
         do throws(CellError) {
             return try spec.evaluate(values)

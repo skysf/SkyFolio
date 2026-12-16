@@ -23,7 +23,7 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skyfolio-mcp ─�
    目录里有每个工具名；每个工具说明也 ≤ 2,048。选项词表（数字格式预设）在 `MCPVocabulary` 抄一份，自检和
    `FormatPreset.allCases` 对账。都钉在 `Sources/SkySheetChecks/MCPChecks.swift`。
 4. **工具自己的失败是工具结果**（`isError: true` + 一句英文），不是协议错误。只有没有这个工具 / 方法、解析不了才回 JSON-RPC 错误。
-5. **只读的和改东西的分开**（`readOnlyHint`）：get_status、describe_sheet、read_range、query、evaluate、export_sheet、show、describe_document、read_document、find_in_document、list_workspace 只读。
+5. **只读的和改东西的分开**（`readOnlyHint`）：get_status、describe_sheet、read_range、query、evaluate、list_functions、check_formulas、export_sheet、show、describe_document、read_document、find_in_document、list_workspace 只读。
 
 ## 二、通道
 
@@ -96,6 +96,13 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skyfolio-mcp ─�
    限定只能在已登记项目文件夹内新建 `.xlsx`（首张表为 AI 表，方便立即写入）或 `.md`，绝不覆盖已有文件，拒绝路径穿越与符号链接逃逸。
    `manage_workspace` 需要用户在设置或 AI Connections 面板显式开启 L3：支持 `create_project`、`rename_project`、`unlink_project`（不动硬盘文件）
    与 `delete_file`（仅限已登记项目内部文件/子目录，绝不删项目根目录；删除前必须弹窗获用户同意并移入系统废纸篓，60 秒无响应或无头模式自动拒绝）。
+
+17. **公式写入前预检**：`list_functions` 不需要打开工作簿，目录和求值器共用 Core 的函数分组。
+    `check_formulas` 静态检查已有公式，默认查整本，也可指定 `sheet`。它不求值，不查除零、找不到匹配值等一般运行时错误。
+    数组公式和模拟运算表按主格报告。原文字段不加等号，无法展开的共享跟随者、没有单格原文的模拟运算表保留空串，
+    原因里给出主格或受限范围。结果按表序、行列排序。每页最多 100 项，MCP 工具结果编码后最多 32 KiB。
+    文字字段过长时给 UTF-8 前缀并附同名的 `*_truncated: true`。用 `next_offset` 和原工作簿、表名接下一页。
+    同一会话和工作簿版本复用最近三个查询范围的诊断结果，改动或关闭工作簿时清除，改动后从头查询。
 
 ## 四、连接 AI 客户端（设置 ⌘, 的「AI」一节）
 

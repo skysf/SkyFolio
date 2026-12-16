@@ -12,7 +12,9 @@ func mcpChecks() {
         let limit = 2_048   // Claude Code 只读这么多（按 UTF-16 数，同它的 JavaScript 长度），超了静默截掉
         check(instructions.utf16.count <= limit, "instructions fit in \(limit) characters (\(instructions.utf16.count))")
         let opening = String(instructions.prefix(512))
-        for name in ["get_status", "describe_sheet", "add_sheet", "write_cells"] {
+        let firstParagraph = instructions.components(separatedBy: "\n\n")[0]
+        check(firstParagraph.utf16.count <= 512 && firstParagraph.hasSuffix("."), "the opening fits in one complete paragraph")
+        for name in ["get_status", "describe_sheet", "add_sheet", "write_cells", "list_functions", "check_formulas"] {
             check(opening.contains(name), "the first 512 characters already name \(name)")
         }
         for tool in MCPToolName.allCases {
@@ -97,7 +99,8 @@ func mcpChecks() {
         let tools = reply(messages, id: 2)?["result"]?["tools"]?.arrayValue ?? []
         checkEqual(tools.compactMap { $0["name"]?.stringValue }, MCPToolName.allCases.map(\.rawValue), "tools/list order")
         let readOnly = tools.filter { $0["annotations"]?["readOnlyHint"]?.boolValue == true }.compactMap { $0["name"]?.stringValue }
-        checkEqual(readOnly, ["get_status", "describe_sheet", "read_range", "query", "evaluate", "export_sheet", "show",
+        checkEqual(readOnly, ["get_status", "describe_sheet", "read_range", "query", "evaluate", "list_functions", "check_formulas",
+                              "export_sheet", "show",
                               "describe_document", "read_document", "find_in_document", "list_workspace"],
                    "read-only tools are marked")
         checkEqual(reply(messages, id: "abc")?["result"]?["content"]?.arrayValue?.first?["text"]?.stringValue,

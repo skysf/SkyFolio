@@ -11,11 +11,11 @@ import Foundation
 
 public enum MCPInstructions {
     public static let text = """
-    SkyFolio opens spreadsheets and read-only documents on the user's Mac. For spreadsheets: \
-    get_status (open workbooks, sheets, the user's selection) or open_file; describe_sheet to learn the layout; \
-    read_range, query (SQL) or evaluate to get numbers; put results in a new sheet with add_sheet and write_cells; \
-    show to point the user at them. For Markdown and Word, use describe_document, read_document and find_in_document. \
-    Use list_workspace to browse projects and recents, and create_file for new project files.
+    SkyFolio opens spreadsheets and read-only documents on the user's Mac. Start with get_status or open_file. \
+    Use describe_sheet to find data, then read_range, query or evaluate. Write results to a new AI sheet with \
+    add_sheet and write_cells. Use show to point to a result. For Word and Markdown, use describe_document and \
+    read_document. Use list_functions to see which functions are available and check_formulas before editing a \
+    workbook. Use list_workspace to browse projects and create_file to add project files.
 
     Rules:
     - Original sheets are read-only. Results go in new sheets (add_sheet). To change original data, add_sheet \
@@ -36,6 +36,7 @@ public enum MCPInstructions {
     - Workspace: list_workspace, create_file, manage_workspace
     - Workbooks: get_status, open_file, save_copy
     - Read: describe_sheet, read_range, query, evaluate, export_sheet
+    - Formula support: list_functions, check_formulas (workbook or sheet preflight)
     - Write (AI sheets only): add_sheet, write_cells, format_cells, edit_rows_columns, edit_sheet, undo
     - Documents: describe_document, read_document, find_in_document
     - Point the user: show

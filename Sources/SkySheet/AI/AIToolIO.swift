@@ -94,7 +94,7 @@ struct AIToolArguments {
 }
 
 /// 一个工具的结果。
-struct AIToolResult {
+struct AIToolResult: Sendable {
     var payload: JSONValue
     var isError = false
     /// 工作簿被改了（算进这一轮的改动数）。
@@ -129,17 +129,18 @@ enum AIFormat {
 
     /// "B2"、"A1:C3"、"Loan!A1:C3" 这样的区域，也可以是整列 "C:E"、整行 "3:5"。带了 sheet 名就把它也拆出来。
     static func range(_ text: String) throws -> (sheet: String?, range: CellRange) {
-        var body = text.trimmingCharacters(in: .whitespaces)
+        var body = text
         var sheet: String?
         if let bang = body.lastIndex(of: "!") {
             var name = String(body[..<bang])
-            if name.hasPrefix("'"), name.hasSuffix("'"), name.count >= 2 {
-                name = String(name.dropFirst().dropLast()).replacingOccurrences(of: "''", with: "'")
+            let quoted = name.trimmingCharacters(in: .whitespaces)
+            if quoted.hasPrefix("'"), quoted.hasSuffix("'"), quoted.count >= 2 {
+                name = String(quoted.dropFirst().dropLast()).replacingOccurrences(of: "''", with: "'")
             }
             sheet = name
             body = String(body[body.index(after: bang)...])
         }
-        guard let range = CellRange.parse(body) else {
+        guard let range = CellRange.parse(body.trimmingCharacters(in: .whitespaces)) else {
             throw AIToolError("\(text) is not a cell or range like B2, A1:C10, C:E or 3:5.")
         }
         return (sheet, range)

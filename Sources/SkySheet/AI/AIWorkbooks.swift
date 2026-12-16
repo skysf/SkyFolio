@@ -18,8 +18,12 @@ struct AIContext {
     var label: String { AIWorkbooks.label(document) }
 
     func sheetIndex(_ name: String) throws -> Int {
-        if let index = workbook.sheetIndex(named: name.trimmingCharacters(in: .whitespaces)) { return index }
-        let names = workbook.sheets.map(\.name).joined(separator: ", ")
+        let book = workbook
+        // 文件里可能同时有 Data 和「 Data 」，预检、读取、写入都要先认原名。
+        if let index = book.sheetIndex(named: name) ?? book.sheetIndex(named: name.trimmingCharacters(in: .whitespaces)) {
+            return index
+        }
+        let names = book.sheets.map(\.name).joined(separator: ", ")
         throw AIToolError("\(label) has no sheet named \(name). Its sheets: \(names).")
     }
 
