@@ -58,6 +58,8 @@ enum MainMenu {
         ]))
         main.addItem(submenu(String(localized: "Format"), formatItems()))
         main.addItem(submenu(String(localized: "Sheet"), [
+            item(String(localized: "Formula Support…"), #selector(AppDelegate.showFormulaSupport(_:))),
+            .separator(),
             item(String(localized: "Rename Sheet…"), #selector(SpreadsheetView.renameSheet(_:))),
             item(String(localized: "Duplicate Sheet"), #selector(SpreadsheetView.duplicateSheet(_:))),
             .separator(),

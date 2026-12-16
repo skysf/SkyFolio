@@ -99,6 +99,27 @@ enum MCPReadTools {
                     "workbook": MCPSchema.workbook,
                 ], required: ["formula"]),
                 readOnly: true)
+        case .listFunctions:
+            return MCPToolDefinition(
+                .listFunctions, title: "List supported Excel functions",
+                description: "Lists the functions registered in this version of SkyFolio, alphabetically and by category. Works without an open workbook.",
+                readOnly: true)
+        case .checkFormulas:
+            return MCPToolDefinition(
+                .checkFormulas, title: "Check formula compatibility",
+                description: """
+                    Statically checks existing formulas for unsupported features and editing restrictions before writing. \
+                    It does not evaluate formulas or report ordinary runtime errors. \
+                    Omit sheet to check every sheet in the current workbook. Returns sheet, cell, formula (original \
+                    text without =, empty if unavailable) and reason. A data table or array is reported at its formula \
+                    cell. Results follow workbook and cell order, up to 100 issues and a 32 KiB tool result per page. \
+                    A field with a true fieldname_truncated flag contains a prefix. Pass next_offset as offset with \
+                    the same workbook and sheet to continue. Restart after changing the workbook.
+                    """,
+                input: MCPSchema.object([
+                    "workbook": MCPSchema.workbook, "sheet": MCPSchema.sheet,
+                    "offset": MCPSchema.integer("Issues to skip. Defaults to zero.", minimum: 0),
+                ]), readOnly: true)
         case .exportSheet:
             return MCPToolDefinition(
                 .exportSheet, title: "Export sheet as CSV",
