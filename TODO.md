@@ -31,10 +31,8 @@
    - 打开大表（比如 `m5-performance.md` 里造的 `data-100k.xlsx`）：速度和 0.3.4 差不多。PR #17 让读文件多了命名空间判断，没测过读大表的耗时。
 3. **日常用一周**，看有没有卡壳。这是 M5 的验收。
 4. **上 App Store 之前要作者做的**（见第六节「App Store 和真机」，流程见 `docs/release.md`）：
-   - 分发证书和描述文件不用手动建了：`scripts/signing/upload-ios.sh` 和 SkyPair 一样用 Xcode 自动签名，用的是云端管理的分发证书（2026-12-17）。
-   - iCloud 容器 `iCloud.ai.skylu.skyfolio`：2026-12-17 用 API 查，App ID 只开了内购，没开 iCloud；容器建没建 API 查不到。
-     第一次跑脚本时 Xcode 会试着替 App ID 打开 iCloud；报容器不存在，就在开发者网站建好容器、在 App ID 上选上它。
-   - 同意第一次跑 `upload-ios.sh`：它会在开发者账号里生成描述文件，再把测试包传到 App Store Connect（只进 TestFlight，不送审）。
+   - 证书、描述文件、iCloud 都不用作者管了：2026-12-17 第一次上传时 Xcode 自动签名全办好了（见 `docs/release.md`）。
+   - 在 iPhone、iPad 上装 TestFlight，装 0.9.0 测试版做真机验收（下面第六节「iPhone、iPad 真机验收」）。
    - 网页上填 App 隐私标签：代码里看不到收集数据，应该选「不收集数据」。
    - 最后自己点 Submit。
 5. **M7 和 M8 真机验收**。按 [Markdown](docs/testing/m7-markdown.md) 和 [Word](docs/testing/m8-word.md) 的清单，
@@ -174,6 +172,12 @@ PR #17（2026-11-16、17）修读文件、保存、恢复时留下的。都是�
   - Excel、Numbers、腾讯文档打开我们存的文件，见第二节；
   - MS-OI29500 对 `f` 元素的说明没查到。共享区域里夹着自己写了公式的格子，依据的是 ECMA-376 第 1 部分 18.3.1.40。
 
+### iPhone、iPad（2026-12-17 拍商店截图时发现）
+
+- **首页的筛选里有 "Slides"**，可 App 打不开幻灯片（只有一句「以后会支持」的提示）。审核员可能说宣传了没有的功能；送审前考虑先藏起来。
+- **iPhone 的 Markdown 预览里，任务清单的复选框和文字分成两行**（`- [x] …`）。
+- **iPad 刚切到并排模式时，右边预览要等一会儿才出来**，第一下是空白。
+
 ### 界面和编辑
 
 - **含未支持语法的公式跟随删表、改名**。含结构化引用等切不了词的公式仍按原文保留，来源表改名或被同名新表取代后，里面的旧表名可能失效。
@@ -210,15 +214,15 @@ PR #17（2026-11-16、17）修读文件、保存、恢复时留下的。都是�
 发布渠道（作者 2026-11-26 定）：iPhone、iPad 上 App Store；Mac 先在商店外发 Developer ID 签名、公证过的 DMG（PR #26 已做好），等沙盒改造完也上 App Store。
 2026-12-17 作者补充：先免费；Mac 以后最好也上商店。证书、凭据、版本号和上传流程见 `docs/release.md`。
 
-- **第一次实跑 `upload-ios.sh`**（2026-12-17 写好。只在本机验过不签名的 Release 编译，签名和上传都还没跑过）：
-  要作者先同意（见第二节第 4 条）。传一个测试包，在 TestFlight 里装到作者的 iPhone、iPad 上，顺便做下面的真机验收。
 - **商店资料还没填的**（只做英文）。名字、分类、版权行、审核联系人、版本号 0.9.0 已经在 2026-12-17 填好。用 `asc.mjs` 填，改之前告诉作者：
   - 副标题（打算写现在能开的格式，比如 `Spreadsheets, Markdown & Word`）、简介、关键词、审核备注、年龄分级问卷；
   - 价格（免费）、销售地区（不选中国大陆和欧盟 27 国）；
-  - iPhone 6.9 寸和 iPad 13 寸的截图（用 `Fixtures/` 的演示数据在模拟器里拍，先给作者看）；
+  - iPhone 6.9 寸和 iPad 13 寸的截图：2026-12-17 已经用虚构的咖啡店数据在模拟器里拍好一套，等作者挑。
+    首页那两张露出了 "Slides" 筛选（见第四节「iPhone、iPad」），修好之前别用；
   - 隐私政策网址、支持网址（等下面的网页上线）。
-- **隐私政策和支持页面**：放到个人网站仓库 `skylu_ai_personal_web` 的 `/projects/skyfolio/`（作者 2026-12-17 定放这个仓库，路径见 `docs/release.md`）。
-  那个仓库的 AGENTS.md 规定 SkyFolio 的文案只写已经发布的功能，不提 iPhone、iPad；上架时一起改。
+- **官网、支持页面、隐私政策**：个人网站仓库 `skylu_ai_personal_web` 的 PR #42，三个网址 `/projects/skyfolio/`、`/support/`、`/privacy/`，
+  用 SkyFolio 自己的配色（作者 2026-12-17 定：先放个人网站，做大了再买独立域名）。等作者看过再合并，合并即上线。
+  iPhone、iPad 那节标着 "Coming soon"，上架后换成 App Store 按钮。
 - **Mac 版和 iCloud 容器**（读代码看出来的，没实测）：商店外的 Developer ID 版没有 iCloud entitlement，
   `WorkspaceStore.detectICloudLocation` 只能直接找 `~/Library/Mobile Documents/iCloud~ai~skylu~skyfolio`。这个目录要等移动端在同一个账号下
   建过才有；没有时退回 iCloud Drive 根目录下的 `SkyFolio` 文件夹，iPhone、iPad 的 SkyFolio 容器里看不到那里。第二节第 6 条验过才算数。
