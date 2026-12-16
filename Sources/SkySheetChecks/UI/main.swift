@@ -26,7 +26,7 @@ Task { @MainActor in
         case "locale": sizeLocaleChecks()
         case "ai": lockedFormulaRoundChecks(); aiSessionChecks(); lockedFormulaAIChecks(); saveCopyReplaceChecks()
             await formulaSupportUIChecks()
-        case "reader": await readerChecks()
+        case "reader": await readerChecks(); await markdownEditorChecks()
         case "workspace": await workspaceUIChecks()
         case "drawing":
             mergedPaneBorderChecks()

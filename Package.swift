@@ -17,7 +17,7 @@ let package = Package(
         // Mac 文档和 iPhone / iPad 共用的文件、公式与显示规则。移动端只链接这个产品。
         .library(name: "SkyFolioWorkbook", targets: ["SkySheetCore", "SkySheetFiles", "SkySheetDisplay"]),
         .library(name: "SkyFolioTheme", targets: ["SkyFolioTheme"]),
-        .library(name: "SkyFolioDocuments", targets: ["SkyDocs", "SkyMarkdown", "SkyWord", "SkyDocumentPreview"]),
+        .library(name: "SkyFolioDocuments", targets: ["SkyDocs", "SkyMarkdown", "SkyWord", "SkyDocumentPreview", "SkyText"]),
         .executable(name: "SkySheet", targets: ["SkySheet"]),
         // AI 客户端启动的 MCP 小程序，打包进 SkyFolio.app/Contents/Helpers/。
         .executable(name: "skyfolio-mcp", targets: ["SkySheetMCP"]),

@@ -174,6 +174,41 @@ final class ReaderUITests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), original)
     }
 
+    @MainActor func testMarkdownSourceEditsAndReopens() throws {
+        continueAfterFailure = false
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).md")
+        let bom = Data([0xEF, 0xBB, 0xBF])
+        try (bom + Data("# Draft\r\n".utf8)).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let app = XCUIApplication()
+        app.open(url)
+        let edit = app.buttons["edit-markdown"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 25), app.debugDescription)
+        edit.tap()
+        let source = app.textViews["markdown-source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 10))
+        source.tap()
+        source.typeText("Q")
+        XCTAssertTrue((source.value as? String ?? "").contains("Q"))
+        app.buttons["close-document"].tap()
+        XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 12))
+        let deadline = Date().addingTimeInterval(10)
+        var saved = try Data(contentsOf: url)
+        while !saved.contains(0x51), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            saved = try Data(contentsOf: url)
+        }
+        XCTAssertTrue(saved.starts(with: bom))
+        XCTAssertTrue(saved.contains(0x51))
+        XCTAssertNotNil(saved.range(of: Data("\r\n".utf8)))
+        app.open(url)
+        XCTAssertTrue(edit.waitForExistence(timeout: 25))
+        edit.tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 10))
+        XCTAssertTrue((source.value as? String ?? "").contains("Q"))
+        app.buttons["close-document"].tap()
+    }
+
     @MainActor func testOpenWordFixtures() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
