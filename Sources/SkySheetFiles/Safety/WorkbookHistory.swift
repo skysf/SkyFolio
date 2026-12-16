@@ -51,6 +51,18 @@ public struct WorkbookHistory: Sendable {
         try LoadedWorkbook(data: loadBytes(version), url: URL(fileURLWithPath: version.fileName))
     }
 
+    /// 只有当前磁盘字节与历史相符才沿用编码。没有 BOM 的 GB18030 内容可能也能解成 UTF-8。
+    public func latestText(matching bytes: Data) throws -> OriginalText? {
+        let hash = Self.digest(bytes)
+        for manifest in try manifests() {
+            let entry = try JSONDecoder().decode(Version.self, from: Data(contentsOf: manifest))
+            if let format = entry.textFormat, entry.diskDigest == hash {
+                return try OriginalText(bytes, format: format)
+            }
+        }
+        return nil
+    }
+
     public func loadText(_ version: Version) throws -> OriginalText {
         let bytes = try loadBytes(version)
         if let format = version.textFormat { return try OriginalText(bytes, format: format) }
@@ -113,7 +125,7 @@ public struct WorkbookHistory: Sendable {
                 if let opened {
                     let hash = Self.digest(opened)
                     let previous = try existing.first.map { try JSONDecoder().decode(Version.self, from: Data(contentsOf: $0)) }
-                    if previous?.diskDigest != hash {
+                    if previous?.diskDigest != hash || previous?.textFormat != openedFormat {
                         try append(UUID(), String(localized: "Opened Version"), nil, opened, openedName, hash, openedFormat)
                     }
                 }
