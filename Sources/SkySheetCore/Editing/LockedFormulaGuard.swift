@@ -37,6 +37,35 @@ extension Sheet {
         }
         return first
     }
+
+    /// 写入守卫和只读预检必须认同一批成员：组的外框里也可能夹着别的公式。
+    var lockedSharedFormulaRanges: [CellAddress: CellRange] {
+        var ranges: [CellAddress: CellRange] = [:]
+        /// 共享公式组（si）→ 记录还对得上的格子（主格、跟随者）；哪几组有算不出来的跟随者；各组主格的 `ref`。
+        var members: [String: [CellAddress]] = [:]
+        var unknown: Set<String> = []
+        var refs: [String: CellRange] = [:]
+        for (address, record) in storedFormulas {
+            guard let shared = record.shared, record.describes(cells[address]) else { continue }
+            members[shared.group, default: []].append(address)
+            if shared.unknown { unknown.insert(shared.group) }
+            if !shared.follower, let ref = record.attributes["ref"].flatMap({ CellRange(a1: $0) }) { refs[shared.group] = ref }
+        }
+        // 最后一次复查的收尾：主格、跟随者整组锁住（以前只锁主格，跟随者能单独改）。
+        for group in unknown {
+            let cells = members[group] ?? []
+            let range = refs[group] ?? Self.enclosing(cells)
+            for address in cells { ranges[address] = range }
+        }
+        return ranges
+    }
+
+    /// 几格围成的最小区域：文件里没有主格的共享公式组，用它说是哪一片。
+    private static func enclosing(_ cells: [CellAddress]) -> CellRange {
+        let rows = cells.map { $0.row }, columns = cells.map { $0.column }
+        return CellRange(CellAddress(row: rows.min() ?? 0, column: columns.min() ?? 0),
+                         CellAddress(row: rows.max() ?? 0, column: columns.max() ?? 0))
+    }
 }
 
 extension Workbook {
@@ -54,10 +83,6 @@ extension Workbook {
 
     private static func lockedChange(from old: Sheet, to new: Sheet) -> LockedFormulaChange? {
         var locked: [(cell: CellAddress, reason: LockedFormulaChange.Reason)] = []
-        /// 共享公式组（si）→ 记录还对得上的格子（主格、跟随者）；哪几组有算不出来的跟随者；各组主格的 `ref`。
-        var members: [String: [CellAddress]] = [:]
-        var unknown: Set<String> = []
-        var refs: [String: CellRange] = [:]
         for (address, record) in old.storedFormulas {
             if let range = record.dataTableRange(at: address) {
                 var cells: [CellAddress] = [address]
@@ -65,16 +90,9 @@ extension Workbook {
                 cells += new.cells.entries(in: range).map { $0.address }
                 locked += cells.map { (cell: $0, reason: LockedFormulaChange.Reason.dataTable(range)) }
             }
-            guard let shared = record.shared, record.describes(old.cells[address]) else { continue }
-            members[shared.group, default: []].append(address)
-            if shared.unknown { unknown.insert(shared.group) }
-            if !shared.follower, let ref = record.attributes["ref"].flatMap({ CellRange(a1: $0) }) { refs[shared.group] = ref }
         }
-        // 最后一次复查的收尾：主格、跟随者整组锁住（以前只锁主格，跟随者能单独改）。
-        for group in unknown {
-            let cells = members[group] ?? []
-            let range = refs[group] ?? enclosing(cells)
-            locked += cells.map { (cell: $0, reason: LockedFormulaChange.Reason.sharedFormula(range)) }
+        for (address, range) in old.lockedSharedFormulaRanges {
+            locked.append((cell: address, reason: .sharedFormula(range)))
         }
         func rank(_ reason: LockedFormulaChange.Reason) -> Int {
             if case .dataTable = reason { return 0 }
@@ -90,13 +108,6 @@ extension Workbook {
     /// 没碰到的格子在改之前、改之后是同一份（重算在拒绝之后），值和状态不会对不上。
     private static func untouched(_ lhs: Cell?, _ rhs: Cell?) -> Bool {
         (lhs?.value ?? .empty) == (rhs?.value ?? .empty) && lhs?.formula == rhs?.formula
-    }
-
-    /// 几格围成的最小区域：文件里没有主格的共享公式组，用它说是哪一片。
-    private static func enclosing(_ cells: [CellAddress]) -> CellRange {
-        let rows = cells.map { $0.row }, columns = cells.map { $0.column }
-        return CellRange(CellAddress(row: rows.min() ?? 0, column: columns.min() ?? 0),
-                         CellAddress(row: rows.max() ?? 0, column: columns.max() ?? 0))
     }
 
     /// 改之前、改之后一格的内容一样不一样（作废记录用；锁住的格子比得更严，见 untouched）：有公式的比原文和数组区域

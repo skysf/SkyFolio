@@ -16,7 +16,7 @@ final class SheetSession {
     /// 全是新的，这一比就是把整本走一遍（2026-11-14 实测，一万行的还款表每次编辑多 10 毫秒上下，表越大越多）。改成记一个
     /// 版本号：换一本加一，读工作簿的就是在看版本号。换上去的都是真变了的（apply 先比过），通知不会多也不会少。
     @ObservationIgnored private var storedWorkbook: Workbook
-    private var workbookVersion = 0
+    private(set) var workbookVersion = 0
 
     var workbook: Workbook {
         get {
@@ -26,6 +26,7 @@ final class SheetSession {
         set {
             storedWorkbook = newValue
             workbookVersion += 1
+            formulaIssueCache.invalidate()
         }
     }
 
@@ -57,6 +58,7 @@ final class SheetSession {
     @ObservationIgnored var focusGrid: (@MainActor () -> Void)?
     /// 上一次重算排好的计划：公式没变的编辑接着用（RecalcCache，2026-11-14）。读文件时那一次重算排的也交过来。
     @ObservationIgnored let recalcCache: RecalcCache
+    @ObservationIgnored let formulaIssueCache = AIFormulaIssueCache()
 
     init(workbook: Workbook, recalcCache: RecalcCache = RecalcCache()) {
         storedWorkbook = workbook

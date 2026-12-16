@@ -74,6 +74,8 @@ final class AIToolRouter {
         case .describeSheet: return try AIReadTools.describe(arguments)
         case .readRange: return try AIReadTools.read(arguments)
         case .query: return try AIReadTools.query(arguments)
+        case .listFunctions: return AIFormulaTools.list()
+        case .checkFormulas: return try await AIFormulaTools.check(arguments)
         case .evaluate: return try AIReadTools.evaluate(arguments)
         case .exportSheet: return try AIReadTools.export(arguments)
         case .describeDocument: return try await AIDocumentTools.describe(arguments)

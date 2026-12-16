@@ -7,7 +7,7 @@ enum LogicalFunctions {
         FunctionSpec("OR", 1...FunctionSpec.many, any),
         FunctionSpec("NOT", 1...1, not),
         FunctionSpec("IFERROR", 2...2, ifError),
-        FunctionSpec("IFS", 2...FunctionSpec.many, ifs),
+        FunctionSpec("IFS", 2...FunctionSpec.many, ifs, pairedAfter: 0),
     ]
 
     /// IF(条件, [真], [假])。参数写了但空着算 0；「假」干脆没写时返回 FALSE。和 Excel 一样。
@@ -38,7 +38,6 @@ enum LogicalFunctions {
 
     /// IFS(条件1, 值1, 条件2, 值2, …)：第一个成立的条件对应的值；都不成立是 #N/A。
     private static func ifs(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
-        guard arguments.count % 2 == 0 else { throw CellError.value }
         for index in stride(from: 0, to: arguments.count, by: 2) {
             if try Coercion.bool(arguments.scalar(index)) { return arguments.scalar(index + 1) }
         }
