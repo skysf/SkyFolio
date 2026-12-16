@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import SkyText
 import SkyZip
 
 /// 每次提交一个条目。工作簿中没改过的 ZIP 部件共用磁盘内容，历史放在应用自己的目录里。
@@ -13,6 +14,7 @@ public struct WorkbookHistory: Sendable {
         fileprivate let digest: String
         fileprivate let parts: [String]
         fileprivate let diskDigest: String?
+        public let textFormat: OriginalText.Format?
     }
 
     private let folder: URL
@@ -46,6 +48,16 @@ public struct WorkbookHistory: Sendable {
     }
 
     public func load(_ version: Version) throws -> LoadedWorkbook {
+        try LoadedWorkbook(data: loadBytes(version), url: URL(fileURLWithPath: version.fileName))
+    }
+
+    public func loadText(_ version: Version) throws -> OriginalText {
+        let bytes = try loadBytes(version)
+        if let format = version.textFormat { return try OriginalText(bytes, format: format) }
+        return try OriginalText(bytes)
+    }
+
+    private func loadBytes(_ version: Version) throws -> Data {
         var data = Data()
         for hash in version.parts {
             let bytes = try Data(contentsOf: parts.appendingPathComponent(hash))
@@ -53,12 +65,25 @@ public struct WorkbookHistory: Sendable {
             data.append(bytes)
         }
         guard Self.digest(data) == version.digest else { throw CocoaError(.fileReadCorruptFile) }
-        return try LoadedWorkbook(data: data, url: URL(fileURLWithPath: version.fileName))
+        return data
     }
 
     /// 第一次编辑时也记下打开时的版本。已打开的版本正好是上次落盘的那一步，就接着它写。
     /// 同一步重试沿用 UUID；多个窗口或进程写到同一份历史时，在目录级协调区里分配顺序。
     func record(id: UUID, title: String, aiRound: UUID?, xlsx: Data, diskBytes: Data?, opened: Data?, fileName: String) throws {
+        try record(id: id, title: title, aiRound: aiRound, bytes: xlsx, diskBytes: diskBytes,
+                   opened: opened, openedName: fileName, versionName: "Version.xlsx")
+    }
+
+    func recordText(id: UUID, title: String, aiRound: UUID?, source: OriginalText, opened: OriginalText?, fileName: String) throws {
+        try record(id: id, title: title, aiRound: aiRound, bytes: source.bytes, diskBytes: source.bytes,
+                   opened: opened?.bytes, openedName: fileName, versionName: "Version.md",
+                   textFormat: source.format, openedFormat: opened?.format)
+    }
+
+    private func record(id: UUID, title: String, aiRound: UUID?, bytes: Data, diskBytes: Data?, opened: Data?,
+                        openedName: String, versionName: String, textFormat: OriginalText.Format? = nil,
+                        openedFormat: OriginalText.Format? = nil) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: parts, withIntermediateDirectories: true)
         var coordination: NSError?
@@ -68,7 +93,8 @@ public struct WorkbookHistory: Sendable {
                 let existing = try manifests()
                 if existing.contains(where: { $0.lastPathComponent.hasSuffix(id.uuidString + ".json") }) { return }
                 var number = existing.first.flatMap { Int($0.lastPathComponent.prefix(16)) } ?? 0
-                func append(_ id: UUID, _ title: String, _ round: UUID?, _ bytes: Data, _ name: String, _ diskHash: String?) throws {
+                func append(_ id: UUID, _ title: String, _ round: UUID?, _ bytes: Data, _ name: String,
+                            _ diskHash: String?, _ format: OriginalText.Format?) throws {
                     let ranges = name.lowercased().hasSuffix(".xlsx")
                         ? try ZipArchive(data: bytes).storageRanges : [0..<bytes.count]
                     let hashes = try ranges.map { range in
@@ -79,7 +105,7 @@ public struct WorkbookHistory: Sendable {
                         return hash
                     }
                     let item = Version(id: id, date: Date(), title: title, aiRound: round, fileName: name,
-                                       digest: Self.digest(bytes), parts: hashes, diskDigest: diskHash)
+                                       digest: Self.digest(bytes), parts: hashes, diskDigest: diskHash, textFormat: format)
                     number += 1
                     let name = String(format: "%016lld-", Int64(number)) + id.uuidString + ".json"
                     try JSONEncoder().encode(item).write(to: folder.appendingPathComponent(name), options: .atomic)
@@ -88,10 +114,10 @@ public struct WorkbookHistory: Sendable {
                     let hash = Self.digest(opened)
                     let previous = try existing.first.map { try JSONDecoder().decode(Version.self, from: Data(contentsOf: $0)) }
                     if previous?.diskDigest != hash {
-                        try append(UUID(), String(localized: "Opened Version"), nil, opened, fileName, hash)
+                        try append(UUID(), String(localized: "Opened Version"), nil, opened, openedName, hash, openedFormat)
                     }
                 }
-                try append(id, title, aiRound, xlsx, "Version.xlsx", diskBytes.map(Self.digest))
+                try append(id, title, aiRound, bytes, versionName, diskBytes.map(Self.digest), textFormat)
             }
         }
         if let coordination { throw coordination }

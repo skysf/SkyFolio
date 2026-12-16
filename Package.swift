@@ -47,7 +47,7 @@ let package = Package(
         .executableTarget(
             name: "SkySheet",
             dependencies: ["SkySheetCore", "SkySheetFiles", "SkySheetDisplay", "SkySheetMCPKit", "SkyZip", "SkyFolioTheme",
-                           "SkyDocs", "SkyMarkdown", "SkyWord", "SkyDocumentPreview"],
+                           "SkyDocs", "SkyMarkdown", "SkyWord", "SkyDocumentPreview", "SkyText"],
             path: uiChecks ? "Sources" : "Sources/SkySheet",
             exclude: uiChecks ? ["SkySheet/App/main.swift", "SkySheetCore", "SkySheetFiles", "SkySheetDisplay", "SkySheetMCPKit",
                                  "SkyZip", "SkyOPC", "SkySheetMCP", "SkyFolioTheme", "SkyText", "SkyDocs",
@@ -60,7 +60,7 @@ let package = Package(
         .executableTarget(
             name: "SkySheetChecks",
             dependencies: ["SkyZip", "SkyOPC", "SkySheetCore", "SkySheetFiles", "SkySheetDisplay", "SkySheetMCPKit",
-                           "SkyDocs", "SkyMarkdown", "SkyWord"],
+                           "SkyDocs", "SkyMarkdown", "SkyWord", "SkyText"],
             // AppKit 自检使用另一个入口；主自检不需要 AppKit。
             exclude: ["UI"]
         ),
