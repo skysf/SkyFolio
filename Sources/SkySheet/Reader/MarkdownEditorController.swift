@@ -28,11 +28,15 @@ final class MarkdownEditorController: NSViewController, NSTextViewDelegate {
     private let edit = NSButton(title: String(localized: "Edit"), target: nil, action: nil)
     private let saveIssue = NSButton(title: String(localized: "Resolve Save Issue…"), target: nil, action: nil)
     private let status = NSTextField(labelWithString: "")
+    private let aiStatus = NSTextField(labelWithString: "")
+    private let undoAI = NSButton(title: String(localized: "Undo This Round"), target: nil, action: nil)
+    private let aiBanner = NSStackView()
     private let textStack = NSTextStorage()
     private var content: MarkdownDocumentContent?
     private var lines = MarkdownLineIndex("")
     private var synchronizingScroll = false
     private var assigning = false
+    private var hasSourceMarks = false
     private var proposed: [(NSRange, String)]?
     private(set) var editError: String?
 
@@ -84,6 +88,14 @@ final class MarkdownEditorController: NSViewController, NSTextViewDelegate {
         saveIssue.action = #selector(resolveSave(_:))
         saveIssue.isHidden = true
         status.isHidden = true
+        undoAI.target = self
+        undoAI.action = #selector(undoRound(_:))
+        aiBanner.orientation = .horizontal
+        aiBanner.spacing = 10
+        aiBanner.edgeInsets = NSEdgeInsets(top: 4, left: 12, bottom: 4, right: 12)
+        aiBanner.addArrangedSubview(aiStatus)
+        aiBanner.addArrangedSubview(undoAI)
+        aiBanner.isHidden = true
         status.lineBreakMode = .byTruncatingTail
         status.textColor = .secondaryLabelColor
 
@@ -93,12 +105,12 @@ final class MarkdownEditorController: NSViewController, NSTextViewDelegate {
         toolbar.edgeInsets = NSEdgeInsets(top: 7, left: 12, bottom: 7, right: 12)
         let divider = NSBox()
         divider.boxType = .separator
-        let root = NSStackView(views: [toolbar, divider, split])
+        let root = NSStackView(views: [toolbar, divider, aiBanner, split])
         root.orientation = .vertical
         root.alignment = .leading
         root.spacing = 0
         toolbar.setContentHuggingPriority(.required, for: .vertical)
-        for child in [toolbar as NSView, divider, split] {
+        for child in [toolbar as NSView, divider, aiBanner, split] {
             child.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
         }
         view = root
@@ -143,12 +155,51 @@ final class MarkdownEditorController: NSViewController, NSTextViewDelegate {
         if let content { preview.load(content, from: url, preservingBlock: anchor) }
         else { preview.showUnavailable(from: url) }
         preview.markRead(document?.readBlocks ?? [])
+        markAI(document?.aiMarks ?? [])
     }
 
     func showSaveIssue(_ error: (any Error)?) {
         status.stringValue = error?.localizedDescription ?? ""
         status.isHidden = error == nil
         saveIssue.isHidden = error == nil
+    }
+
+    @objc private func undoRound(_ sender: Any?) { document?.undoAIFromBanner() }
+
+    func showAIBanner(_ message: String?, canUndo: Bool = true) {
+        aiStatus.stringValue = message ?? ""
+        aiBanner.isHidden = message == nil
+        undoAI.isEnabled = canUndo
+    }
+
+    @discardableResult
+    func markAI(_ ranges: [NSRange]) -> Set<String> {
+        let layout = textView.layoutManager
+        let whole = NSRange(location: 0, length: textStack.length)
+        if hasSourceMarks, whole.length > 0 { layout?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: whole) }
+        hasSourceMarks = !ranges.isEmpty
+        for range in ranges where range.length > 0 && NSMaxRange(range) <= whole.length {
+            layout?.addTemporaryAttribute(.backgroundColor, value: NSColor.systemPurple.withAlphaComponent(0.16),
+                                          forCharacterRange: range)
+        }
+        let ids = Set(content?.model.blocks.compactMap { block -> String? in
+            guard let lines = block.lines, let range = self.lines.range(of: lines, includingEnding: true),
+                  ranges.contains(where: { NSIntersectionRange(range, $0).length > 0 }) else { return nil }
+            return block.id
+        } ?? [])
+        preview.markChanged(ids)
+        return ids
+    }
+
+    func sourcePosition() -> MarkdownPreview.Position? {
+        guard mode == .source || (mode == .split && view.window?.firstResponder === textView) else { return nil }
+        let range = textView.selectedRange()
+        let selection = range.length > 0 && NSMaxRange(range) <= textStack.length ? textStack.mutableString.substring(with: range) : ""
+        let selected = content?.model.blocks.filter { block in
+            guard let line = block.lines, let blockRange = lines.range(of: line) else { return false }
+            return NSIntersectionRange(range, blockRange).length > 0
+        }.prefix(40).map(\.id) ?? []
+        return MarkdownPreview.Position(block: visibleSourceBlock(), selectedBlocks: selected, selectedText: String(selection.prefix(200)))
     }
 
     func show(_ id: String) {
@@ -217,14 +268,16 @@ final class MarkdownEditorController: NSViewController, NSTextViewDelegate {
                     if (try? source.replace(range, with: replacement)) == nil { break }
                 }
             }
-            if edits == nil || !source.text.utf8.elementsEqual(textView.string.utf8) {
+            let exact = edits != nil && source.text.utf8.elementsEqual(textView.string.utf8)
+            if !exact {
                 source = previous
                 try source.replace(change.old, with: (textView.string as NSString).substring(with: change.new))
             }
             guard source.bytes.count <= MarkdownReader.byteLimit else { throw DocumentReadError.tooLarge }
             editError = nil
             status.isHidden = saveIssue.isHidden
-            document.replaceSource(source, title: String(localized: "Edit Markdown"), fromEditor: true)
+            let ranges = exact ? edits?.map { MarkdownSourceChange(old: $0.0, newLength: $0.1.utf16.count) } : nil
+            document.replaceSource(source, title: String(localized: "Edit Markdown"), fromEditor: true, ranges: ranges)
             MarkdownSyntax.highlight(textView, changed: change.new)
         } catch {
             if let text = document.source?.text { updateSource(text) }

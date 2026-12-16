@@ -1,6 +1,8 @@
 import AppKit
 import SkyDocs
 import SkySheetMCPKit
+import SkyMarkdown
+import SkyText
 
 @MainActor
 enum AIDocumentTools {
@@ -25,7 +27,7 @@ enum AIDocumentTools {
 
     static func makeCurrent(_ document: ReadOnlyDocument) { lastUsed = document }
 
-    private static func resolve(_ arguments: AIToolArguments) throws -> ReadOnlyDocument {
+    static func resolve(_ arguments: AIToolArguments) throws -> ReadOnlyDocument {
         let documents = open
         guard !documents.isEmpty else { throw AIToolError("No document is open. Use open_file with a path the user provided.") }
         if let name = try arguments.string("document"), !name.isEmpty {
@@ -48,11 +50,14 @@ enum AIDocumentTools {
 
     static func clearReadMarks() {
         for document in open where !document.readBlocks.isEmpty { document.readBlocks = [] }
+        AIMarkdownTools.advanceRound()
     }
 
     static func summary(_ document: ReadOnlyDocument, current: Bool, withPosition: Bool = true) async -> [String: JSONValue] {
-        let position = withPosition ? await document.markdownPreview?.position() : nil
-        let model = document.snapshot?.model
+        let markdown = document as? MarkdownDocument
+        let model = try? currentModel(document)
+        let sourcePosition = withPosition ? markdown?.editor?.sourcePosition() : nil
+        let position = withPosition && sourcePosition == nil ? await document.markdownPreview?.position() : sourcePosition
         let selection: JSONValue
         if let position, !position.selectedText.isEmpty {
             selection = [
@@ -67,8 +72,9 @@ enum AIDocumentTools {
             "path": document.fileURL.map { .string($0.path) } ?? .null,
             "kind": .string(document.kind.rawValue),
             "current": .bool(current),
-            "editable": false,
-            "unsaved_changes": false,
+            "editable": .bool(markdown != nil),
+            "unsaved_changes": .bool(markdown?.isDocumentEdited ?? false),
+            "save_error": markdown?.saveErrorDescription.map(JSONValue.string) ?? .null,
             "title": .string(model?.title ?? label(document)),
             "blocks": .number(Double(model?.blocks.count ?? 0)),
             "tables": .number(Double(model?.blocks.count(where: { $0.table != nil }) ?? 0)),
@@ -84,7 +90,7 @@ enum AIDocumentTools {
         let document = try resolve(arguments)
         makeCurrent(document)
         var result = await summary(document, current: true)
-        guard let model = document.snapshot?.model else { return .ok(.object(result)) }
+        let model = try currentModel(document)
         var tables: [JSONValue] = [], headings: [JSONValue] = []
         var parents: [(id: String, level: Int)] = []
         for block in model.blocks {
@@ -121,8 +127,15 @@ enum AIDocumentTools {
 
     static func read(_ arguments: AIToolArguments) throws -> AIToolResult {
         let document = try resolve(arguments)
-        guard let model = document.snapshot?.model else { throw AIToolError("This document is still opening.") }
+        let model = try currentModel(document)
+        let source = (document as? MarkdownDocument)?.source
+        let index = source.map { MarkdownLineIndex($0.text) }
+        func rawBlock(_ block: DocumentBlock) -> String? {
+            guard let source, let index, let range = AIMarkdownTools.editableRange(block, index: index) else { return nil }
+            return try? source.substring(in: range)
+        }
         var result: [String: JSONValue] = ["document": .string(label(document))]
+        if let source { result["document_fingerprint"] = .string(AIMarkdownTools.fingerprint(source.text)) }
         let includes = try arguments.stringArray("include") ?? []
         guard let kinds = try? Set(includes.map({ name in
             guard let kind = DocumentAnnotation.Kind(rawValue: name) else { throw AIToolError(name) }
@@ -135,11 +148,12 @@ enum AIDocumentTools {
                 throw AIToolError("Pass a table id from describe_document without a section, block range or next cursor.")
             }
             try readTable(table, id: model.blocks[index].id, arguments: arguments, result: &result)
+            if let text = rawBlock(model.blocks[index]) { result["fingerprint"] = .string(AIMarkdownTools.fingerprint(text)) }
             mark([model.blocks[index].id], in: document)
         } else {
             guard !arguments.has("start_row") else { throw AIToolError("start_row requires a table id.") }
             let range = try blockRange(arguments, model: model)
-            let page = try readPage(arguments, model: model, range: range, includes: kinds)
+            let page = try readPage(arguments, model: model, range: range, includes: kinds, rawBlock: rawBlock)
             result["blocks"] = .array(page.items)
             result["annotations"] = .array(page.annotations)
             result["next"] = page.next.map(JSONValue.string) ?? .null
@@ -159,7 +173,7 @@ enum AIDocumentTools {
         var matches: [JSONValue] = []
         var notices: [JSONValue] = []
         for document in documents {
-            guard let model = document.snapshot?.model else { continue }
+            guard let model = try? currentModel(document) else { continue }
             var ids: Set<String> = []
             func search(_ text: String, id: String) {
                 var offset = text.startIndex
@@ -196,12 +210,16 @@ enum AIDocumentTools {
     static func show(_ arguments: AIToolArguments) throws -> AIToolResult {
         let document = try resolve(arguments)
         let requested = try arguments.string("block")?.lowercased()
-        if let requested, let model = document.snapshot?.model {
+        if let requested {
+            let model = try currentModel(document)
             guard model.index(of: requested) != nil || model.annotations.contains(where: { $0.id == requested }) else {
                 throw AIToolError("No block \(requested) in this document. Use describe_document or read_document.")
             }
         }
-        if let requested { document.markdownPreview?.show(requested) }
+        if let requested {
+            if let markdown = document as? MarkdownDocument, let editor = markdown.editor { editor.show(requested) }
+            else { document.markdownPreview?.show(requested) }
+        }
         if !WorkspaceWindowController.shared.focusTab(for: document) {
             document.windowControllers.first?.window?.orderFrontRegardless()
         }
@@ -215,7 +233,16 @@ enum AIDocumentTools {
         return .ok(.object(result))
     }
 
-    private static func addReloadNotice(_ document: ReadOnlyDocument, to result: inout [String: JSONValue]) {
+    private static func currentModel(_ document: ReadOnlyDocument) throws -> DocumentModel {
+        if let markdown = document as? MarkdownDocument {
+            do { return try markdown.currentContent().model }
+            catch { throw AIToolError("The current Markdown cannot be parsed. Open Source in SkyFolio.") }
+        }
+        guard let model = document.snapshot?.model else { throw AIToolError("This document is still opening.") }
+        return model
+    }
+
+    static func addReloadNotice(_ document: ReadOnlyDocument, to result: inout [String: JSONValue]) {
         if let date = document.reloadedAt, date != document.reportedReload {
             document.reportedReload = date
             result["notice"] = "This file was reloaded; block ids may have changed. Call describe_document again."
