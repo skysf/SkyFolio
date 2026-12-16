@@ -499,7 +499,7 @@ struct DocumentLibrary: View {
         Group {
             switch document.content {
             case .markdown(let content):
-                MarkdownWebView(content: content, access: document.access, open: { targetURL in
+                MobileMarkdownEditor(document: content, open: { targetURL in
                     // 打开已登记外部项目内的 Markdown 相对链接时，先核验目标仍在同一项目内并延续目录安全作用域。
                     var inheritedScope: URL?
                     var inheritedProjectID: UUID?
@@ -513,8 +513,7 @@ struct DocumentLibrary: View {
                         inheritedScope = fallback
                     }
                     open(targetURL, projectID: inheritedProjectID, parentScope: inheritedScope)
-                })
-                .accessibilityIdentifier("markdown-preview")
+                }, close: { self.document = nil; refresh() })
             case .word:
                 WordSystemPreview(access: document.access).accessibilityIdentifier("word-preview")
             }
@@ -523,8 +522,10 @@ struct DocumentLibrary: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button(String(localized: "Close")) { self.document = nil; refresh() }
-                    .accessibilityIdentifier("close-document")
+                if case .word = document.content {
+                    Button(String(localized: "Close")) { self.document = nil; refresh() }
+                        .accessibilityIdentifier("close-document")
+                }
             }
         }
     }
@@ -1024,7 +1025,7 @@ private struct MobileNewProjectSheet: View {
 
 private struct MobileDocument: Sendable {
     enum Content: Sendable {
-        case markdown(MarkdownDocumentContent)
+        case markdown(MobileMarkdown)
         case word
     }
 
@@ -1033,35 +1034,16 @@ private struct MobileDocument: Sendable {
     let projectID: UUID?
 
     static func open(_ access: DocumentFileAccess, kind: DocumentKind, projectID: UUID? = nil) async throws -> MobileDocument {
+        if kind == .markdown {
+            let content = try await MobileMarkdown.open(access)
+            return MobileDocument(access: access, content: .markdown(content), projectID: projectID)
+        }
         try await Task.detached(priority: .userInitiated) {
-            let content: Content
-            if kind == .word {
-                let bytes = try access.read { try DocumentBytes.read($0, limit: DocxReader.byteLimit) }
-                _ = try DocxReader.read(bytes)
-                content = .word
-            } else {
-                let bytes = try access.read { try DocumentBytes.read($0, limit: MarkdownReader.byteLimit) }
-                content = .markdown(try MarkdownReader.read(bytes))
-            }
-            return MobileDocument(access: access, content: content, projectID: projectID)
+            let bytes = try access.read { try DocumentBytes.read($0, limit: DocxReader.byteLimit) }
+            _ = try DocxReader.read(bytes)
         }.value
+        return MobileDocument(access: access, content: .word, projectID: projectID)
     }
-}
-
-private struct MarkdownWebView: UIViewRepresentable {
-    let content: MarkdownDocumentContent
-    let access: DocumentFileAccess
-    let open: (URL) -> Void
-
-    func makeCoordinator() -> MarkdownPreview { MarkdownPreview(openDocument: open) }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let preview = context.coordinator
-        preview.load(content, from: access.url)
-        return preview.view
-    }
-
-    func updateUIView(_ view: WKWebView, context: Context) {}
 }
 
 private struct WordSystemPreview: UIViewControllerRepresentable {

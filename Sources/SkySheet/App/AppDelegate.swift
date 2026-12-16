@@ -112,3 +112,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 }
+
+extension AppDelegate {
+    @objc func setMarkdownView(_ sender: NSMenuItem) {
+        let document = WorkspaceWindowController.shared.activeDocument ?? NSDocumentController.shared.currentDocument
+        guard let editor = (document as? MarkdownDocument)?.editor,
+              let mode = MarkdownEditorController.Mode(rawValue: sender.tag) else { return }
+        editor.setMode(mode)
+    }
+}

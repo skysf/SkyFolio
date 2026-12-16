@@ -58,7 +58,8 @@ func readerChecks() async {
         checkEqual(marked, ["t1"], "show selects the rendered block")
         for selector in [#selector(NSDocument.save(_:)), #selector(NSDocument.saveAs(_:)), #selector(NSDocument.revertToSaved(_:))] {
             let item = NSMenuItem(title: "", action: selector, keyEquivalent: "")
-            check(!document.validateUserInterfaceItem(item), "read-only menu item \(selector)")
+            checkEqual(document.validateUserInterfaceItem(item), selector != #selector(NSDocument.revertToSaved(_:)),
+                       "Markdown save item \(selector)")
         }
         _ = await tool(.writeCells, ["document": .string(url.path)], error: true)
         checkEqual(try Data(contentsOf: url), original, "open, read, search, show and refused write leave the original intact")
