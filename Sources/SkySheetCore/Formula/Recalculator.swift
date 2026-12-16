@@ -113,7 +113,8 @@ public enum Recalculator {
     public static func recalculate(_ workbook: inout Workbook, options: RecalcOptions = RecalcOptions()) -> RecalcReport {
         let plan = options.cache?.plan(for: workbook) ?? RecalcPlan(layout: FormulaLayout(workbook), workbook: workbook)
         let today = options.today ?? CivilDate.today()
-        let state = RecalcState(workbook: workbook, todaySerial: DateSerial.serial(from: today, system: workbook.dateSystem))
+        let state = RecalcState(workbook: workbook, todaySerial: DateSerial.serial(from: today, system: workbook.dateSystem),
+                                plan: plan)
 
         for location in plan.unsupported.keys {
             let formula = workbook.sheets[location.sheet].cells[location.address]?.formula
@@ -127,14 +128,18 @@ public enum Recalculator {
             let context = RecalcContext(state: state, currentSheet: location.sheet, currentCell: location.address)
             let evaluator = Evaluator(context: context)
             let result = evaluator.scalar(evaluator.evaluate(node))
-            // =A1 引用一个空格子显示 0，和 Excel 一样。
-            state.values[location] = result == .empty ? .number(0) : result
+            if state.deferred[location] != nil {
+                state.values[location] = workbook.sheets[location.sheet].cells[location.address]?.formula?.cachedValue ?? .error(.name)
+            } else {
+                // =A1 引用一个空格子显示 0，和 Excel 一样。
+                state.values[location] = result == .empty ? .number(0) : result
+            }
         }
 
         var report = RecalcReport()
         for (location, value) in state.values {
             guard var cell = workbook.sheets[location.sheet].cells[location.address], var formula = cell.formula else { continue }
-            if let reason = plan.unsupported[location] {
+            if let reason = state.deferred[location] {
                 formula.status = .notRecalculated(reason)
                 report.notRecalculated[location] = reason
             } else {
@@ -155,13 +160,21 @@ public enum Recalculator {
 final class RecalcState {
     let workbook: Workbook
     let todaySerial: Int
+    let readsStoredResults: Bool
     var values: [FormulaLocation: CellValue] = [:]
+    /// 计划已知和求值时发现的未重算公式。外面再套 IFERROR 也不能盖掉整个格子的原缓存。
+    var deferred: [FormulaLocation: String]
+    lazy var subtotalReferences = SubtotalReferences(workbook: workbook)
+    var hiddenRowsInFilterSheets: [Int: [Int]] = [:]
     /// 每张 sheet 用到的范围：一次重算里只算一次（查找函数裁整列引用时要用）。
     var usedRanges: [Int: CellRange?] = [:]
 
-    init(workbook: Workbook, todaySerial: Int) {
+    init(workbook: Workbook, todaySerial: Int, plan: RecalcPlan? = nil) {
         self.workbook = workbook
         self.todaySerial = todaySerial
+        readsStoredResults = plan == nil
+        deferred = plan?.unsupported ?? [:]
+        if let plan { subtotalReferences = plan.subtotalReferences }
     }
 }
 
@@ -179,19 +192,67 @@ struct RecalcContext: EvaluationContext {
     }
 
     func value(sheet: Int, at address: CellAddress) -> CellValue {
-        if let computed = state.values[FormulaLocation(sheet: sheet, address: address)] { return computed }
+        let location = FormulaLocation(sheet: sheet, address: address)
+        if let computed = state.values[location], state.deferred[location] == nil { return computed }
         guard state.workbook.sheets.indices.contains(sheet) else { return .error(.ref) }
-        return state.workbook.sheets[sheet].cells[address]?.value ?? .empty
+        guard let cell = state.workbook.sheets[sheet].cells[address] else { return .empty }
+        return read(cell, at: location)
     }
 
-    func entries(in area: Area) -> [(address: CellAddress, value: CellValue)] {
+    func entries(in area: Area, filter: AreaEntryFilter) -> [(address: CellAddress, value: CellValue)] {
         guard state.workbook.sheets.indices.contains(area.sheet) else { return [] }
-        return state.workbook.sheets[area.sheet].cells.entries(in: area.range).compactMap { address, cell in
-            let value = cell.formula == nil
-                ? cell.value
-                : state.values[FormulaLocation(sheet: area.sheet, address: address)] ?? cell.value
+        let sheet = state.workbook.sheets[area.sheet]
+        return sheet.cells.entries(in: area.range).compactMap { address, cell in
+            let location = FormulaLocation(sheet: area.sheet, address: address)
+            if case .subtotal(let ignoreHiddenRows) = filter {
+                if ignoreHiddenRows, sheet.isHidden(.rows, address.row) { return nil }
+                if cell.formula != nil, state.subtotalReferences.nested.contains(location) { return nil }
+            }
+            let value = read(cell, at: location)
             return value == .empty ? nil : (address, value)
         }
+    }
+
+    private func read(_ cell: Cell, at location: FormulaLocation) -> CellValue {
+        guard let formula = cell.formula else { return cell.value }
+        if state.deferred[location] != nil || (state.readsStoredResults && formula.status.wasNotRecalculated) {
+            if let cache = formula.cachedValue, cache != .empty { return cache }
+            let sheet = state.workbook.sheets[location.sheet].name
+            markDeferred("Referenced formula in \(FormulaRewriter.quotedSheetName(sheet))!\(location.address.a1) could not be recalculated and has no cached value")
+            return .error(.name)
+        }
+        return state.values[location] ?? cell.value
+    }
+
+    func validateSubtotal(in area: Area, ignoreHiddenRows: Bool) throws(CellError) {
+        guard state.workbook.sheets.indices.contains(area.sheet) else { throw CellError.ref }
+        let sheet = state.workbook.sheets[area.sheet]
+        let reason: String
+        if !ignoreHiddenRows, sheet.mayHaveAutoFilter, containsHiddenRows(in: area, sheet: sheet) {
+            reason = "SUBTOTAL cannot distinguish filtered rows from manually hidden rows"
+        } else if state.subtotalReferences.uncertain[area.sheet]?.contains(where: { address in
+            area.range.contains(address) && !(ignoreHiddenRows && sheet.isHidden(.rows, address.row))
+        }) == true {
+            reason = "SUBTOTAL cannot determine whether a referenced formula contains a nested subtotal"
+        } else {
+            return
+        }
+        markDeferred(reason)
+        throw CellError.name
+    }
+
+    private func markDeferred(_ reason: String) {
+        let location = FormulaLocation(sheet: currentSheet, address: currentCell)
+        if state.deferred[location] == nil { state.deferred[location] = reason }
+    }
+
+    private func containsHiddenRows(in area: Area, sheet: Sheet) -> Bool {
+        if state.hiddenRowsInFilterSheets[area.sheet] == nil {
+            state.hiddenRowsInFilterSheets[area.sheet] = sheet.rowFormats.keys.filter { sheet.isHidden(.rows, $0) }.sorted()
+        }
+        let rows = state.hiddenRowsInFilterSheets[area.sheet] ?? []
+        let first = rows.lowerBound(of: area.range.start.row)
+        return first < rows.count && rows[first] <= area.range.end.row
     }
 
     func usedRange(sheet: Int) -> CellRange? {
@@ -200,5 +261,12 @@ struct RecalcContext: EvaluationContext {
         let range = state.workbook.sheets[sheet].cells.usedRange
         state.usedRanges[sheet] = .some(range)
         return range
+    }
+}
+
+private extension FormulaStatus {
+    var wasNotRecalculated: Bool {
+        if case .notRecalculated = self { return true }
+        return false
     }
 }

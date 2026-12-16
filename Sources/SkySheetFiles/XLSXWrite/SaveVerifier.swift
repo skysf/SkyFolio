@@ -82,6 +82,9 @@ public enum SaveVerifier {
                 } else {
                     attributes = FormulaElements.plainAttributes(formula)
                 }
+                if image.formula != nil {
+                    image.value = FormulaElements.cachedValueForWrite(formula, displayedValue: cell.value)
+                }
             }
             guard image != Cell() else { return }
             expected[address] = CellImage(image, formulaAttributes: attributes)

@@ -2,23 +2,40 @@ import Foundation
 
 /// 函数拿到的参数。取参和类型转换统一在这里做一次，不在每个函数里各写一遍（设计 5.2 节）。
 /// 转不了的抛出 `CellError`，就是格子里要显示的那个错误。
-struct FunctionArguments {
-    let values: [EvalValue]
+final class FunctionArguments {
+    private let nodes: [FormulaNode]
     let evaluator: Evaluator
+    private var evaluated: [EvalValue?]
+
+    init(nodes: [FormulaNode], evaluator: Evaluator) {
+        self.nodes = nodes
+        self.evaluator = evaluator
+        evaluated = Array(repeating: nil, count: nodes.count)
+    }
 
     var context: any EvaluationContext { evaluator.context }
-    var count: Int { values.count }
+    var count: Int { nodes.count }
+
+    // 用到才算，取形状和取值也共用同一次结果，免得嵌套公式反复重算。
+    subscript(index: Int) -> EvalValue {
+        if let value = evaluated[index] { return value }
+        let value = evaluator.evaluate(nodes[index])
+        evaluated[index] = value
+        return value
+    }
+
+    var values: some Sequence<EvalValue> { nodes.indices.lazy.map { self[$0] } }
 
     /// 没写，或者写了但空着（PMT(r, n, pv, , 1) 的第 4 个）。
     func isOmitted(_ index: Int) -> Bool {
-        guard index < values.count else { return true }
-        if case .missing = values[index] { return true }
+        guard index < count else { return true }
+        if case .missing = nodes[index] { return true }
         return false
     }
 
     /// 当一个值用：区域按隐式交集取一格。
     func scalar(_ index: Int) -> CellValue {
-        index < values.count ? evaluator.scalar(values[index]) : .empty
+        index < count ? evaluator.scalar(self[index]) : .empty
     }
 
     func number(_ index: Int) throws(CellError) -> Decimal {
@@ -56,14 +73,15 @@ struct FunctionArguments {
     }
 
     func area(_ index: Int) -> Area? {
-        guard index < values.count, case .area(let area) = values[index] else { return nil }
+        guard index < count, case .area(let area) = self[index] else { return nil }
         return area
     }
 
     /// 参数当二维表取出来：区域，或者单个值（1×1）。
     /// 整列、整行引用（A:A）裁掉「用到的范围」以外的尾部，左上角不动，位置照样对得上。
     func grid(_ index: Int) throws(CellError) -> Grid {
-        guard let area = area(index) else { return Grid(single: try errorChecked(scalar(index))) }
+        let value = self[index]
+        guard case .area(let area) = value else { return Grid(single: try errorChecked(evaluator.scalar(value))) }
         var range = area.range
         if let used = context.usedRange(sheet: area.sheet) {
             let bottom = min(range.end.row, max(used.end.row, range.start.row))
