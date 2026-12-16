@@ -158,6 +158,7 @@ B 是给 TextEdit 自己的 docx 往返用的：`textutil` 生成的 docx（全�
 ### 4.3 编辑器
 
 - **NSTextView 编原文**（AppKit）。撤销重做、中文输入法、查找替换（自带的查找条）都现成；纯文本模式，粘贴进来的一律是纯文字。
+- **iPhone、iPad** 也能打开和手动编辑 Markdown，编辑视图用原生 UIKit。原文、版本历史和保存保护三端共用。AI 在 Mac 上编辑，三端通过同一份 iCloud Drive 文稿看到写回后的内容。
 - **着色照 CotEditor 的做法**：颜色写在 NSLayoutManager 的临时属性上，正文一个字都不改，也不进撤销。规则用正则（CotEditor 的 Markdown
   规则是 32 条、约 5 KB），配一个正则高亮器；只拿 Apache-2.0 的代码，**它的图片素材是 CC BY-NC-ND 4.0，不能拿**。这些代码和它的设置、
   主题模型缠在一起，要拆开。用 NSLayoutManager 就是 TextKit 1，Markdown 文件一般不大，够用。打字时只重新着色改到的那几行。

@@ -4,6 +4,7 @@ import SkyDocs
 import SkyDocumentPreview
 import SkyMarkdown
 import SkySheetFiles
+import SkyText
 import SkyWord
 
 /// AppKit 管打开与窗口。文档内容、外部变更和 MCP 都从同一份已读快照取值。
@@ -12,15 +13,16 @@ class ReadOnlyDocument: NSDocument {
         let bytes: Data
         let model: DocumentModel
         let markdown: MarkdownDocumentContent?
+        var source: OriginalText? = nil
     }
 
     // NSDocument 默认同步读；打开以后，快照只在主线程上换。
-    nonisolated(unsafe) private(set) var snapshot: Snapshot?
+    nonisolated(unsafe) var snapshot: Snapshot?
     private var reloadTask: Task<Void, Never>?
-    private(set) var reloadedAt: Date?
+    var reloadedAt: Date?
     private(set) var reloadError: String?
     var reportedReload: Date?
-    private(set) var markdownPreview: MarkdownPreview?
+    var markdownPreview: MarkdownPreview?
     private(set) var wordPreview: QLPreviewView?
     var readBlocks: Set<String> = [] { didSet { markdownPreview?.markRead(readBlocks) } }
     var kind: DocumentKind { .markdown }
@@ -29,8 +31,9 @@ class ReadOnlyDocument: NSDocument {
 
     nonisolated func load(_ url: URL) throws -> Snapshot {
         let bytes = try DocumentBytes.read(url, limit: MarkdownReader.byteLimit)
-        let content = try MarkdownReader.read(bytes)
-        return Snapshot(bytes: bytes, model: content.model, markdown: content)
+        guard let source = (try? WorkbookHistory(file: url).latestText(matching: bytes)) ?? (try? OriginalText(bytes)) else { throw DocumentReadError.unreadableText }
+        let content = try? MarkdownReader.read(source)
+        return Snapshot(bytes: bytes, model: content?.model ?? DocumentModel(blocks: []), markdown: content, source: source)
     }
 
     override func read(from url: URL, ofType typeName: String) throws {
@@ -72,6 +75,10 @@ class ReadOnlyDocument: NSDocument {
         } else {
             controller.view = NSTextField(labelWithString: String(localized: "The system preview is unavailable."))
         }
+        host(controller)
+    }
+
+    func host(_ controller: NSViewController) {
         if WorkspaceWindowController.usesUnifiedWindow {
             WorkspaceWindowController.shared.host(self, viewController: controller)
         } else {
@@ -97,6 +104,7 @@ class ReadOnlyDocument: NSDocument {
             reloadTask?.cancel()
             markdownPreview?.relocate(to: newURL)
             wordPreview?.previewItem = newURL as NSURL
+            self.didRelocate(to: newURL)
             WorkspaceWindowController.shared.refreshTab(for: self)
         }
     }
@@ -111,8 +119,16 @@ class ReadOnlyDocument: NSDocument {
         Task { @MainActor [weak self] in self?.scheduleReload() }
     }
 
-    private func scheduleReload() {
-        guard let url = fileURL, isPresented else { return }
+    var reloadBaseline: Data? { snapshot?.bytes }
+    var canReload: Bool { true }
+    func didRelocate(to url: URL) {}
+    func didReload(_ snapshot: Snapshot, from url: URL) {
+        if let markdown = snapshot.markdown { markdownPreview?.load(markdown, from: url) }
+        wordPreview?.refreshPreviewItem()
+    }
+
+    func scheduleReload() {
+        guard let url = fileURL, isPresented, canReload else { return }
         reloadTask?.cancel()
         reloadTask = Task { @MainActor [weak self] in
             do { try await self?.reload(from: url) }
@@ -122,7 +138,7 @@ class ReadOnlyDocument: NSDocument {
     }
 
     func reload(from url: URL, backups: BackupStore = BackupStore()) async throws {
-        guard let previous = snapshot else { return }
+        guard canReload, let previous = reloadBaseline else { return }
         // 文件协调、解析和备份放在后台。只有与这个窗口仍匹配的结果才替换快照。
         let job = Task.detached(priority: .utility) { [weak self] () throws -> Snapshot in
             guard let self else { throw CancellationError() }
@@ -135,24 +151,20 @@ class ReadOnlyDocument: NSDocument {
             if let failure { throw failure }
             let updated = try read.get()
             try Task.checkCancellation()
-            if previous.bytes != updated.bytes { try backups.backUp(previous.bytes, of: url) }
+            if previous != updated.bytes { try backups.backUp(previous, of: url) }
             return updated
         }
         let updated = try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
         try Task.checkCancellation()
-        guard fileURL?.standardizedFileURL == url.standardizedFileURL, snapshot?.bytes == previous.bytes else { return }
+        guard canReload, fileURL?.standardizedFileURL == url.standardizedFileURL, reloadBaseline == previous else { return }
         reloadError = nil
-        guard previous.bytes != updated.bytes else { return }
+        guard previous != updated.bytes else { return }
         snapshot = updated
         reloadedAt = Date()
         readBlocks = []
-        if let markdown = updated.markdown { markdownPreview?.load(markdown, from: url) }
-        wordPreview?.refreshPreviewItem()
+        didReload(updated, from: url)
     }
 }
-
-@objc(MarkdownDocument)
-final class MarkdownDocument: ReadOnlyDocument {}
 
 @objc(WordDocument)
 final class WordDocument: ReadOnlyDocument {

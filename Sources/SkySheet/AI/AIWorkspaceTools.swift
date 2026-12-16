@@ -433,9 +433,11 @@ enum AIWorkspaceTools {
         try ensureSameTarget(postApproval, as: initial)
         let affected = affectedOpenDocuments(under: postApproval.targetURL)
         let affectedWorkbooks = affected.compactMap { $0 as? WorkbookDocument }
+        let affectedMarkdown = affected.compactMap { $0 as? MarkdownDocument }
         // 在最后一次安全检查之前即暂停受影响工作簿的新编辑，防止后台文件协调等待期间产生未保存输入并在回收后丢失；
         // 只要检查或回收失败，立即恢复可编辑状态和 FilePresenter。
         for doc in affectedWorkbooks { doc.session?.isEditingLocked = true }
+        for doc in affectedMarkdown { doc.lockEditing(true) }
 
         let targetStore = store
         let timeoutBudget = requestTimeoutSeconds
@@ -482,6 +484,7 @@ enum AIWorkspaceTools {
                 for doc in affected { NSFileCoordinator.addFilePresenter(doc) }
             }
             for doc in affectedWorkbooks { doc.session?.isEditingLocked = false }
+            for doc in affectedMarkdown { doc.lockEditing(false) }
             throw error
         }
 
@@ -637,6 +640,8 @@ enum AIWorkspaceTools {
                     throw AIToolError(
                         "Refused: \"\(name)\" has unsaved changes that have not been written to disk. Save or close it in SkyFolio before deleting.")
                 }
+            } else if let markdown = document as? MarkdownDocument, markdown.editor?.textView.hasMarkedText() == true {
+                throw AIToolError("Refused: Finish the Markdown input before deleting this file.")
             } else if document.isDocumentEdited {
                 let name = document.fileURL?.lastPathComponent ?? document.displayName ?? "document"
                 throw AIToolError("Refused: \"\(name)\" has unsaved changes. Save or close it in SkyFolio before deleting.")

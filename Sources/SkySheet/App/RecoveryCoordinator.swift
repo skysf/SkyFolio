@@ -2,6 +2,7 @@ import AppKit
 import os
 import SkySheetCore
 import SkySheetFiles
+import SkyText
 
 /// 第五道保险（设计第十节）：每 30 秒给有没保存改动的文档写一份恢复副本（RecoveryStore），文档存了或者关了就删掉。
 /// 启动时还在的，说明上次没正常退出，问用户要不要恢复。恢复出来的文档是「未命名」的新窗口，原文件不动。
@@ -77,6 +78,25 @@ final class RecoveryCoordinator {
                 finished.withLock { $0.append((entry.id, revision, saved)) }
             }
         }
+        for case let document as MarkdownDocument in NSDocumentController.shared.documents {
+            guard document.isDocumentEdited, let source = document.source else {
+                if document.recoveredRevision != nil || document.recoveringRevision != nil { forget(document) }
+                continue
+            }
+            let revision = document.revision
+            guard document.recoveredRevision != revision, document.recoveringRevision != revision else { continue }
+            document.recoveringRevision = revision
+            let entry = RecoveryStore.Entry(id: document.recoveryID,
+                                            originalPath: (document.fileURL ?? document.recoveredFrom)?.path,
+                                            displayName: document.displayName, savedAt: Date(), textFormat: source.format)
+            let store = self.store
+            let finished = self.finished
+            queue.async {
+                let saved = (try? store.save(source.bytes, entry: entry)) != nil
+                finished.withLock { $0.append((entry.id, revision, saved)) }
+            }
+        }
+
     }
 
     /// 后台写完的结果记到文档上：写成的那一版才算写好；没写成的放开，下一轮再写。文档已经存了、关了（forget 过）
@@ -88,11 +108,17 @@ final class RecoveryCoordinator {
         }
         guard !results.isEmpty else { return }
         let documents = NSDocumentController.shared.documents.compactMap { $0 as? WorkbookDocument }
+        let textDocuments = NSDocumentController.shared.documents.compactMap { $0 as? MarkdownDocument }
         for result in results {
-            guard let document = documents.first(where: { $0.recoveryID == result.id }),
-                  document.recoveringRevision == result.revision else { continue }
-            document.recoveringRevision = nil
-            if result.saved { document.recoveredRevision = result.revision }
+            if let document = documents.first(where: { $0.recoveryID == result.id }),
+               document.recoveringRevision == result.revision {
+                document.recoveringRevision = nil
+                if result.saved { document.recoveredRevision = result.revision }
+            } else if let document = textDocuments.first(where: { $0.recoveryID == result.id }),
+                      document.recoveringRevision == result.revision {
+                document.recoveringRevision = nil
+                if result.saved { document.recoveredRevision = result.revision }
+            }
         }
     }
 
@@ -100,7 +126,16 @@ final class RecoveryCoordinator {
     func forget(_ document: WorkbookDocument) {
         document.recoveredRevision = nil
         document.recoveringRevision = nil
-        let id = document.recoveryID
+        forget(id: document.recoveryID)
+    }
+
+    func forget(_ document: MarkdownDocument) {
+        document.recoveredRevision = nil
+        document.recoveringRevision = nil
+        forget(id: document.recoveryID)
+    }
+
+    private func forget(id: UUID) {
         let store = self.store
         queue.async { store.remove(id) }
     }
@@ -112,7 +147,9 @@ final class RecoveryCoordinator {
     }
 
     func offerRestore() {
-        let open = Set(NSDocumentController.shared.documents.compactMap { ($0 as? WorkbookDocument)?.recoveryID })
+        let open = Set(NSDocumentController.shared.documents.compactMap {
+            ($0 as? WorkbookDocument)?.recoveryID ?? ($0 as? MarkdownDocument)?.recoveryID
+        })
         let entries = store.entries().filter { leftAtLaunch.contains($0.id) && !open.contains($0.id) }
         leftAtLaunch = []
         guard !entries.isEmpty else { return }
@@ -135,6 +172,15 @@ final class RecoveryCoordinator {
 
     private func restore(_ entry: RecoveryStore.Entry) {
         do {
+            if let format = entry.textFormat {
+                let document = MarkdownDocument()
+                let original = try OriginalText(Data(contentsOf: store.dataURL(entry)), format: format)
+                try document.adoptRecovery(original, entry: entry)
+                NSDocumentController.shared.addDocument(document)
+                document.makeWindowControllers()
+                document.showWindows()
+                return
+            }
             guard let document = try NSDocumentController.shared.makeDocument(
                 withContentsOf: store.dataURL(entry.id), ofType: WorkbookDocument.xlsxType) as? WorkbookDocument
             else { return }

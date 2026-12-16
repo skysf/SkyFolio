@@ -40,6 +40,7 @@ enum MainMenu {
             item(String(localized: "Cut"), #selector(SpreadsheetView.cut(_:)), key: "x"),
             item(String(localized: "Copy"), #selector(SpreadsheetView.copy(_:)), key: "c"),
             item(String(localized: "Paste"), #selector(SpreadsheetView.paste(_:)), key: "v"),
+            item(String(localized: "Find…"), #selector(NSTextView.performFindPanelAction(_:)), key: "f", tag: Int(NSTextFinder.Action.showFindInterface.rawValue)),
             item(String(localized: "Delete"), #selector(SpreadsheetView.delete(_:))),
             item(String(localized: "Select All"), #selector(NSResponder.selectAll(_:)), key: "a"),
             item(String(localized: "Cycle Reference Type"), #selector(WorkbookViewController.cycleFormulaReference(_:)),
@@ -69,6 +70,10 @@ enum MainMenu {
             item(String(localized: "Toggle Sidebar"), #selector(AppDelegate.toggleWorkspaceSidebar(_:)), key: "\\"),
             item(String(localized: "Split View"), #selector(AppDelegate.toggleWorkspaceSplitView(_:)), key: "s",
                  modifiers: [.command, .option]),
+            .separator(),
+            item(String(localized: "Markdown Preview"), #selector(AppDelegate.setMarkdownView(_:)), key: "1", tag: 0),
+            item(String(localized: "Markdown Source"), #selector(AppDelegate.setMarkdownView(_:)), key: "2", tag: 1),
+            item(String(localized: "Markdown Split"), #selector(AppDelegate.setMarkdownView(_:)), key: "3", tag: 2),
             .separator(),
             item(String(localized: "Freeze Top Row"), #selector(SpreadsheetView.freezeTopRow(_:))),
             item(String(localized: "Freeze First Column"), #selector(SpreadsheetView.freezeFirstColumn(_:))),
@@ -167,10 +172,11 @@ enum MainMenu {
     }
 
     private static func item(_ title: String, _ action: Selector, key: String = "",
-                             modifiers: NSEvent.ModifierFlags = .command, value: String? = nil) -> NSMenuItem {
+                             modifiers: NSEvent.ModifierFlags = .command, value: String? = nil, tag: Int = 0) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.keyEquivalentModifierMask = key.isEmpty ? [] : modifiers
         item.representedObject = value
+        item.tag = tag
         return item
     }
 

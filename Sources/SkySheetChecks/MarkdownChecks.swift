@@ -56,7 +56,8 @@ func markdownChecks() {
             for kind in DocumentKind.allCases {
                 for identifier in kind.contentTypes {
                     let entry = types.first { ($0["LSItemContentTypes"] as? [String])?.contains(identifier) == true }
-                    checkEqual(entry?["CFBundleTypeRole"] as? String, kind.isWorkbook ? "Editor" : "Viewer", "\(relative): \(identifier)")
+                    let editor = kind.isWorkbook || (kind == .markdown && relative == "packaging/Info.plist")
+                    checkEqual(entry?["CFBundleTypeRole"] as? String, editor ? "Editor" : "Viewer", "\(relative): \(identifier)")
                     checkEqual(entry?["LSHandlerRank"] as? String, "Alternate", "\(relative): \(identifier)")
                 }
             }

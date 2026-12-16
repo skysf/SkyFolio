@@ -499,16 +499,23 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSM
                         self.updateWindowTitle()
                         return
                     }
-                    reviewedRevisions[pending.id] = .some((document as? WorkbookDocument)?.session?.revision)
+                    reviewedRevisions[pending.id] = .some((document as? WorkbookDocument)?.session?.revision ?? (document as? MarkdownDocument)?.revision)
                     continue
                 }
                 // 若前面已通过检查的工作簿在等待其他标签确认期间又被新编辑改动，重新纳入审核。
                 var recheckNeeded = false
                 for tab in self.tabState.tabs {
-                    guard let workbook = tab.document as? WorkbookDocument else { continue }
-                    workbook.session?.commitEditing(groupUndo: true)
-                    workbook.finishAutosave()
-                    if let recorded = reviewedRevisions[tab.id], recorded != workbook.session?.revision {
+                    var revision: Int?
+                    if let workbook = tab.document as? WorkbookDocument {
+                        workbook.session?.commitEditing(groupUndo: true)
+                        workbook.finishAutosave()
+                        revision = workbook.session?.revision
+                    } else if let markdown = tab.document as? MarkdownDocument {
+                        markdown.editor?.commitText()
+                        markdown.finishAutosave()
+                        revision = markdown.revision
+                    }
+                    if let recorded = reviewedRevisions[tab.id], recorded != revision {
                         reviewedRevisions.removeValue(forKey: tab.id)
                         recheckNeeded = true
                     }
@@ -542,6 +549,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSM
     @objc(revertDocumentToSaved:) func revertDocumentToSaved(_ sender: Any?) { activeDocument?.revertToSaved(sender) }
     @objc func showVersionHistory(_ sender: Any?) {
         (activeDocument as? WorkbookDocument)?.showVersionHistory(sender)
+        (activeDocument as? MarkdownDocument)?.showVersionHistory(sender)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -550,7 +558,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSM
             guard let doc = activeDocument else { return false }
             return doc.validateUserInterfaceItem(item)
         case #selector(WorkbookDocument.showVersionHistory(_:)):
-            return activeDocument is WorkbookDocument
+            return activeDocument is WorkbookDocument || activeDocument is MarkdownDocument
         default:
             return true
         }
