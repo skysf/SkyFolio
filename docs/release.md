@@ -46,6 +46,11 @@ Mac 为什么先走商店外：Mac App Store 要求 App Sandbox。AI 按路径�
 - 从「Skylu Signing」换过来的第一版，系统给过的文件夹权限（「文稿」「下载」等）要再给一次：权限按签名记，签名换了。
   以后同一个 Team 换版本、续证书都不用再给。
 - 证书 2027-12-25 到期。续了新证书，改 `packaging/signing-identity.sha1`。
+- **发给别人下载**：DMG 传到 R2 的 `skylu-downloads` 桶，键名 `skyfolio/SkyFolio-<版本>-arm64.dmg`，公开地址是
+  `https://downloads.skylu.ai/skyfolio/…`。用 SkyCut 仓库的 `scripts/r2.py`（`put`，缓存给 `IMMUTABLE`），
+  先 `set -a; source ~/.config/srtflow/r2.env; set +a`，令牌只给这个桶，不打印。传完之前别去访问新地址，不然 CDN 会把 404 缓存下来。
+  传完下载回来比一次 SHA-256，再在个人网站仓库把 `_redirects` 的 `/download/skyfolio` 改指向新文件（那个仓库合并即部署）。
+  2026-12-17 这样发了 0.8.4（上一版公开的是 0.3.11）。
 
 ## iPhone、iPad 上 App Store（2026-12-17 起）
 
@@ -60,6 +65,7 @@ Mac 为什么先走商店外：Mac App Store 要求 App Sandbox。AI 按路径�
 - **版权行**写 `2026 TIANYU LU`：个人开发者，商店上显示的开发者就是这个名字。**审核联系人**和 SkyPair 用同一份。
 - 分类：效率（主）、商务（副）。声明不含第三方内容。除中国大陆和欧盟 27 国外，所有地区都卖。
 - 支持邮箱 support@skystudioai.com，写在支持页面和隐私政策上。
+- **审核通过后自动上架**（作者 2026-12-17 定）。官网 iPhone、iPad 那节的 "Coming soon" 晚几天换成 App Store 按钮也没关系。
 - **欧盟**：开发者账号从来没声明过交易商身份。2026-12-17 用 API 查，SkyPair 在欧盟 27 国都是「没提供交易商身份、不能销售」。
   交易商身份先在账号上确认一次（App Store Connect 网页「商务」→ Agreements → Compliance，填联系信息并核实），
   之后每个 App 还能单独设（App → General → App Compliance）。不确认，SkyFolio 和 SkyPair 都上不了欧盟。
@@ -92,10 +98,10 @@ VERSION=0.9.0 UPLOAD=0 scripts/signing/upload-ios.sh   # 只导出 .ipa 到 dist
 - 签名用 Xcode 自动签名，靠 Xcode 里登录的 Apple 账号。本机钥匙串里没有 Apple Distribution 的私钥：
   2026-12-17 用 API 查只看到 Developer ID 和开发证书，可 SkyPair 12-11、12 两次都照样传上去了，
   说明导出时用的是苹果那边替团队管理的分发证书（云端管理）。所以不新建、不导入任何证书。
-- 第一次跑时，Xcode 会在开发者账号里替 App ID 打开 iCloud，并生成描述文件。如果报 iCloud 容器 `iCloud.ai.skylu.skyfolio`
-  不存在，就请作者先在开发者网站建好容器、在 App ID 上选上它，再跑一次。
+- 第一次跑时，Xcode 会在开发者账号里替 App ID 打开 iCloud，并生成描述文件。2026-12-17 第一次上传（0.9.0，构建 245）就是这样：
+  App ID 自动打开了 iCloud，导出和上传都通过，没有警告，作者不用去开发者网站建容器。
 - 脚本上传前会核对包里的版本号、构建号、加密声明、隐私清单和 iCloud entitlement，有一样不对就不传。
-- 传完以后：在 TestFlight 里装到作者的 iPhone、iPad 上验收。商店资料用 `asc.mjs` 填（改之前告诉作者）；
+- 传完以后：在 TestFlight 里装到作者的 iPhone、iPad 上验收。内部测试组叫 "Sky"，照 SkyPair 建的：能看到所有构建，测试员是作者。商店资料用 `asc.mjs` 填（改之前告诉作者）；
   App 隐私标签由作者在网页上填；送审由作者自己点。
 
 ### 工程里为上架做的（2026-12-17）
