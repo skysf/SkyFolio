@@ -42,6 +42,12 @@ if CommandLine.arguments.contains("--workspace") {
     finishChecks()
 }
 
+if CommandLine.arguments.contains("--markdown-writing") {
+    markdownChecks()
+    markdownWritingChecks()
+    finishChecks()
+}
+
 if CommandLine.arguments.contains("--readers") {
     markdownChecks()
     wordChecks()
@@ -87,6 +93,7 @@ safetyStoreChecks()
 aiCoreChecks()
 aiSafetyChecks()
 markdownChecks()
+markdownWritingChecks()
 wordChecks()
 workspaceChecks()
 mcpChecks()
