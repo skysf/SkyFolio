@@ -20,6 +20,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             SnapshotRenderer.run(request)
             return
         }
+        if let request = WorkspaceSnapshotRequest(arguments: CommandLine.arguments) {
+            WorkspaceSnapshotRenderer.run(request)
+            return
+        }
         if let request = BenchmarkRequest(arguments: CommandLine.arguments) {
             BenchmarkRunner.start(request)
             return
@@ -35,9 +39,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         RecoveryCoordinator.shared.drain()
     }
 
-    /// 截图模式、测速模式：只做那一件事，不开文档、不连 AI、不写恢复副本。
+    /// 截图模式（单表、整窗）、测速模式：只做那一件事，不开文档、不连 AI、不写恢复副本。
     private var runsDeveloperTool: Bool {
-        SnapshotRequest(arguments: CommandLine.arguments) != nil || BenchmarkRequest(arguments: CommandLine.arguments) != nil
+        SnapshotRequest(arguments: CommandLine.arguments) != nil || WorkspaceSnapshotRequest(arguments: CommandLine.arguments) != nil
+            || BenchmarkRequest(arguments: CommandLine.arguments) != nil
     }
 
     /// 从访达打开、拖到 Dock 图标上的文件都走这里，交给文档控制器。截图模式、测速模式下一律不开（见 SnapshotRequest）。

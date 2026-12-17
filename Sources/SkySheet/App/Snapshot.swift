@@ -22,22 +22,41 @@ struct SnapshotRequest {
     let appearance: NSAppearance.Name?
 
     init?(arguments: [String]) {
-        func option(_ name: String) -> String? {
-            arguments.firstIndex(of: name).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
-        }
-        guard let input = option("--snapshot-input"), let output = option("--snapshot-output") else { return nil }
+        let options = SnapshotOptions(arguments)
+        guard let input = options["--snapshot-input"], let output = options["--snapshot-output"] else { return nil }
         self.input = URL(fileURLWithPath: input)
         self.output = URL(fileURLWithPath: output)
-        sheetName = option("--sheet")
-        selection = option("--select")
-        zoom = option("--zoom").flatMap(Double.init)
-        appearance = switch option("--appearance") {
+        sheetName = options["--sheet"]
+        selection = options["--select"]
+        zoom = options.zoom
+        appearance = options.appearance
+        size = options.size(default: NSSize(width: 1280, height: 800))
+    }
+}
+
+/// 单表截图和整窗截图（WorkspaceSnapshotRequest）共用的参数读法，两边写法一致：`--size 宽x高`、`--appearance aqua|dark`。
+struct SnapshotOptions {
+    let arguments: [String]
+
+    init(_ arguments: [String]) { self.arguments = arguments }
+
+    subscript(name: String) -> String? {
+        arguments.firstIndex(of: name).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
+    }
+
+    var zoom: Double? { self["--zoom"].flatMap(Double.init) }
+
+    var appearance: NSAppearance.Name? {
+        switch self["--appearance"] {
         case "aqua": .aqua
         case "dark": .darkAqua
         default: nil
         }
-        let parts = option("--size")?.split(separator: "x").compactMap { Double($0) } ?? []
-        size = parts.count == 2 ? NSSize(width: parts[0], height: parts[1]) : NSSize(width: 1280, height: 800)
+    }
+
+    func size(default fallback: NSSize) -> NSSize {
+        let parts = self["--size"]?.split(separator: "x").compactMap { Double($0) } ?? []
+        return parts.count == 2 ? NSSize(width: parts[0], height: parts[1]) : fallback
     }
 }
 

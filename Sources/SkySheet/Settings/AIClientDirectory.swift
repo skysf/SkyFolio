@@ -186,6 +186,10 @@ final class AIClientDirectory {
     /// 非配置型客户端最近一次工具调用后维持活跃显示的时长（秒）。
     static var liveActivityTTL: TimeInterval = 300
 
+    /// 整窗截图模式（WorkspaceSnapshot）：侧栏卡片只显示命令行点名的客户端。不读本机 AI 客户端的配置，
+    /// 也不碰 WorkBuddySetup（它把待重启状态存在 UserDefaults 里，截图不许读写作者的设置）。正常使用永远是 nil。
+    static var snapshotClients: Set<AIClientKind>?
+
     private(set) var liveClients: [AIClientKind: Date] = [:]
     private(set) var liveOtherNames: [String] = []
     private(set) var configuredClients: Set<AIClientKind> = []
@@ -197,6 +201,7 @@ final class AIClientDirectory {
     @ObservationIgnored private var expiryTask: Task<Void, Never>?
 
     private init() {
+        guard Self.snapshotClients == nil else { return }
         refresh()
         // 应用级监听切回前台：哪怕用户先关了连接弹窗再去 WorkBuddy 点击「信任」或停用，回 SkyFolio 时首页侧栏也能立即刷新。
         _ = NotificationCenter.default.addObserver(
@@ -211,6 +216,7 @@ final class AIClientDirectory {
     }
 
     func refresh(now: Date = Date()) {
+        guard Self.snapshotClients == nil else { return }
         let previouslyConfigured = configuredClients
         ClaudeCodeSetup.shared.refresh()
         ClaudeDesktopSetup.shared.refresh()
@@ -307,6 +313,7 @@ final class AIClientDirectory {
 
     /// 仅反映本机配置文件是否已经接好（用来决定 Claude Code / Desktop / WorkBuddy 显示 Connect 还是 Disconnect）。
     func isClientConfigured(_ kind: AIClientKind) -> Bool {
+        if let fixed = Self.snapshotClients { return fixed.contains(kind) }
         switch kind {
         case .claudeCode: return isConfigured(ClaudeCodeSetup.shared.status)
         case .claudeDesktop: return isConfigured(ClaudeDesktopSetup.shared.status)
