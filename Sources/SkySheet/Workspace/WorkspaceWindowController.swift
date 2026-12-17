@@ -705,7 +705,7 @@ final class WorkspaceRootViewController: NSViewController {
 
         if let primary = tabState.activeTab {
             if let secondary = tabState.secondaryTab {
-                let split = NSSplitView()
+                let split = EvenSplitView()
                 split.isVertical = true
                 split.dividerStyle = .thin
                 split.translatesAutoresizingMaskIntoConstraints = false
@@ -798,6 +798,19 @@ final class WorkspaceRootViewController: NSViewController {
         let box = NSBox()
         box.boxType = .separator
         return box
+    }
+}
+
+/// 新建的分屏两边各占一半。建的时候分栏还是零宽，之后被约束撑开时 NSSplitView 会把多出来的宽度全给一边
+/// （一侧只剩约 260 点，2026-12-17 整窗截图发现），所以等第一次排版有了宽度再把分隔条放到正中；之后用户拖动不受影响。
+final class EvenSplitView: NSSplitView {
+    private var centered = false
+
+    override func layout() {
+        super.layout()
+        guard !centered, arrangedSubviews.count == 2, bounds.width > dividerThickness else { return }
+        centered = true
+        setPosition((bounds.width - dividerThickness) / 2, ofDividerAt: 0)
     }
 }
 
