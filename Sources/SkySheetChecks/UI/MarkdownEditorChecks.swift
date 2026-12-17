@@ -28,6 +28,10 @@ func markdownEditorChecks() async {
               && !view.isAutomaticTextReplacementEnabled && !view.smartInsertDeleteEnabled, "smart substitutions disabled")
         let color = view.layoutManager?.temporaryAttribute(.foregroundColor, atCharacterIndex: 0, effectiveRange: nil)
         check(color != nil, "heading is colored by the layout manager")
+        // 打开时写进去的原文要带等宽字和跟随外观的颜色，深色外观下才看得见（MarkdownTextView.sourceAttributes）。
+        let loaded = view.textStorage!.attributes(at: view.string.utf16.count - 1, effectiveRange: nil)
+        check((loaded[.font] as? NSFont)?.isFixedPitch == true, "loaded source uses the monospaced font")
+        checkEqual(loaded[.foregroundColor] as? NSColor, NSColor.textColor, "loaded source follows the appearance's text color")
         checkEqual(try Data(contentsOf: url), bom + Data(original.utf8))
         view.setSelectedRange(NSRange(location: view.string.utf16.count, length: 0))
         view.insertNewline(nil)
