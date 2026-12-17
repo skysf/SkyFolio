@@ -226,8 +226,8 @@ PR #17（2026-11-16、17）修读文件、保存、恢复时留下的。都是�
 - **Mac 版和 iCloud 容器**（读代码看出来的，没实测）：商店外的 Developer ID 版没有 iCloud entitlement，
   `WorkspaceStore.detectICloudLocation` 只能直接找 `~/Library/Mobile Documents/iCloud~ai~skylu~skyfolio`。这个目录要等移动端在同一个账号下
   建过才有；没有时退回 iCloud Drive 根目录下的 `SkyFolio` 文件夹，iPhone、iPad 的 SkyFolio 容器里看不到那里。第二节第 6 条验过才算数。
-- **送审前重新上传 0.9.0**：作者 2026-12-17 定，深色格子（三端）和手机上少打字的公式输入（点选中的格子就编辑、自动补括号、
-  连点两格成区域）都放进第一次送审的版本。合并后用 `upload-ios.sh` 传新的 build，作者在 TestFlight 里再试一轮。
+- **在 TestFlight 里试 0.9.0 构建 249**：深色格子（三端）和手机上少打字的公式输入（点选中的格子或双击就编辑、自动补括号、
+  连点两格成区域）都在里面（PR #47，作者 2026-12-17 定放进第一次送审的版本）。送审时选 249 或更新的构建。
 - **iPhone、iPad 真机验收**：本地「文件」和 iCloud Drive 里的表格打开、编辑、写回。模拟器上验过，真机还没有。
   2026-12-17 作者在 iPhone 上试了 TestFlight 的 0.9.0（build 245），提出了上面那条公式输入的改法。
 - **Mac 上 App Store 之前的沙盒改造**（作者 2026-12-17：以后最好也上）：AI 按路径打开文件、MCP 的 socket、连接 Claude Code 时改它的配置，在沙盒里都得重做。商店签名、沙盒里的文件访问和 AI 连接都还没验证。
