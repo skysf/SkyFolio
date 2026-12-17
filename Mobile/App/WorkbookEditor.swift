@@ -11,6 +11,8 @@ struct WorkbookEditor: View {
     let openDocument: (URL) -> Void
     @State private var typing = false
     @State private var formulaSelection = MobileFormulaSelection()
+    /// 在函数括号里点的第一格：接着点第二格就和它连成区域，再点挪终点（FormulaTouchEntry）。按住拖选时清掉。
+    @State private var tapAnchor: (cell: CellAddress, sheet: Int)?
     @State private var position = ScrollPosition()
     @State private var viewport = CGRect(x: 0, y: 0, width: 700, height: 900)
     @State private var resultScroll: (sheet: Int, point: CGPoint)?
@@ -44,7 +46,8 @@ struct WorkbookEditor: View {
                         .accessibilityLabel(String(localized: "Cancel Formula"))
                 }
             }.padding(.horizontal, 14).frame(minHeight: 48).background(FolioTheme.paper.color)
-            WorkbookGrid(book: book, position: $position, viewport: $viewport, picking: canPick, tap: tapCell, pickRange: pickRange)
+            WorkbookGrid(book: book, position: $position, viewport: $viewport, picking: canPick, tap: tapCell, doubleTap: doubleTapCell,
+                         pickRange: dragRange)
                 .id(book.sheetIndex)
             HStack {
                 Menu {
@@ -160,12 +163,50 @@ struct WorkbookEditor: View {
     }
 
     private func tapCell(_ cell: CellAddress) {
-        if canPick { pickRange(CellRange(cell)) }
-        else { book.select(cell); typing = false }
+        if canPick { tapReference(cell); return }
+        // 打完函数名（=sum）直接点格子：先补「(」再取引用，不用在手机键盘上找括号（2026-12-17 作者定）。
+        if typing || book.hasFormulaDraft, let opened = FormulaTouchEntry.openingCall(in: book.input, selection: caret) {
+            book.input = opened.text
+            tapAnchor = (cell, book.sheetIndex)
+            pickRange(CellRange(cell), selection: opened.caret)
+            return
+        }
+        // 点已经选中的格子（连点两下也是这样）就开始编辑，弹出键盘；编辑中再点它不打断。
+        if book.showingEditedCell, (book.merges.merge(containing: cell)?.start ?? cell) == book.address {
+            typing = true
+            return
+        }
+        book.select(cell)
+        typing = false
     }
 
-    private func pickRange(_ range: CellRange) {
-        if let change = book.pick(range, selection: caret) { placeCaret(after: change) }
+    /// 双击格子：选中它并开始编辑。写公式取引用时不管（两下都已经当作点格子处理）。
+    private func doubleTapCell(_ cell: CellAddress) {
+        guard !canPick, !(typing && book.input.hasPrefix("=")) else { return }
+        if !book.showingEditedCell || (book.merges.merge(containing: cell)?.start ?? cell) != book.address { book.select(cell) }
+        typing = true
+    }
+
+    /// 写公式时点格子取引用。在函数括号里接着点：和上一下连成区域（A2、A7 → A2:A7，再点 A9 → A2:A9）；
+    /// 括号外、打过别的字、换了表，都另起一个引用。
+    private func tapReference(_ cell: CellAddress) {
+        if let anchor = tapAnchor, anchor.sheet == book.sheetIndex, let previous = book.picked,
+           previous.isCurrent(in: book.input, selection: caret),
+           FormulaTouchEntry.isInsideCall(book.input, at: previous.span.location) {
+            pickRange(CellRange(anchor.cell, cell))
+        } else {
+            tapAnchor = (cell, book.sheetIndex)
+            pickRange(CellRange(cell))
+        }
+    }
+
+    private func dragRange(_ range: CellRange) {
+        tapAnchor = nil
+        pickRange(range)
+    }
+
+    private func pickRange(_ range: CellRange, selection: NSRange? = nil) {
+        if let change = book.pick(range, selection: selection ?? caret) { placeCaret(after: change) }
     }
 
     private func placeCaret(after change: FormulaReferenceEdit) {

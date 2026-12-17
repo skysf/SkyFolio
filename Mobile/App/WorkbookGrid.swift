@@ -11,9 +11,21 @@ struct WorkbookGrid: View {
     @Binding var viewport: CGRect
     let picking: Bool
     let tap: (CellAddress) -> Void
+    /// 快速连点两下：第一下选中后格子按钮会重画，第二下常被吞掉，所以在整块表格上单独认双击。
+    let doubleTap: (CellAddress) -> Void
     let pickRange: (CellRange) -> Void
     static let gutter = 46.0
     static let header = 28.0
+    @Environment(\.colorScheme) private var scheme
+
+    /// 深色外观下格子也变深（CellPalette，和 Mac 共用一套规则）；浅色外观仍是白底灰线。
+    private var palette: CellPalette { scheme == .dark ? .dark : .light }
+    private var cellBackground: Color { scheme == .dark ? Self.color(palette.background) : .white }
+    private var gridLine: Color { scheme == .dark ? Self.color(palette.gridLine) : Color.gray.opacity(0.35) }
+
+    private static func color(_ value: RGBAColor) -> Color {
+        Color(red: value.red, green: value.green, blue: value.blue, opacity: value.alpha)
+    }
 
     var body: some View {
         let grid = book.geometry
@@ -21,7 +33,7 @@ struct WorkbookGrid: View {
         let cols = grid.column(atX: max(0, viewport.minX - Self.gutter))...grid.column(atX: max(0, viewport.maxX - Self.gutter))
         let merged = book.merges.merges(touchingRows: rows).filter { $0.end.column >= cols.lowerBound && $0.start.column <= cols.upperBound }
         ScrollView([.horizontal, .vertical]) {
-            Color.white.frame(width: grid.totalWidth + Self.gutter, height: grid.totalHeight + Self.header)
+            cellBackground.frame(width: grid.totalWidth + Self.gutter, height: grid.totalHeight + Self.header)
                 .overlay(alignment: .topLeading) {
                     ZStack(alignment: .topLeading) {
                         ForEach(Array(rows), id: \.self) { row in
@@ -48,7 +60,7 @@ struct WorkbookGrid: View {
                                 let address = CellAddress(row: grid.row(atY: max(0, y + point.y)),
                                                           column: grid.column(atX: max(0, x + point.x)))
                                 return book.merges.merge(containing: address)?.start ?? address
-                            }, pick: pickRange)
+                            }, tap: tap, pick: pickRange)
                             .frame(width: max(0, viewport.width - Self.gutter), height: max(0, viewport.height - Self.header))
                             .offset(x: x + Self.gutter, y: y + Self.header)
                             .accessibilityHidden(true)
@@ -65,11 +77,18 @@ struct WorkbookGrid: View {
                             .offset(x: max(0, viewport.minX), y: max(0, viewport.minY))
                     }
                     .frame(width: grid.totalWidth + Self.gutter, height: grid.totalHeight + Self.header, alignment: .topLeading)
+                    .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { tapped in
+                        // 行号、列标钉在可见区域的左边和上边，点在那里不算点格子。
+                        let point = tapped.location
+                        guard point.x >= max(0, viewport.minX) + Self.gutter, point.y >= max(0, viewport.minY) + Self.header else { return }
+                        let address = CellAddress(row: grid.row(atY: point.y - Self.header), column: grid.column(atX: point.x - Self.gutter))
+                        doubleTap(book.merges.merge(containing: address)?.start ?? address)
+                    })
                 }
         }
         .scrollPosition($position)
         .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, rect in viewport = rect }
-        .background(.white)
+        .background(cellBackground)
     }
 
     private func header(_ text: String, width: Double, height: Double) -> some View {
@@ -90,16 +109,16 @@ struct WorkbookGrid: View {
         case .center: .center
         case .right: .trailing
         }
-        let color = display.color
+        let color = palette.text(display.color, fill: style.fill)
         return Button {
             tap(address)
         } label: {
             Text(verbatim: display.text).lineLimit(1)
                 .font(.system(size: 15, weight: style.font.bold ? .bold : .regular)).italic(style.font.italic)
-                .foregroundStyle(Color(red: color.red, green: color.green, blue: color.blue))
+                .foregroundStyle(Self.color(color))
                 .padding(.horizontal, 5).frame(width: rect.width, height: rect.height, alignment: alignment)
-                .background(style.fill.map { Color(red: $0.red, green: $0.green, blue: $0.blue) } ?? .white)
-                .border(selected ? FolioTheme.accent.color : Color.gray.opacity(0.35), width: selected ? 2 : 0.5)
+                .background(style.fill.map { Color(red: $0.red, green: $0.green, blue: $0.blue) } ?? cellBackground)
+                .border(selected ? FolioTheme.accent.color : gridLine, width: selected ? 2 : 0.5)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityIdentifier("cell-\(address.a1)")
@@ -111,6 +130,9 @@ struct WorkbookGrid: View {
 /// 编辑公式时在可见单元格上区分轻点、按住拖选和滚动。每个按钮各挂长按手势会吞掉普通轻点。
 private struct FormulaTouches: UIViewRepresentable {
     let addressAt: (CGPoint) -> CellAddress
+    /// 轻点交给编辑器：它决定另起引用还是和上一下连成区域。
+    let tap: (CellAddress) -> Void
+    /// 按住拖动选的区域。
     let pick: (CellRange) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -137,7 +159,7 @@ private struct FormulaTouches: UIViewRepresentable {
         init(_ surface: FormulaTouches) { self.surface = surface }
 
         @objc func tapped(_ tap: UITapGestureRecognizer) {
-            surface.pick(CellRange(surface.addressAt(tap.location(in: tap.view))))
+            surface.tap(surface.addressAt(tap.location(in: tap.view)))
         }
 
         @objc func dragged(_ hold: UILongPressGestureRecognizer) {

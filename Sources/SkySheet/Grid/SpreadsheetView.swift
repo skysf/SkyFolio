@@ -63,7 +63,7 @@ final class SpreadsheetView: NSView {
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = .white
+        scrollView.backgroundColor = GridChrome.cellBackground
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(contentScrolled),
                                                name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
@@ -136,6 +136,13 @@ final class SpreadsheetView: NSView {
     /// 显示文字（SheetCanvas 会拿内容比过才用）。十万行的表换回来不用再把所有格子数一遍（2026-11-14）。
     private var recentCanvases: [Int: SheetCanvas] = [:]
 
+    /// 格子跟着外观变深变浅（CellPalette）：外观一变就用新配色重建画布，字的缓存也跟着换。
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        guard let canvas, canvas.palette != GridChrome.cells(for: effectiveAppearance) else { return }
+        rebuildCanvas()
+    }
+
     private func rebuildCanvas() {
         DrawStats.canvasBuilds += 1
         if let canvas { recentCanvases[canvas.sheet.id] = canvas }
@@ -144,7 +151,8 @@ final class SpreadsheetView: NSView {
         if recentCanvases.count > 8, let oldest = recentCanvases.keys.first(where: { $0 != session.sheet.id }) {
             recentCanvases[oldest] = nil
         }
-        canvas = SheetCanvas(session: session, fonts: fonts, previous: recentCanvases[session.sheet.id])
+        canvas = SheetCanvas(session: session, fonts: fonts, palette: GridChrome.cells(for: effectiveAppearance),
+                             previous: recentCanvases[session.sheet.id])
         updateReferenceOutline()
         needsLayout = true
         if canvasKey?.sheet != session.sheet.id || canvasKey?.zoom != session.zoom { needsInitialScroll = true }

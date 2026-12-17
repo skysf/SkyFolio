@@ -15,8 +15,8 @@ final class CellEditor: NSTextField, NSTextFieldDelegate {
         isBezeled = false
         focusRingType = .none
         drawsBackground = true
-        backgroundColor = .white
-        textColor = .black
+        backgroundColor = GridChrome.cellBackground
+        textColor = GridChrome.cellText
         usesSingleLineMode = false
         cell?.wraps = false
         cell?.isScrollable = true
