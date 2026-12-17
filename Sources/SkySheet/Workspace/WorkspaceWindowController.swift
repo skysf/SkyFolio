@@ -128,6 +128,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSM
     /// 后台 UI 自检和截图/测速模式不启动交互窗口，继续沿用各自独立文档窗口路径。
     static var usesUnifiedWindow: Bool { NSApp.activationPolicy() != .prohibited }
 
+    /// 真窗口建出来过没有。它的 init 读写窗口位置（UserDefaults 的 SkyFolioWorkspace），整窗截图用自己的离屏窗口，
+    /// 拍完核对这里还是 false（WorkspaceSnapshot）。
+    private(set) static var didCreateShared = false
+
     let tabState = WorkspaceTabState()
     private let rootController: WorkspaceRootViewController
     private var isClosingWindow = false
@@ -144,6 +148,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSM
     }
 
     private init() {
+        Self.didCreateShared = true
         let controller = WorkspaceRootViewController(tabState: tabState)
         self.rootController = controller
         let window = NSWindow(contentViewController: controller)
@@ -567,8 +572,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSM
 
 // MARK: - 根视图控制器（AppKit 承载顶栏 SwiftUI、左侧栏 SwiftUI 和右侧动态文档 / 分屏容器）
 
+/// 不设 private：整窗截图（WorkspaceSnapshot）拿同一个根视图控制器放进离屏窗口，拍的就是真窗口里的内容。
 @MainActor
-private final class WorkspaceRootViewController: NSViewController {
+final class WorkspaceRootViewController: NSViewController {
     private let tabState: WorkspaceTabState
     private var sidebarWidthConstraint: NSLayoutConstraint?
     private var sidebarDivider: NSBox?
