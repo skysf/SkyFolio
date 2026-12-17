@@ -40,7 +40,7 @@ struct RegionRenderer {
     private var padding: CGFloat { 2 * geometry.zoom }
 
     func draw(selection: Selection?) {
-        NSColor.white.setFill()
+        canvas.cellBackground.setFill()
         clip.fill()
         guard !rows.isEmpty, !columns.isEmpty else { return }
         let merges = canvas.merges(intersecting: reach)
@@ -76,11 +76,11 @@ struct RegionRenderer {
             path.line(to: CGPoint(x: right, y: y))
         }
         path.lineWidth = 1
-        NSColor(white: 0.88, alpha: 1).setStroke()
+        canvas.gridLineColor.setStroke()
         path.stroke()
     }
 
-    /// 有填充的格子盖住自己四周的网格线（和 Excel 一样）；合并单元格整块填（没填充就填白，盖掉里面的网格线）。
+    /// 有填充的格子盖住自己四周的网格线（和 Excel 一样）；合并单元格整块填（没填充就填底色，盖掉里面的网格线）。
     private func drawFills(_ lines: [[(column: Int, value: Cell)]], _ merges: [CellRange]) {
         for (offset, line) in lines.enumerated() {
             let row = rows.lowerBound + offset
@@ -93,7 +93,7 @@ struct RegionRenderer {
         }
         for merge in merges {
             let style = canvas.styles.style(canvas.sheet.cells[merge.start]?.styleIndex ?? 0)
-            (style.fill.map(NSColor.init) ?? .white).setFill()
+            (style.fill.map(NSColor.init) ?? canvas.cellBackground).setFill()
             geometry.rect(of: merge).insetBy(dx: -0.5, dy: -0.5).fill()
         }
     }
@@ -268,7 +268,7 @@ struct RegionRenderer {
         case .dotted: path.setLineDash([1, 1], count: 2, phase: 0)
         case .solid, .double: break
         }
-        NSColor(edge.color).setStroke()
+        canvas.edgeColor(edge.color).setStroke()
         path.stroke()
     }
 

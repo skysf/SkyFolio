@@ -17,7 +17,8 @@ public struct FormulaReferenceEdit: Equatable, Sendable {
         self.reference = reference
     }
 
-    private func isCurrent(in text: String, selection: NSRange) -> Bool {
+    /// 光标还停在刚点的引用上、文字也没改过：再点格子是改这一段，不是另起一个引用。
+    public func isCurrent(in text: String, selection: NSRange) -> Bool {
         (selection == caret || selection == span) && ExactText(self.text) == ExactText(text)
     }
 

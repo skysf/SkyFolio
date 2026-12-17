@@ -22,7 +22,7 @@ Task { @MainActor in
         case "copy-limit": copyLimitChecks()
         case "theme": invalidThemeChecks()
         case "format": invalidFormatColorChecks()
-        case "appearance": chromeContrastChecks()
+        case "appearance": chromeContrastChecks(); darkCellChecks()
         case "locale": sizeLocaleChecks()
         case "ai": lockedFormulaRoundChecks(); aiSessionChecks(); lockedFormulaAIChecks(); saveCopyReplaceChecks()
             await formulaSupportUIChecks()

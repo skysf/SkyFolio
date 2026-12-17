@@ -24,10 +24,20 @@ final class SheetCanvas {
     private var textAttributes: [TextStyleKey: TextAttributes] = [:]
     /// 画过的格子显示成什么（DisplayContentCache）：同一张表、样式表和日期系统没变，就接着用上一份画布的。
     let contents: DisplayContentCache
+    /// 格子的底色、网格线和深色外观下调亮的字色、边框色（CellPalette）。外观一变就重建画布。
+    let palette: CellPalette
+    /// 没填色的格子和合并块的底色、网格线：浅色外观沿用原来的白底和 0.88 灰，像素核对的基准不变。
+    let cellBackground: NSColor
+    let gridLineColor: NSColor
+    /// 深色外观下边框色要算一次对比度，按文件里的颜色记着，画一帧不用每条边都算。
+    private var edgeColors: [RGBAColor: NSColor] = [:]
 
     /// `fonts` 由表格视图带着，重建画布时接着用：拖边线时每动一下都要重建。`previous` 是上一份画布。
-    init(session: SheetSession, fonts: FontBook, previous: SheetCanvas? = nil) {
+    init(session: SheetSession, fonts: FontBook, palette: CellPalette = .light, previous: SheetCanvas? = nil) {
         let sheet = session.displayedSheet
+        self.palette = palette
+        cellBackground = palette.isDark ? NSColor(palette.background) : .white
+        gridLineColor = palette.isDark ? NSColor(palette.gridLine) : NSColor(white: 0.88, alpha: 1)
         let digitWidth = fonts.digitWidth(session.styles.style(0).font)
         let styles = session.styles
         let dateSystem = session.workbook.dateSystem
@@ -109,11 +119,20 @@ final class SheetCanvas {
     func textAttributes(_ cell: Cell, style: ResolvedStyle, content: DisplayContent) -> TextAttributes {
         let key = TextStyleKey(styleIndex: cell.styleIndex, color: content.color, placement: content.placement)
         if let cached = textAttributes[key] { return cached }
+        // 键里的样式编号定了填充色，所以深色外观调过的字色也能按同一把键记着。
         let attributes = TextAttributes(font: fonts.font(style.font, points: geometry.fontPoints(style.font.size)),
-                                        color: content.color, placement: content.placement,
+                                        color: palette.text(content.color, fill: style.fill), placement: content.placement,
                                         underline: style.font.underline, strikethrough: style.font.strikethrough)
         textAttributes[key] = attributes
         return attributes
+    }
+
+    /// 一条边框在屏幕上的颜色。
+    func edgeColor(_ color: RGBAColor) -> NSColor {
+        if let known = edgeColors[color] { return known }
+        let shown = NSColor(palette.edge(color))
+        edgeColors[color] = shown
+        return shown
     }
 }
 
