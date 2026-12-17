@@ -46,7 +46,7 @@
   - `--open "a.xlsx,b.md,c.docx"`：按顺序打开成标签，写文件夹里的名字或绝对路径。不给就停在主页（列出项目里的文件）。
   - `--active b.md`：前台标签，默认最后打开的那个；写 `Home` 是主页。
   - `--split "a.xlsx|b.md"`：两个文件分屏，左边是前台标签，没在 `--open` 里的自动打开。
-    `--split-position 0.5` 把分隔条放到一半（0 到 1），相当于拖了分隔条；不给就是 App 自己排的样子（见 TODO 第四节）。
+    `--split-position 0.5` 把分隔条放到这个比例（0 到 1），相当于拖了分隔条；不给就是 App 自己排的样子（新建分屏两边各一半，PR #51）。
   - `--markdown-mode preview|source|split`：Markdown 标签显示预览、原文或并排，默认预览。
   - `--sheet Summary`、`--select C6`、`--zoom 1.25`：作用于每个表格标签，有这张表才切过去。
   - `--size 1440x900`（默认）、`--appearance aqua|dark`；输出是屏幕倍数的像素（Retina 上 2880×1800）。
@@ -62,6 +62,12 @@
     截图时用 `qlmanage -p -o` 让 Quick Look 把文件转成它自己显示用的 HTML，放进同样大小的网页里再拍，
     所以页边、居中和真窗口可能略有出入。不含标题栏（离屏窗口不是前台窗口，红绿灯只会画成灰色），要窗框的话设计时自己加。
   - 后台自检 `nice -n 10 scripts/check-ui.sh workspace` 会离屏拍一张分屏，核对预览里真有字、输入文件不变、状态都在临时目录。
+- 商店截图（作者 2026-12-17 定的风格：SkyFolio 配色的背景、深蓝大标题、一行说明、带阴影的窗口，窗口里是 App 真实的画面）：
+  `scripts/store-screenshots/mac.sh 全新输出目录 [SkySheet 可执行文件]` 一次出 Mac App Store 的 6 张 2880×1800。
+  它先用 `make-demo.py`、`make-docx.py` 生成虚构的咖啡店项目（销售表、九月总结、开店计划书、菜单价目；只用 Python 标准库，
+  不用作者的数据，也不是 `Fixtures/`），再用 `--snapshot-workspace --size 1200x600` 拍，最后 `render.sh` 套 `template.html`、
+  用无界面的 Google Chrome 排版出图（不弹窗口）。标题和说明写在 `mac.sh` 里，只写已经发布的功能。生成的图和示例文件不进仓库；
+  传到 App Store Connect 用 `asc.mjs`（`docs/release.md`）。iPhone、iPad 下一版换成同一种设计时，在这里加脚本。
 - 测速（设计 8.2 节「性能」）：`swift build -c release --arch arm64 --product SkySheet` 以后
   `.build/arm64-apple-macosx/release/SkySheet --benchmark synthetic:data|synthetic:formulas|synthetic:styles|文件.xlsx
   [--benchmark-only …]`，逐帧报主线程 CPU 时间；`--benchmark-only verify` 逐像素核对局部重画，改了画法就跑。

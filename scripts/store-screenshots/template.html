@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+  /* 画布 1440×900 CSS 像素，按 2 倍出图 = 2880×1800（Mac App Store 支持的尺寸）。配色取 FolioTheme。 */
+  :root { --paper:#FFF2E6; --header:#F7E3C5; --peach:#FECEAF; --ink:#2C2E86; --sub:#664E49; --rule:#D4B5A2; --accent:#D4230E; }
+  body.dark { --paper:#302826; --header:#392D2A; --peach:#5D3A30; --ink:#FFEBDC; --sub:#E1C5B6; --rule:#735B50; --accent:#FFA78B; }
+  html, body { margin:0; width:1440px; height:900px; overflow:hidden; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif;
+         background: radial-gradient(120% 90% at 50% 0%, var(--paper) 55%, var(--peach) 140%); color: var(--ink);
+         display:flex; flex-direction:column; align-items:center; }
+  h1 { margin: 54px 0 0; font-size: 58px; font-weight: 750; letter-spacing: -0.02em; text-align:center; }
+  p  { margin: 12px 0 0; font-size: 23px; color: var(--sub); text-align:center; max-width: 1080px; line-height: 1.35; }
+  .window { margin-top: 36px; width: 1200px; border-radius: 16px; overflow: hidden; background: var(--header);
+            box-shadow: 0 30px 80px rgba(60,30,20,.28), 0 0 0 1px rgba(0,0,0,.08); }
+  body.dark .window { box-shadow: 0 30px 80px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.10); }
+  .bar { position: relative; height: 30px; display:flex; align-items:center; gap: 8px; padding: 0 14px; background: var(--header);
+         border-bottom: 1px solid var(--rule); font-size: 14px; color: var(--sub); }
+  .bar i { width: 12px; height: 12px; border-radius: 50%; display:inline-block; }
+  .bar i:nth-child(1){background:#FF5F57} .bar i:nth-child(2){background:#FEBC2E} .bar i:nth-child(3){background:#28C840}
+  .bar span { position:absolute; left:0; right:0; text-align:center; font-weight: 600; font-size: 13px; }
+  .window img { display:block; width:100%; }
+</style></head>
+<body class="__THEME__">
+  <h1>__TITLE__</h1>
+  <p>__SUB__</p>
+  <div class="window"><div class="bar"><i></i><i></i><i></i><span>__FILE__</span></div><img src="__IMAGE__"></div>
+</body></html>
