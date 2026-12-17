@@ -128,3 +128,41 @@ func chromeContrastChecks() {
         }
     }
 }
+
+/// 深色外观下格子也变深（CellPalette，2026-12-17 作者定）：空格子是深色纸底，默认黑字画成浅色，文件的填充色照原样；
+/// 浅色外观仍是白底。
+@MainActor
+func darkCellChecks() {
+    group("ui-9b: cells follow the dark appearance, file fills stay") {
+        let table = StyleTable(cellFormats: [CellFormat(), CellFormat(fillID: 2)],
+                               fills: [FillStyle(), FillStyle(pattern: "gray125"),
+                                       FillStyle(pattern: "solid", foreground: StyleColor(.rgb("F7E3C5")))])
+        var sheet = Sheet(id: 1, name: "Dark")
+        sheet.cells[CellAddress(a1: "A1")!] = Cell(value: .text("MMMMMMMM"))
+        sheet.cells[CellAddress(a1: "A3")!] = Cell(value: .empty, styleIndex: 1)
+        let session = SheetSession(workbook: Workbook(sheets: [sheet], styles: table))
+        @MainActor func render(_ palette: CellPalette) -> (NSBitmapImageRep, SheetCanvas) {
+            let canvas = SheetCanvas(session: session, fonts: FontBook(), palette: palette)
+            return (renderRegion(canvas, rows: 0..<10, columns: 0..<6, clip: CGRect(x: 0, y: 0, width: 700, height: 400)), canvas)
+        }
+        func srgb(_ color: NSColor) -> NSColor { color.usingColorSpace(.sRGB)! }
+        let (light, lightCanvas) = render(.light)
+        let (dark, darkCanvas) = render(.dark)
+        let empty = darkCanvas.rect(of: CellRange(a1: "C5")!)
+        let probe = (x: Int(empty.midX), y: Int(empty.midY))
+        check(luminance(light.colorAt(x: probe.x, y: probe.y)!) > 0.99, "light empty cells stay white")
+        let paper = srgb(dark.colorAt(x: probe.x, y: probe.y)!)
+        check(abs(paper.redComponent - 0x30 / 255.0) < 0.02 && abs(paper.blueComponent - 0x26 / 255.0) < 0.02,
+              "dark empty cells use the dark paper: \(paper)")
+        let filled = darkCanvas.rect(of: CellRange(a1: "A3")!)
+        let fill = srgb(dark.colorAt(x: Int(filled.midX), y: Int(filled.midY))!)
+        check(abs(fill.redComponent - 0xF7 / 255.0) < 0.02 && abs(fill.greenComponent - 0xE3 / 255.0) < 0.02,
+              "a file's own fill stays in dark: \(fill)")
+        let text = lightCanvas.rect(of: CellRange(a1: "A1")!)
+        var brightest = 0.0
+        for y in Int(text.minY)..<Int(text.maxY) { for x in Int(text.minX)..<Int(text.maxX) {
+            brightest = max(brightest, luminance(dark.colorAt(x: x, y: y)!))
+        } }
+        check(brightest > 0.6, "default black text is drawn light on dark cells: \(brightest)")
+    }
+}

@@ -162,6 +162,9 @@ final class MobileWorkbook {
 
     @discardableResult func commit() -> Bool {
         endReferenceSelection()
+        // 手机上打右括号麻烦：提交时补上缺的（FormulaTouchEntry，2026-12-17 作者定）。
+        let closed = FormulaTouchEntry.closingParentheses(input)
+        if ExactText(closed) != ExactText(input) { input = closed }
         guard ExactText(input) != ExactText(initialInput) else { return true }
         var changed = workbook
         changed.enter(CellInput.parse(input, dateSystem: workbook.dateSystem), at: address, sheet: sheetIndex)
