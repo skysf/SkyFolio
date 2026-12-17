@@ -292,6 +292,7 @@ final class MarkdownEditorController: NSViewController, NSTextViewDelegate {
         assigning = true
         defer { assigning = false }
         textStack.replaceCharacters(in: change.old, with: (text as NSString).substring(with: change.new))
+        textStack.setAttributes(MarkdownTextView.sourceAttributes, range: change.new)
         MarkdownSyntax.highlight(textView, changed: change.new)
     }
 
@@ -300,6 +301,13 @@ final class MarkdownEditorController: NSViewController, NSTextViewDelegate {
 
 @MainActor
 final class MarkdownTextView: NSTextView {
+    /// 原文统一用等宽字、跟随外观的文字颜色（语法颜色另由 MarkdownSyntax 用临时属性叠上去）。
+    /// 直接改 textStorage 写进去的字不会带上 typingAttributes：打开文件、AI 改稿、粘贴、回车都走这条路，
+    /// 不补的话会落成默认的 Helvetica 黑字，深色外观下几乎看不见（2026-12-17 整窗截图发现）。
+    static let sourceAttributes: [NSAttributedString.Key: Any] = [
+        .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular), .foregroundColor: NSColor.textColor,
+    ]
+
     var lineEnding: (() -> String)?
     var didUnmark: (() -> Void)?
     var documentUndo: (() -> UndoManager?)?
@@ -323,6 +331,8 @@ final class MarkdownTextView: NSTextView {
         // 撤销登记原字节快照，避免 GB18030 中退回的字被重新编码成另一组字节。
         allowsUndo = false
         font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        textColor = .textColor
+        typingAttributes = Self.sourceAttributes
         textContainerInset = NSSize(width: 16, height: 12)
         isVerticallyResizable = true
         isHorizontallyResizable = false
@@ -345,6 +355,7 @@ final class MarkdownTextView: NSTextView {
         guard isEditable, shouldChangeText(in: range, replacementString: text) else { return }
         // NSTextView.insertText 会把 CRLF 变成 LF，原文编辑用 TextKit 的字符替换保留实际字节。
         textStorage?.replaceCharacters(in: range, with: text)
+        textStorage?.setAttributes(Self.sourceAttributes, range: NSRange(location: range.location, length: text.utf16.count))
         setSelectedRange(NSRange(location: range.location + text.utf16.count, length: 0))
         didChangeText()
     }
