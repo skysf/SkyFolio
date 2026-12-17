@@ -58,6 +58,20 @@ final class MarkdownDocument: ReadOnlyDocument {
         editor.loadPreview(snapshot.markdown, from: url)
     }
 
+    /// 整窗截图（WorkspaceSnapshot）用：建和 makeWindowControllers 一样的编辑器，但不接自动保存（不碰版本历史）、
+    /// 不挂进工作区窗口，由截图自己摆进离屏窗口。正常打开不走这里。
+    func makeSnapshotEditor() -> MarkdownEditorController? {
+        guard let snapshot, let original = snapshot.source, let url = fileURL else { return nil }
+        source = original
+        if let content = snapshot.markdown { seedBlockCounters(from: content) }
+        let editor = MarkdownEditorController(document: self)
+        markdownPreview = editor.preview
+        self.editor = editor
+        editor.updateSource(original.text)
+        editor.loadPreview(snapshot.markdown, from: url)
+        return editor
+    }
+
     func replaceSource(_ next: OriginalText, title: String, aiRound: UUID? = nil, fromEditor: Bool = false, ranges: [MarkdownSourceChange]? = nil) {
         guard !isEditingLocked, let previous = source, previous.bytes != next.bytes || previous.format != next.format else { return }
         AIUndoGrouping.step(undoManager) {

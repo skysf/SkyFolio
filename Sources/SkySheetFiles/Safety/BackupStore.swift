@@ -60,7 +60,13 @@ public struct BackupStore: Sendable {
 
 /// 备份和恢复副本放在哪里。
 public enum SafetyFolders {
+    /// Mac 的整窗截图模式（`--snapshot-workspace`）把这个目录整个换到临时目录：打开文档时查的版本历史、备份、
+    /// 恢复副本都落在那里，不读写用户真实的应用目录（作者截图时正开着正式版）。只在截图开始前、主线程上设一次；
+    /// 正常使用永远是 nil。
+    nonisolated(unsafe) public static var applicationSupportOverride: URL?
+
     public static var applicationSupport: URL {
+        if let override = applicationSupportOverride { return override }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
         #if os(iOS)
