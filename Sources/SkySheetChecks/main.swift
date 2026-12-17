@@ -49,6 +49,11 @@ if CommandLine.arguments.contains("--markdown-writing") {
     finishChecks()
 }
 
+if CommandLine.arguments.contains("--touch-editing") {
+    touchEditingChecks()
+    finishChecks()
+}
+
 if CommandLine.arguments.contains("--readers") {
     markdownChecks()
     wordChecks()
@@ -85,6 +90,7 @@ financialChecks()
 xlsxReadChecks()
 namespaceChecks()
 editingChecks()
+touchEditingChecks()
 rowColumnChecks()
 xlsxWriteChecks()
 storedFormulaChecks()

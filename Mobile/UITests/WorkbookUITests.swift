@@ -147,6 +147,43 @@ final class WorkbookUITests: XCTestCase {
         XCTAssertTrue(b1.waitForExistence(timeout: 10))
         XCTAssertTrue((b1.value as? String ?? "").isEmpty)
     }
+
+    /// 双击格子直接编辑；打完函数名点格子自动补「(」，括号里连点两格连成区域、再点挪终点，回车补「)」（2026-12-17 作者定）。
+    @MainActor func testTapToEditAndPickRange() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        func awaitValue(_ value: String, of element: XCUIElement) -> Bool {
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: element)],
+                           timeout: 10) == .completed
+        }
+        app.buttons["file-Arithmetic.xlsx"].tap()
+        let input = app.textFields["formula-input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 15))
+        // A6、A7、B7 在样本里是空的，iPhone 不滚动也看得见。
+        func edit(_ id: String, _ text: String) {
+            let cell = app.buttons[id]
+            XCTAssertTrue(cell.waitForExistence(timeout: 5))
+            cell.doubleTap()
+            let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: input)
+            XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 5), .completed, "Double tapping \(id) starts editing")
+            input.typeText(text)
+        }
+        edit("cell-A6", "2\n")
+        edit("cell-A7", "3\n")
+        edit("cell-B7", "=sum")
+        app.buttons["cell-A6"].tap()
+        XCTAssertTrue(awaitValue("=sum(A6", of: input), "Tapping after a function name shows \(String(describing: input.value))")
+        app.buttons["cell-A7"].tap()
+        XCTAssertTrue(awaitValue("=sum(A6:A7", of: input), "A second tap makes a range: \(String(describing: input.value))")
+        app.buttons["cell-A8"].tap()
+        XCTAssertTrue(awaitValue("=sum(A6:A8", of: input), "A third tap moves the end: \(String(describing: input.value))")
+        input.typeText("\n")
+        let b7 = app.buttons["cell-B7"]
+        XCTAssertTrue(awaitValue("5", of: b7), "B7 shows \(String(describing: b7.value))")
+        b7.tap()
+        XCTAssertTrue(awaitValue("=sum(A6:A8)", of: input), "The missing parenthesis was added: \(String(describing: input.value))")
+    }
 }
 
 final class ReaderUITests: XCTestCase {
