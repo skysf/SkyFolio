@@ -50,7 +50,8 @@ Mac 为什么先走商店外：Mac App Store 要求 App Sandbox。AI 按路径�
   `https://downloads.skylu.ai/skyfolio/…`。用 SkyCut 仓库的 `scripts/r2.py`（`put`，缓存给 `IMMUTABLE`），
   先 `set -a; source ~/.config/srtflow/r2.env; set +a`，令牌只给这个桶，不打印。传完之前别去访问新地址，不然 CDN 会把 404 缓存下来。
   传完下载回来比一次 SHA-256，再在个人网站仓库把 `_redirects` 的 `/download/skyfolio` 改指向新文件（那个仓库合并即部署）。
-  2026-12-17 这样发了 0.8.4（上一版公开的是 0.3.11）。
+  2026-12-17 这样发了 0.8.4（上一版公开的是 0.3.11），同一天又发了 0.8.5：第一版深色外观下格子也变深，和官网的深色截图一致
+  （PR #47；`build-app.sh` 一次做完签名、App 和 DMG 的公证，传完下载回来 SHA-256 一致）。
 
 ## iPhone、iPad 上 App Store（2026-12-17 起）
 
@@ -100,6 +101,8 @@ VERSION=0.9.0 UPLOAD=0 scripts/signing/upload-ios.sh   # 只导出 .ipa 到 dist
   说明导出时用的是苹果那边替团队管理的分发证书（云端管理）。所以不新建、不导入任何证书。
 - 第一次跑时，Xcode 会在开发者账号里替 App ID 打开 iCloud，并生成描述文件。2026-12-17 第一次上传（0.9.0，构建 245）就是这样：
   App ID 自动打开了 iCloud，导出和上传都通过，没有警告，作者不用去开发者网站建容器。
+  同一天作者在 TestFlight 里试了 245 以后要的改动（深色格子、手机上少打字的公式输入，PR #47）合并后，又传了构建 249，
+  版本号还是 0.9.0：送审前同一个版本号可以一直传新构建，送审时选最新的那个。
 - 脚本上传前会核对包里的版本号、构建号、加密声明、隐私清单和 iCloud entitlement，有一样不对就不传。
 - 传完以后：在 TestFlight 里装到作者的 iPhone、iPad 上验收。内部测试组叫 "Sky"，照 SkyPair 建的：能看到所有构建，测试员是作者。商店资料用 `asc.mjs` 填（改之前告诉作者）；
   App 隐私标签由作者在网页上填；送审由作者自己点。
