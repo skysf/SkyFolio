@@ -47,7 +47,7 @@ public struct AxisLayout: Sendable {
 ///
 /// 换算照 Excel 的定义：列宽 W 的单位是「默认字体里数字的最大宽度 d」，W → ⌊(256W + ⌊128/d⌋)/256 × d⌋ 像素，
 /// 默认列 8.43 个字符（d = 7 时正好 64 像素）。d 要按我们真正用的字体量（App 量好传进来）：Mac 上替代「等线」的苹方，
-/// 数字比 Windows 上宽，还按 7 算的话，Excel 里放得下的 ¥26,318.40 在我们这里变成 ###（2026-10-08 截图里 K 列就是）。
+/// 数字比 Windows 上宽，还按 7 算的话，Excel 里放得下的人民币金额在我们这里变成 ###（2026-10-08 截图里样例的 K 列就是）。
 /// 行高 h（磅）→ h × 4/3 像素。屏幕点 = 像素 × 缩放比例。字号同样 × 4/3，比例和 Excel、腾讯文档一致。
 public struct SheetGeometry: Sendable {
     public let columns: AxisLayout

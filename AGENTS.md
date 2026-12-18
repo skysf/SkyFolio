@@ -35,7 +35,7 @@ Claude Code、Codex 等通过 Mac 的 MCP（`skyfolio`）读表和文档，把�
 8. 这个仓库是公开的：作者的个人信息（姓名、Team ID、账号状态、生意情况、本机凭据和基础设施的细节）不写进仓库，
    也不进 issue、PR、提交说明。这些写在作者本机给几家 AI 共用的全局规则里，仓库里只写「见本机全局规则」。
    编译要用的（Xcode 工程里的 Team ID、`packaging/signing-identity.sha1`、脚本里的默认值）照旧留在仓库。
-   `Fixtures/loan.xlsx` 是 2026-10-08 作者同意公开的真实样例（见 `Fixtures/README.md`），要不要换成虚构数据待作者定（`TODO.md`）。
+   `Fixtures/` 里只放编造的数据（见 `Fixtures/README.md`）。
 
 ## 工作方式（作者定）
 
