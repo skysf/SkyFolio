@@ -880,11 +880,11 @@ Tools by need:
   显式指定；打包时间（UTC）写进 Info.plist 的 `SkySheetBuildDate`，get_status 报给 AI。产物是 `dist/SkySheet.app` 和
   `dist/SkySheet-<版本>-arm64.dmg`，DMG 里带「首次打开必读」。
 - **2026-11-26 起改用 Developer ID 签名并公证**（作者定，这样的包才能发给别人）：`sign-app.sh` 用 login 钥匙串里的
-  `Developer ID Application: TIANYU LU (26TVX3S9FR)`，开强化运行时、带时间戳；`notarize.sh` 公证、钉票据；
+  Developer ID 证书（名字见本机全局规则），开强化运行时、带时间戳；`notarize.sh` 公证、钉票据；
   `create-identity.sh` 删了。商店外、App Store 各用哪把证书，见 `docs/release.md`。下面是原来的做法，留作历史。
 - 签名 `scripts/signing/`（`common.sh`、`create-identity.sh`、`sign-app.sh`）：从 SrtFlow 搬，改成：
   - 证书叫「Skylu Signing」：自签名、只能签代码、20 年；
-  - 私钥在仓库外的 `~/.config/skylu/signing/`（专用钥匙串和它的密码文件，目录 700、文件 600），要进 Time Machine 备份；
+  - 私钥在仓库外（专用钥匙串和它的密码文件，目录 700、文件 600），要进 Time Machine 备份；
   - 仓库里只钉证书的 SHA-1：`packaging/signing-identity.sha1`；
   - 只经 `sign-app.sh` 签：先签 `Contents/Helpers/skysheet-mcp`，再签外层；
   - **永远不重建证书**。换机器就把整个目录拷过去；这台机器上没有，就停下来问作者。
