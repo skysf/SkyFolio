@@ -884,7 +884,7 @@ Tools by need:
   `create-identity.sh` 删了。商店外、App Store 各用哪把证书，见 `docs/release.md`。下面是原来的做法，留作历史。
 - 签名 `scripts/signing/`（`common.sh`、`create-identity.sh`、`sign-app.sh`）：从 SrtFlow 搬，改成：
   - 证书叫「Skylu Signing」：自签名、只能签代码、20 年；
-  - 私钥在仓库外的 `~/.config/skylu/signing/`（专用钥匙串和它的密码文件，目录 700、文件 600），要进 Time Machine 备份；
+  - 私钥在仓库外（专用钥匙串和它的密码文件，目录 700、文件 600），要进 Time Machine 备份；
   - 仓库里只钉证书的 SHA-1：`packaging/signing-identity.sha1`；
   - 只经 `sign-app.sh` 签：先签 `Contents/Helpers/skysheet-mcp`，再签外层；
   - **永远不重建证书**。换机器就把整个目录拷过去；这台机器上没有，就停下来问作者。

@@ -12,11 +12,13 @@
   2. 跑完 `gh run download <run id> -n SkyFolio-x.y.z-arm64-adhoc -D 新目录` 拿到 zip，`ditto -x -k <zip> 新目录` 解开；
   3. 本机 `scripts/signing/sign-app.sh <解出的 SkyFolio.app>` 签名，再 `scripts/signing/notarize.sh <同一个 App>` 公证、钉票据。
      CI 的包用 ad-hoc 签名，证书、私钥和公证凭据都只在本机；
-  4. 核对 `codesign -dvv <App>` 的 Authority 是本机全局规则里那张 Developer ID 证书（`sign-app.sh` 签完也会核对），
+  4. 核对 `codesign -dvv <App>` 的 Authority 是本机全局规则里那张 Developer ID 证书（`sign-app.sh` 按钉着的 SHA-1 选证书，
+     签完只核对「Apple 签发 + Team ID」，证书名字要人看），
      `spctl --assess --type execute -vv <App>` 是 accepted、source=Notarized Developer ID（`notarize.sh` 最后会打出来）。
   CI 不传 DMG（里面是 ad-hoc 签的包，不能给人）；发版的 DMG 照旧本机 `build-app.sh` 出，签名和公证都在本机做（设计第十一节）。
 - **装包时 SkyFolio 开着**：作者同意替他退出，但要正常退出（`osascript -e 'tell application id "ai.skylu.skyfolio" to quit'`），
-  让 App 有机会问「要不要保存」。最多等 60 秒；还没退出，多半是在等作者回答保存提示，这时停下来告诉作者，不要 `kill`。
+  让 App 有机会问「要不要保存」。之后用 `pgrep -x SkyFolio` 确认进程没了再装，最多等 60 秒；还没退出，多半是在等作者回答保存提示，
+  这时停下来告诉作者，不要 `kill`。
 
 ## 发布渠道和用哪把证书（作者 2026-11-26 定）
 
