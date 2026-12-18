@@ -100,6 +100,25 @@ VERSION=0.9.0 UPLOAD=0 scripts/signing/upload-ios.sh   # 只导出 .ipa 到 dist
 - 传完以后：在 TestFlight 里装到作者的 iPhone、iPad 上验收。内部测试组叫 "Sky"，照 SkyPair 建的：能看到所有构建，测试员是作者。商店资料用 App Store Connect API 填（脚本见本机全局规则，改之前告诉作者）；
   App 隐私标签由作者在网页上填；送审由作者自己点。
 
+### 审核备注、录屏和样例文件（2026-12-18 起）
+
+0.9.0 第一次送审，苹果回了 Guideline 2.1 Information Needed（「2.1.0 Performance: App Completeness」）。这是新 App 常收到的
+补资料信，不是说 App 有问题，版本状态也会显示 Rejected。它要七样：在真机、最新系统上录屏（从桌面点开 App 开始，
+走一遍常用流程）、用途和用户、使用说明（账号或样例文件）、用到的外部服务、各地区有没有差别、受监管行业的资质、内购。
+- **怎么回**（2026-12-18 这样做的）：
+  - 作者在 iPhone 上录屏。
+  - AI 用 API 把七项的英文回答写进 App Review Information 的 Notes（上限 4,000 字），
+    录屏挂成审核附件（`appStoreReviewAttachments`：先建记录，再按返回的 `uploadOperations` 分段 PUT，最后 PATCH `uploaded` 和 MD5）。
+  - 作者在网页的审核消息里回复（回复框上限 3,999 字），正文用同一份说明，开头加一句问候，视频再附一次。
+  - 回复以后 Resubmit 按钮是灰的，这是正常的：审核员看了回复会接着审；要重新提交时按钮会变亮，作者自己点。
+- **Notes 现在写了**：不用账号、不联网、没有第三方服务；AI 只在商店外的 Mac 版里（官网讲 AI，免得审核员问 AI 在哪）；
+  首页的 Slides 筛选只列出已有的 PowerPoint 文件，打开时提示以后支持；样例文件的下载链接和用法。
+  全文在 App Store Connect 里，以后每次送审照用，功能变了跟着改。
+- **样例文件包**：`https://downloads.skylu.ai/skyfolio/skyfolio-sample-files-v1.zip`。审核员在 Safari 里下载、在「文件」里解压，
+  再用 Open File… 打开。v1 里是商店截图那套虚构的咖啡店项目（表格、CSV、Markdown）加一份员工手册 docx，
+  手册是一次性生成的。以后用 `scripts/store-screenshots/review-samples.sh 输出目录 版本号` 生成，Word 换成截图用的开店计划书。
+  下载站的对象永久缓存，内容变了就换个版本号，审核备注里的链接跟着改。上传和核对的步骤见本机全局规则「官网下载文件的发布」。
+
 ### 工程里为上架做的（2026-12-17）
 
 - **隐私清单** `Mobile/App/PrivacyInfo.xcprivacy`：不追踪，不收集数据。只声明了「文件时间戳」这一类 API，
