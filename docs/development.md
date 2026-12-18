@@ -70,6 +70,7 @@
   不用作者的数据，也不是 `Fixtures/`），再用 `--snapshot-workspace --size 1200x600` 拍，最后 `render.sh` 套 `template.html`、
   用无界面的 Google Chrome 排版出图（不弹窗口）。标题和说明写在 `mac.sh` 里，只写已经发布的功能。生成的图和示例文件不进仓库；
   传到 App Store Connect 用本机的 API 脚本（见本机全局规则）。iPhone、iPad 下一版换成同一种设计时，在这里加脚本。
+  同一套示例也给审核员当样例文件：`review-samples.sh 输出目录 版本号` 打成 zip（`make-demo.py --plain` 去掉 AI 标记），用法见 `docs/release.md`。
 - 测速（设计 8.2 节「性能」）：`swift build -c release --arch arm64 --product SkySheet` 以后
   `.build/arm64-apple-macosx/release/SkySheet --benchmark synthetic:data|synthetic:formulas|synthetic:styles|文件.xlsx
   [--benchmark-only …]`，逐帧报主线程 CPU 时间；`--benchmark-only verify` 逐像素核对局部重画，改了画法就跑。
