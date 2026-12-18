@@ -1,10 +1,13 @@
 """商店截图和官网截图用的示例项目：虚构咖啡店九月的销售表（Sales 原始数据、AI 写的 Summary）、一篇 Markdown 总结、一份菜单价目 CSV。
-全是编的数字，不用作者的数据，也不是测试用的 Fixtures。只用 Python 标准库。用法：make-demo.py 输出文件夹"""
+全是编的数字，不用作者的数据，也不是测试用的 Fixtures。只用 Python 标准库。用法：make-demo.py 输出文件夹 [--plain]
+--plain 给 App Review 的样例文件包用（review-samples.sh）：Summary 不带「AI 写的」标记和紫色标签，Markdown 末尾不提截图。
+iPhone、iPad 版没有 AI 功能，审核员在样例里看到 AI 标记会问 AI 在哪。"""
 import json, random, sys, zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
+plain = "--plain" in sys.argv[1:]
+out = Path(next(a for a in sys.argv[1:] if a != "--plain")); out.mkdir(parents=True, exist_ok=True)
 rng = random.Random(20261217)
 stores = ["Campus", "Downtown", "Riverside", "Airport"]
 products = [("Latte", 5.10), ("Americano", 3.80), ("Cold Brew", 4.70), ("Flat White", 4.90), ("Matcha Latte", 5.50), ("Mocha", 5.30)]
@@ -105,7 +108,7 @@ for p, _ in products:
                          cell(f"C{r}", rev, 2, f"SUMIF({C},$A{r},{E})"), cell(f"D{r}", round(rev / cups, 6), 12, f"C{r}/B{r}"),
                          cell(f"E{r}", round(rev / tot_rev, 6), 3, f"C{r}/$C${t}")])); r += 1
 summ_view = '<sheetViews><sheetView tabSelected="1" workbookViewId="0"><selection activeCell="C6" sqref="C6"/></sheetView></sheetViews>'
-summ_xml = sheet_xml(summ, [18, 12, 14, 12, 10], extra_pr='<sheetPr><tabColor rgb="FFAF52DE"/></sheetPr>', views=summ_view)
+summ_xml = sheet_xml(summ, [18, 12, 14, 12, 10], extra_pr="" if plain else '<sheetPr><tabColor rgb="FFAF52DE"/></sheetPr>', views=summ_view)
 
 ai = json.dumps({"c": "Claude Code", "m": "claude-opus-5-5", "t": "2026-12-17T08:00:00Z"}, sort_keys=True, separators=(",", ":"))
 parts = {
@@ -118,6 +121,11 @@ parts = {
  "xl/worksheets/sheet2.xml": summ_xml,
  "docProps/custom.xml": f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{{D5CDD505-2E9C-101B-9397-08002B2CF9AE}}" pid="2" name="SkySheet.AI.2"><vt:lpwstr>{escape(ai)}</vt:lpwstr></property></Properties>',
 }
+if plain:  # 去掉标记 AI 作者的部件，连同它的内容类型和关系
+    del parts["docProps/custom.xml"]
+    parts["[Content_Types].xml"] = parts["[Content_Types].xml"].replace('<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>', "")
+    parts["_rels/.rels"] = parts["_rels/.rels"].replace('<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/>', "")
+    assert "custom" not in parts["[Content_Types].xml"] + parts["_rels/.rels"]
 with zipfile.ZipFile(out / "Coffee Sales.xlsx", "w", zipfile.ZIP_DEFLATED) as z:
     for name, text in parts.items():
         z.writestr(name, text)
@@ -126,6 +134,7 @@ by_store = []
 for s in stores:
     rev = sum(x[4] for x in rows if x[1] == s)
     by_store.append(f"| {s} | ${rev:,.0f} | {rev / tot_rev:.1%} |")
+whose = "SkyFolio" if plain else "SkyFolio's screenshots"
 note = f"""# September review
 
 Revenue reached **${tot_rev:,.0f}** from {tot_cups:,} cups. Campus led again, and Riverside grew the most.
@@ -142,7 +151,7 @@ Revenue reached **${tot_rev:,.0f}** from {tot_cups:,} cups. Campus led again, an
 2. Plan the October seasonal menu
 3. Share the numbers with the store leads
 
-> Sample notes for SkyFolio's screenshots. The numbers come from the Summary sheet in *Coffee Sales.xlsx*.
+> Sample notes for {whose}. The numbers come from the Summary sheet in *Coffee Sales.xlsx*.
 """
 (out / "September Review.md").write_text(note)
 # 菜单价目：让项目栏里除了表格、笔记、Word 还有一个 CSV。
