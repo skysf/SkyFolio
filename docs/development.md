@@ -12,6 +12,8 @@
 - 这台电脑是 16 GB 的 M1，作者同时还在跑别的项目：本机编译、测试都加 `nice -n 10`，不跟作者手上的活抢；内存明显吃紧时先停下，改放 CI。
 - 测试只在后台跑：不弹窗、不抢焦点、不模拟键鼠。
 - GitHub 免费账号同一时间最多 5 台 macOS，所有项目共用，SkyCut 的 CI 常常占满。SkyFolio 优先级最低，排队就等，不去动别的项目的 CI。
+  CI 因为分不到机器被取消，默认重跑、接着排队。想用本机的结果代替 CI 合并，每次都要先问作者、单独同意
+  （2026-12-17 只为 PR #43 破例过一次，硬规矩第 7 条没改）。
 
 ## 编译和自检
 
@@ -67,7 +69,7 @@
   它先用 `make-demo.py`、`make-docx.py` 生成虚构的咖啡店项目（销售表、九月总结、开店计划书、菜单价目；只用 Python 标准库，
   不用作者的数据，也不是 `Fixtures/`），再用 `--snapshot-workspace --size 1200x600` 拍，最后 `render.sh` 套 `template.html`、
   用无界面的 Google Chrome 排版出图（不弹窗口）。标题和说明写在 `mac.sh` 里，只写已经发布的功能。生成的图和示例文件不进仓库；
-  传到 App Store Connect 用 `asc.mjs`（`docs/release.md`）。iPhone、iPad 下一版换成同一种设计时，在这里加脚本。
+  传到 App Store Connect 用本机的 API 脚本（见本机全局规则）。iPhone、iPad 下一版换成同一种设计时，在这里加脚本。
 - 测速（设计 8.2 节「性能」）：`swift build -c release --arch arm64 --product SkySheet` 以后
   `.build/arm64-apple-macosx/release/SkySheet --benchmark synthetic:data|synthetic:formulas|synthetic:styles|文件.xlsx
   [--benchmark-only …]`，逐帧报主线程 CPU 时间；`--benchmark-only verify` 逐像素核对局部重画，改了画法就跑。
@@ -97,3 +99,30 @@
 - 注释和文档用中文，写「为什么」；和作者沟通用中文。
 - 参考实现：SrtFlow（本机 `../srt_vtt/app_files`，或 `github.com/skysf/SrtFlow`）。签名、MCP 三段结构、自检程序的
   写法从那里搬，按设计删减。
+
+## 多个 AI 怎么分工
+
+AGENTS.md「工作方式」的细节。作者说「你是 Master」时照这里做；没说时，会话照常自己动手。
+
+- **Master**：写任务单，派活，盯进度，读报告、PR 和 CI 状态，做决定，向作者汇报，自己不写代码。
+  建临时 worktree、查 PR 和 CI 状态这类控制性的小命令可以自己跑。为了写好任务单可以读代码。
+- **写代码、返工**：派 Claude 子会话（Agent 工具，model 设 opus，effort 设 xhigh，worktree 隔离）。最难、最敏感的修复可以用 max。
+  写代码的会话开 PR，不合并；审查过了、CI 绿了，由 Master 合并。
+- **审查**：派 Codex，每次开一个新会话，用它配置里的默认模型（现在是 gpt-6.2-sol），强度 xhigh。
+  在检出 PR 最新提交的临时 worktree 里审，用 workspace-write 沙盒，能编译、跑探针；不许提交、推送或评论。放后台跑：
+  ```
+  nice -n 10 codex exec -c 'model_reasoning_effort="xhigh"' -s workspace-write \
+    --add-dir ~/Library/Caches/org.swift.swiftpm --add-dir ~/Library/org.swift.swiftpm \
+    -C <检出目录> --color never -o <结果文件> - < 任务单.md
+  ```
+  - 只读代码、不用编译的审查用 `-s read-only`。只读沙盒里的结论是读代码推出来的，修的会话要先复现再改。
+  - `codex review --base main` 不能同时带自定义说明，要带说明就用上面的 `codex exec`。
+  - 日志里反复出现的 `failed to refresh available models` 不影响结果。
+- **任务单怎么写**（2026-11-16 PR #12 被审查拦了三轮以后定的）：
+  - 只写目标、例子和底线，不替写代码的人定具体判断规则。拿不准的语义先查文档，或者问作者。
+    那三轮拦下的 10 条里，4 条出在任务单里凭推测定的规则上。
+  - 修复范围尽量窄：只修发现的那个问题，不借机重新设计整块逻辑。
+  - 底线：main 能处理对的输入，一个都不许变差。准备一组固定的回归用例守这条线。
+  - 公式和数值以 Excel 真实算出的结果为准（比如 IronCalc 里由 Excel 保存的测试文件），不只靠推导。
+- **收尾**：一批修复最多审两轮。第二轮还有必须改的，就把那一项退回 main 的行为，记进设计的已知不足。
+  先想好退回 main 会不会更糟；事先定好兜底的保守做法，才收得了尾。
