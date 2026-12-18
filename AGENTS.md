@@ -26,13 +26,22 @@ Claude Code、Codex 等通过 Mac 的 MCP（`skyfolio`）读表和文档，把�
 5. 签名只经 `scripts/signing/` 里的脚本（`sign-app.sh` 签名，`notarize.sh` 公证，`upload-ios.sh` 归档、上传 iPhone 和 iPad 版）。证书按发布渠道选（作者 2026-11-26 定，细节见 `docs/release.md`）：
    商店外的 Mac 版用 Developer ID 并公证，上 App Store 用 Apple Distribution。签名和公证只在本机做，私钥和凭据不进 CI、
    不进仓库。证书永远不重建（包括旧的「Skylu Signing」），这台机器上没有就停下来问作者。
-   Mac 版的签名和公证这台机器上已经配好（作者 2026-12-14 定）：证书 `Developer ID Application: TIANYU LU (26TVX3S9FR)`，
-   公证凭据 `notary-26TVX3S9FR`，都在登录钥匙串里，所有 Mac App 共用。不新建证书或凭据，不找作者要密码或 .p8，
-   不读取、打印、复制任何密钥。公证不是 Accepted 就停下看日志。步骤见 `docs/release.md`。
-   上架用 App Store Connect API 时走本机的 `~/.appstoreconnect/asc.mjs`，密钥和 ID 都配好了：不打印密钥，不复制进仓库，用法见 `docs/release.md`。
+   签名证书、公证凭据和 App Store Connect API 这台机器上都已经配好，所有 App 共用，名字和用法写在本机的全局规则里
+   （见第 8 条）。不新建证书或凭据，不找作者要密码或 .p8，不读取、打印、复制任何密钥。公证不是 Accepted 就停下看日志。
+   步骤见 `docs/release.md`。
 6. MCP：小程序的 stdout 只写 MCP 消息；工具清单只有一份（`SkySheetMCPKit`）；给模型看的文字只用英文，总说明不超过
    2,048 个字符。
 7. main 禁止直推：开分支、提 PR，CI 绿了再合。
+8. 这个仓库是公开的：作者的个人信息（姓名、Team ID、账号状态、生意情况、本机凭据和基础设施的细节）不写进仓库，
+   也不进 issue、PR、提交说明。这些写在作者本机的全局规则里（几家 AI 共用的那份，各家都会自动读到），仓库里只写「见本机全局规则」。
+
+## 工作方式（作者定）
+
+- **授权**（2026-11-16 定，2026-12-18 确认仍有效）：取舍由 AI 直接定，定完在汇报里说明理由，不用一个个问作者。
+  这几种照旧先问：碰到硬规矩的；删除、强推这类撤不回的；对外发布、改线上内容的；作者在对话里说了要先讨论的。
+- **Master 分工**：作者说「你是 Master」时，这个会话只指挥、不动手写代码：写任务单、派活、盯进度、读报告和 CI、做决定、向作者汇报。
+  写代码派 Claude 子会话（Opus，强度 xhigh）；审查派 Codex（用它配置里的默认模型，现在是 gpt-6.2-sol，强度 xhigh）。
+  同一时间只跑一个重任务。细节见 `docs/development.md`「多个 AI 怎么分工」。
 
 ## 文档目录
 
@@ -41,7 +50,7 @@ Claude Code、Codex 等通过 Mac 的 MCP（`skyfolio`）读表和文档，把�
 | 所有没做完的事 | `TODO.md` |
 | 每条决定和理由（下称「设计」） | `docs/plans/2026-10-08-skysheet-design.md` |
 | 2026-11-15、11-16 定的计划：同一个 App 还开 Word 和 Markdown、改名 SkyFolio、以后给别人用（下称「新方案」）。按设计第十三节的里程碑一步步做，还没做的别当成已经有了 | `docs/plans/2026-11-15-skyfolio-word-markdown.md` |
-| 编译、自检、CI、截图、测速、试 MCP；写代码的规矩 | `docs/development.md` |
+| 编译、自检、CI、截图、测速、试 MCP；写代码的规矩；多个 AI 怎么分工 | `docs/development.md` |
 | 打包、签名、公证；Apple 开发者账号；发布渠道 | `docs/release.md` |
 | MCP 的长期约束 | `docs/architecture/mcp.md` |
 | 真机检查清单，每个里程碑一份 | `docs/testing/` |
