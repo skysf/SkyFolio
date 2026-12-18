@@ -6,7 +6,9 @@ import SkySheetFiles
 /// 样例是编造的数据（2026-12-18），缓存值由 scripts/fixtures/recalc-loan.py 另用 Python 算出，不经过我们的引擎。
 ///
 /// 容差分两档：普通公式 1e-13（缓存值只存 15 位有效数字，我们用 Decimal 算得更准，差在第 15 位以后）；
-/// 用到 RATE 的放宽到 1e-9：两边都是迭代解，原来腾讯文档算的缓存值和精确解最多差 6.5e-11，这档容差留着。
+/// 公式原文里直接写了 RATE( 的放宽到 1e-9：两边都是迭代解，原来腾讯文档算的缓存值和精确解最多差约 6.6e-11，这档容差留着。
+/// 只是间接引用 RATE 结果的公式按普通档比：现在的缓存值是精确解，实测差在 1e-14 以内。
+/// 每个公式格都必须带缓存值：少了一个就算失败，免得样例被改坏时悄悄少比。
 @MainActor
 func goldenLoanChecks() {
     guard let workbook = loadLoanFixture() else { return }
@@ -35,8 +37,14 @@ func goldenLoanChecks() {
         checkEqual(report.circular.count, 0, "no cycles")
 
         var worst = (plain: 0.0, plainAt: "", rate: 0.0, rateAt: "")
+        var compared = 0
         recalculated.sheets[0].cells.forEach { address, cell in
-            guard let formula = cell.formula, let cached = formula.cachedValue else { return }
+            guard let formula = cell.formula else { return }
+            guard let cached = formula.cachedValue else {
+                fail("\(address.a1) =\(formula.source): the fixture has no cached value")
+                return
+            }
+            compared += 1
             guard case .number(let expected) = cached, case .number(let actual) = cell.value else {
                 checkEqual(cell.value, cached, "\(address.a1) =\(formula.source)")
                 return
@@ -48,6 +56,7 @@ func goldenLoanChecks() {
             if iterative, error > worst.rate { worst.rate = error; worst.rateAt = address.a1 }
             if !iterative, error > worst.plain { worst.plain = error; worst.plainAt = address.a1 }
         }
+        checkEqual(compared, 124, "formulas compared with a cached value")
         print("golden: worst relative error \(worst.plain) at \(worst.plainAt) (plain), \(worst.rate) at \(worst.rateAt) (RATE)")
     }
 
