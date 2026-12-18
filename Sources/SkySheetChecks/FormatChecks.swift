@@ -1,7 +1,7 @@
 import Foundation
 import SkySheetCore
 
-/// 设计第十二节第 2 条：数字格式。前几组的期望值来自样例 loan.xlsx 里腾讯文档的实际显示。
+/// 设计第十二节第 2 条：数字格式。第一组用的是样例 loan.xlsx 里的格子和格式（数值是编造的）；格式的显示规则当初对照腾讯文档定下。
 @MainActor
 func formatChecks() {
     func shows(_ code: String, _ value: CellValue, _ expected: String, color: FormatColor? = nil,
