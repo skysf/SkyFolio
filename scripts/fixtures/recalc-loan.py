@@ -8,15 +8,18 @@
 只认这份样例用到的写法，碰到别的就报错退出，不猜、不悄悄算错：
 - 公式：数字、单元格引用（可带 $）、SUM 里的区域、加减乘除、括号、正负号；函数只有 SUM 和
   RATE(期数, 每期付款, 现值)。
-- 格子：必须带 r 属性；<f> 只能是普通公式（共享公式、数组公式都报错）；公式格只能是数字类型。
+- 格子：不带命名空间前缀（<x:c> 这种报错）；属性要全认得出来，必须有 r；<f> 只能是普通公式
+  （共享公式、数组公式都报错）；公式格只能是数字类型。
   算术里引用的格子只能是数字或空格子（空格子当 0）；SUM 的区域里跳过文字（Excel 也这样），
-  布尔值、错误值、日期这些类型一律报错。
-- zip：条目从头紧挨着排、没有 data descriptor、没有 zip64、没有加密，压缩方式只有存储和 deflate。
+  布尔值、错误值、日期、内联文字参与算术一律报错。
+- zip：条目从头紧挨着排、没有 data descriptor、没有 zip64、没有加密，压缩方式只有存储和 deflate，
+  CRC 和大小要和头里写的一致。
 
   recalc-loan.py check Fixtures/loan.xlsx        重算，和文件里的缓存值比，对不上就退出 1
   recalc-loan.py write 输入.xlsx 输出.xlsx       重算，把缓存值写进新文件。只重写 sheet1.xml（按它原来的
                                                  压缩方式），别的 zip 条目、头和先后逐字节照抄；写完自己读回来
-                                                 再核一遍，核不过就不留输出
+                                                 再核一遍；先写到同目录下独占的临时文件，读回来比对
+                                                 无误才替换目标，出错不留半个文件
 
 只用 Python 标准库。
 """
@@ -25,6 +28,7 @@ import os
 import re
 import struct
 import sys
+import tempfile
 import zipfile
 import zlib
 from decimal import Decimal, getcontext
@@ -33,7 +37,7 @@ getcontext().prec = 50
 
 SHEET = "xl/worksheets/sheet1.xml"
 CELL = re.compile(r"<c\b([^>]*?)(/>|>(.*?)</c>)", re.S)
-ATTR = re.compile(r'([\w:]+)="([^"]*)"')
+ATTR = re.compile(r"""\s+([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 # 格子里允许的写法：可选的普通公式，后面跟可选的缓存值（<v>…</v>、<v/>）或内联文字（<is>…</is>）
 INNER = re.compile(r"(?:<f>([^<]*)</f>)?(?:<v>([^<]*)</v>|<v/>|(<is>.*?</is>))?", re.S)
 KINDS = {"n", "s", "str", "inlineStr", "b", "e", "d"}
@@ -105,6 +109,8 @@ def read_zip(data):
         body = data[offset + len(header):offset + len(header) + csize]
         entries.append((name, header, body, central, offset))
         pos += len(central)
+    if pos != end:
+        raise ValueError("zip 的中央目录长度和记录对不上")
     # 本地条目要从文件开头紧挨着排到中央目录，中间没有别的字节，照抄时才不会丢东西
     expected = 0
     for _, header, body, _, offset in sorted(entries, key=lambda e: e[4]):
@@ -117,9 +123,14 @@ def read_zip(data):
 
 
 def contents(entry):
-    header, body = entry[1], entry[2]
+    """条目解压后的内容；CRC 或大小和头里写的不一样就报错（文件坏了，不能拿来算）。"""
+    name, header, body = entry[0], entry[1], entry[2]
     method = struct.unpack("<H", header[8:10])[0]
-    return body if method == 0 else zlib.decompress(body, -15)
+    crc, _, size = struct.unpack("<III", header[14:26])
+    raw = body if method == 0 else zlib.decompress(body, -15)
+    if zlib.crc32(raw) & 0xFFFFFFFF != crc or len(raw) != size:
+        raise ValueError(f"{name}：CRC 或大小和头里写的对不上，文件坏了")
+    return raw
 
 
 def write_zip(entries, eocd, replace):
@@ -187,45 +198,90 @@ def canonical(ref):
     return f"{column_letters(column)}{row}"
 
 
+def annuity(r, n):
+    """Σ (1+r)^-k，k = 1..n。逐项累加，不用 (1-(1+r)^-n)/r：r 接近 0 时那个写法相减会丢精度；r = 0 时正好是 n。"""
+    v = 1 / (1 + r)
+    term, total = v, Decimal(0)
+    for _ in range(n):
+        total += term
+        term *= v
+    return total
+
+
 def rate(nper, pmt, pv):
     """RATE(nper, pmt, pv)，fv=0、期末付款，求精确解。
 
-    只接受贷款这种情形：期数是正整数，现值和每期付款一正一负。这时方程 pv + pmt·(1-(1+r)^-n)/r = 0
-    左边在 r > -1 上严格单调，解唯一；付款正好还完本金时解是 0，直接返回。从 0.1（Excel 的默认猜测）
-    开始牛顿迭代，算到步长小于 1e-40；结果必须大于 -1，代回方程也要成立，否则报错。
-    不模仿 Excel 的 20 次迭代：Excel、腾讯文档的结果和精确解差在 1e-10 量级，golden 的 RATE 容差留着这档。"""
+    只接受贷款这种情形：期数是正整数，现值和每期付款一正一负。方程是 pv + pmt·Σ(1+r)^-k = 0，
+    Σ 在 r > -1 上从 +∞ 严格降到 0，所以解唯一。先夹出一个两端异号的区间（往正的方向翻倍，
+    往负的方向向 -1 逼近），再二分到相对宽度 1e-42；代回方程不成立就报错。
+    不模仿 Excel 的迭代：Excel、腾讯文档的结果和精确解差在 1e-10 量级，golden 的 RATE 容差留着这档。"""
     n = int(nper)
     if n != nper or n < 1:
         raise ValueError(f"RATE：期数要是正整数，现在是 {nper}")
     if pv == 0 or pmt == 0 or (pv > 0) == (pmt > 0):
         raise ValueError(f"RATE：只支持现值和每期付款一正一负，现在是 pv={pv}、pmt={pmt}")
-    if pv + n * pmt == 0:
+    direction = 1 if pmt < 0 else -1
+
+    def rising(r):
+        """方程左边乘上符号，变成随 r 递增的函数。"""
+        return direction * (pv + pmt * annuity(r, n))
+
+    at_zero = rising(Decimal(0))
+    if at_zero == 0:
         return Decimal(0)
-    r = Decimal("0.1")
-    for _ in range(500):
-        if r <= -1 or r == 0:
-            raise ValueError(f"RATE：迭代走到了 {r}，不收敛")
-        a = (1 + r) ** n
-        f = pv * a + pmt * (a - 1) / r
-        da = n * (1 + r) ** (n - 1)
-        df = pv * da + pmt * (da * r - (a - 1)) / (r * r)
-        step = f / df
-        r -= step
-        if abs(step) < Decimal("1e-40"):
-            break
+    if at_zero < 0:
+        low, high = Decimal(0), Decimal(1)
+        while rising(high) < 0:
+            low, high = high, high * 2
+            if high > 10 ** 9:
+                raise ValueError("RATE：每期利率大得不合理，找不到解")
     else:
-        raise ValueError("RATE 不收敛")
-    if r <= -1 or r == 0:
-        raise ValueError(f"RATE：解 {r} 不在贷款利率的范围里")
-    residual = pv + pmt * (1 - (1 + r) ** -n) / r
-    if abs(residual) > abs(pv) * Decimal("1e-35"):
+        low, high = Decimal("-0.5"), Decimal(0)
+        while rising(low) > 0:
+            low, high = -1 + (low + 1) / 2, low
+            if low + 1 < Decimal("1e-30"):
+                raise ValueError("RATE：每期利率太接近 -1，找不到解")
+    for _ in range(5000):
+        if high - low <= max(abs(low), abs(high)) * Decimal("1e-42"):
+            break
+        middle = (low + high) / 2
+        value = rising(middle)
+        if value == 0:
+            low = high = middle
+        elif value < 0:
+            low = middle
+        else:
+            high = middle
+    else:
+        raise ValueError("RATE 二分没有收敛")
+    r = (low + high) / 2
+    residual = pv + pmt * annuity(r, n)
+    if abs(residual) > abs(pv) * Decimal("1e-30"):
         raise ValueError(f"RATE：解 {r} 代回方程不成立（差 {residual}）")
     return r
 
 
+def attributes(text):
+    """开始标签里的属性 → 字典。整段都要认得出来（等号两边可以有空格，单双引号都行），认不全就报错，
+    免得漏掉 t 这样的属性、把文字当成数字算。"""
+    attrs, pos = {}, 0
+    while True:
+        m = ATTR.match(text, pos)
+        if not m:
+            break
+        if m.group(1) in attrs:
+            raise ValueError(f"属性 {m.group(1)} 出现了两次：{text}")
+        attrs[m.group(1)] = m.group(2) if m.group(2) is not None else m.group(3)
+        pos = m.end()
+    if text[pos:].strip():
+        raise ValueError(f"认不出的属性写法：{text}")
+    return attrs
+
+
 def parse_cell(m):
-    """CELL 的一个匹配 → (地址, 公式, 缓存值, 类型)。不是样例里那几种写法就报错。"""
-    attrs = dict(ATTR.findall(m.group(1)))
+    """CELL 的一个匹配 → (地址, 公式, 缓存值, 类型)。不是样例里那几种写法就报错。
+    内联文字的「缓存值」记成它的 XML 原文：不是空格子，算术里引用它会报错。"""
+    attrs = attributes(m.group(1))
     if "r" not in attrs:
         raise ValueError(f"格子没有 r 属性：{m.group(0)[:80]}")
     address = attrs["r"]
@@ -243,7 +299,7 @@ def parse_cell(m):
         raise ValueError(f"{address}：<is> 只能用在 t=\"inlineStr\" 的格子里")
     if formula is not None and kind != "n":
         raise ValueError(f"{address}：公式格的类型是 t=\"{kind}\"，这里只算得了数字")
-    value = value or None
+    value = inline if inline is not None else (value or None)
     if kind == "n" and value is not None:
         try:
             if not Decimal(value).is_finite():
@@ -258,6 +314,8 @@ class Sheet:
 
     def __init__(self, xml):
         self.cells = {}
+        if re.search(r"</?[\w.-]+:(?:worksheet|sheetData|row|c|f|v|is)\b", xml):
+            raise ValueError("不支持带命名空间前缀的写法（比如 <x:c>）")
         matches = list(CELL.finditer(xml))
         if len(matches) != len(re.findall(r"<c\b", xml)):
             raise ValueError("有 <c> 没认出来")
@@ -266,6 +324,8 @@ class Sheet:
             if address in self.cells:
                 raise ValueError(f"{address}：同一个格子出现了两次")
             self.cells[address] = (formula, value, kind)
+        if len(re.findall(r"<f\b", xml)) != sum(1 for f, _, _ in self.cells.values() if f is not None):
+            raise ValueError("有 <f> 不在认得出的格子里")
         self.memo = {}
 
     def value(self, address):
@@ -456,10 +516,20 @@ def write(source, target):
     _, again = recalculated(sheet_xml(again_entries))
     if mismatches(again) or len(again) != len(rows):
         raise ValueError("写出的文件重算后对不上")
-    temporary = target + ".tmp"
-    with open(temporary, "wb") as f:
-        f.write(out)
-    os.replace(temporary, target)
+    directory = os.path.dirname(os.path.abspath(target))
+    handle, temporary = tempfile.mkstemp(prefix=os.path.basename(target) + ".", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(handle, "wb") as f:
+            f.write(out)
+            f.flush()
+            os.fsync(f.fileno())
+        with open(temporary, "rb") as f:
+            if f.read() != out:
+                raise ValueError("写到磁盘上的内容和算好的不一样")
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
     print(f"重算了 {len(rows)} 个公式，写到 {target}，核对通过")
     return 0
 
@@ -470,7 +540,7 @@ def main(argv):
             return check(argv[2])
         if len(argv) == 4 and argv[1] == "write":
             return write(argv[2], argv[3])
-    except (ValueError, ArithmeticError, UnicodeDecodeError, zlib.error, zipfile.BadZipFile) as error:
+    except (ValueError, ArithmeticError, UnicodeDecodeError, OSError, zlib.error, zipfile.BadZipFile) as error:
         print(f"出错：{error}", file=sys.stderr)
         return 1
     print(__doc__)
