@@ -10,7 +10,8 @@ Claude Code、Codex 等通过 Mac 的 MCP（`skyfolio`）读表和文档，把�
 
 - **待办只记在 `TODO.md`**（作者 2026-11-26 定，别处不另列）：开工前先读；第一次回复作者时，用两三句话提醒他还剩什么没做；
   做完一项就从那里删掉，新发现、暂时不修的问题也记进去。
-- **现在在哪**：M7、M8 只读文档已实现，验收见 TODO.md。M5 仍在打磨，里程碑见设计第十三节。本机装的 Mac 版在 `/Applications/SkyFolio.app`
+- **现在在哪**：M7、M8 只读文档已实现；M9 Markdown 编辑（Mac、iPad、iPhone 手动编辑，Mac MCP 的 `edit_document` 和撤销）
+  已合入（#41–#43）。验收都见 TODO.md。M5 仍在打磨，里程碑见设计第十三节。本机装的 Mac 版在 `/Applications/SkyFolio.app`
   （`ai.skylu.skyfolio`，Developer ID 签名、已公证），版本看它的 Info.plist，这里不记（记过的 0.3.12 早过时了），打新版从那个号往上加，Codex 通过 `skyfolio-mcp` 连接。
 - **本机和 CI 的分工**（作者 2026-11-26 定）：默认在本机编译，只跑和改动相关的小测试；完整自检、UI 套件、模拟器这些重的放 CI。
   细节见 `docs/development.md`。
