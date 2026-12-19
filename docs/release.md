@@ -119,6 +119,17 @@ VERSION=0.9.0 UPLOAD=0 scripts/signing/upload-ios.sh   # 只导出 .ipa 到 dist
   手册是一次性生成的。以后用 `scripts/store-screenshots/review-samples.sh 输出目录 版本号` 生成，Word 换成截图用的开店计划书。
   下载站的对象永久缓存，内容变了就换个版本号，审核备注里的链接跟着改。上传和核对的步骤见本机全局规则「官网下载文件的发布」。
 
+### 审核说启动崩溃时（2026-12-19 起）
+
+0.9.0（构建 249）第二次送审，苹果的自动消息说首次启动后崩溃，没附日志、机型和系统版本。下次照这个顺序查：
+- **先找日志**：看审核消息的附件，再用 API 查 `betaFeedbackCrashSubmissions` 和构建的 `diagnosticSignatures`（这次都是空的）。
+- **在同一个大版本的真机上测同一个构建**：从 TestFlight 装，从桌面点开，升级安装和全新安装都要测（删 App 会连本机文件一起删，先挪走）。
+  手机和 Mac 配对后，`xcrun devicectl device info files --domain-type systemCrashLogs` 能列出手机上的崩溃记录。
+- **再用模拟器扫**：Release 配置，iPhone 和 iPad 都测首次启动，然后跑
+  `SKYFOLIO_SIM_RUNTIME=27.2 SKYFOLIO_SIM_FAMILY=iPhone scripts/check-ios.sh`（换成本机有的版本）。
+  CI 的机器 2026-12-19 时最高只有 Xcode 26.6，测不到 iOS 27，这一步只能在本机跑。
+- **复现不了**：回复里写清测过的机型、系统和装法，要崩溃日志、机型、系统版本，再用同一个构建重新提交。没有 bug 可修时，换构建没有意义。
+
 ### 工程里为上架做的（2026-12-17）
 
 - **隐私清单** `Mobile/App/PrivacyInfo.xcprivacy`：不追踪，不收集数据。只声明了「文件时间戳」这一类 API，

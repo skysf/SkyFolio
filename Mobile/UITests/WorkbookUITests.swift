@@ -187,12 +187,40 @@ final class WorkbookUITests: XCTestCase {
 }
 
 final class ReaderUITests: XCTestCase {
+    /// 点首页列表里的文件。iOS 26 起 iPhone 的搜索框浮在列表底部，压在下面的行 isHittable 仍是 true，
+    /// 点下去点到的是搜索框；刚关掉文档时列表还会自己滚一小段，滚动中的点击不算数。所以先等列表停稳，再让开搜索框。
+    @MainActor private func tapFile(_ file: String, in app: XCUIApplication) {
+        let entry = app.buttons["file-\(file)"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 10), app.debugDescription)
+        settle(entry)
+        let search = app.searchFields.firstMatch
+        let covered = search.exists && search.frame.minY > app.frame.midY && entry.frame.maxY > search.frame.minY
+        if covered || !entry.isHittable {
+            app.swipeUp()
+            settle(entry)
+        }
+        entry.tap()
+    }
+
+    /// 连续三次读到同一个位置才算停稳，最多等 5 秒。
+    @MainActor private func settle(_ element: XCUIElement) {
+        let deadline = Date().addingTimeInterval(5)
+        var last = element.frame
+        var same = 0
+        while same < 2, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.2)
+            let now = element.frame
+            same = now == last ? same + 1 : 0
+            last = now
+        }
+    }
+
     @MainActor func testOpenMarkdownFixtures() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
         for (file, heading) in [("Preview.md", "Harbor Ledger"), ("FieldNotes.markdown", "Field Notes")] {
-            app.buttons["file-\(file)"].tap()
+            tapFile(file, in: app)
             let preview = app.webViews.firstMatch
             XCTAssertTrue(preview.staticTexts[heading].firstMatch.waitForExistence(timeout: 25), app.debugDescription)
             app.buttons["close-document"].tap()
@@ -255,9 +283,7 @@ final class ReaderUITests: XCTestCase {
         app.launch()
         for name in ["WordComments", "WordFootnotes", "WordRevisions", "WordStrict", "WordTable"] {
             let file = name + ".docx"
-            let entry = app.buttons["file-\(file)"]
-            if !entry.isHittable { app.swipeUp() }
-            entry.tap()
+            tapFile(file, in: app)
             let close = app.buttons["close-document"]
             XCTAssertTrue(close.waitForExistence(timeout: 25), app.debugDescription)
             XCTAssertTrue(app.navigationBars[file].exists || app.staticTexts[file].exists, app.debugDescription)

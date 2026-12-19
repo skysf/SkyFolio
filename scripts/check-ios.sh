@@ -13,9 +13,10 @@ ditto -c -k --keepParent "$app" "$results/SkyFolio-Simulator.zip"
 
 xcrun simctl list devices available --json > "$work/devices.json"
 python3 - "$work/devices.json" "${SKYFOLIO_SIM_RUNTIME:-}" "${SKYFOLIO_SIM_FAMILY:-}" > "$work/selected" <<'PY'
-import json, sys
+import json, re, sys
 devices = json.load(open(sys.argv[1]))["devices"]
-runtimes = sorted((key for key in devices if ".iOS-" in key),
+# 只认「iOS-主-次」：Xcode 27 还会列出只给某一款机型的运行时（iOS-27-2-iPhone19-4），名字按版本号拆不开。
+runtimes = sorted((key for key in devices if re.search(r"\.iOS-\d+-\d+$", key)),
                   key=lambda key: tuple(map(int, key.split(".iOS-")[1].split("-"))), reverse=True)
 requested = sys.argv[2]
 if requested:
