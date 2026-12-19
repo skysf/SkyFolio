@@ -35,7 +35,8 @@
 - Markdown 编辑：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --markdown-writing`，核对字节往返、保存、恢复和 MCP 清单。Mac 编辑器和 MCP 分派用 `nice -n 10 scripts/check-ui.sh reader`。
 - 文档预览：编译后运行 `nice -n 10 .build/arm64-apple-macosx/debug/SkySheetChecks --readers`，覆盖 Markdown、Word、
   MCP、共用 OPC/XML 影响的工作簿读写。Mac 离屏预览和实际 MCP 分派用 `nice -n 10 scripts/check-ui.sh reader`。
-- 移动端：iPhone 和 iPad 共用 `Mobile/SkyFolio.xcodeproj` 里的应用目标，CI 用 `scripts/check-ios.sh` 构建并跑模拟器；本机只有命令行工具，不跑移动端。
+- 移动端：iPhone 和 iPad 共用 `Mobile/SkyFolio.xcodeproj` 里的应用目标，CI 用 `scripts/check-ios.sh` 构建并跑模拟器。
+  CI 的机器还没有 iOS 27（2026-12-19），送审包却是用 iOS 27 的 SDK 编的：传商店构建之前，在本机用 iOS 27 的模拟器跑一遍这个脚本。
   三端图标取同一张母图（作者选的朱红文档袋），配色在 `SkyFolioTheme`。
 
 ## 看效果、测速、看存出来的文件
