@@ -64,7 +64,7 @@ final class WorkspaceTab: Identifiable {
     private static func resolveExtension(for document: NSDocument) -> String {
         if let ext = document.fileURL?.pathExtension.lowercased(), !ext.isEmpty { return ext }
         if let reader = document as? ReadOnlyDocument {
-            return reader.kind == .word ? "docx" : "md"
+            return reader.kind.rawValue
         }
         return "xlsx"
     }
@@ -504,7 +504,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSM
                         self.updateWindowTitle()
                         return
                     }
-                    reviewedRevisions[pending.id] = .some((document as? WorkbookDocument)?.session?.revision ?? (document as? MarkdownDocument)?.revision)
+                    reviewedRevisions[pending.id] = .some((document as? WorkbookDocument)?.session?.revision
+                        ?? (document as? MarkdownDocument)?.revision ?? (document as? SkyPDFDocument)?.revision)
                     continue
                 }
                 // 若前面已通过检查的工作簿在等待其他标签确认期间又被新编辑改动，重新纳入审核。
@@ -519,6 +520,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSM
                         markdown.editor?.commitText()
                         markdown.finishAutosave()
                         revision = markdown.revision
+                    } else if let pdf = tab.document as? SkyPDFDocument {
+                        pdf.finishDraft()
+                        revision = pdf.revision
                     }
                     if let recorded = reviewedRevisions[tab.id], recorded != revision {
                         reviewedRevisions.removeValue(forKey: tab.id)
@@ -557,8 +561,12 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSM
         (activeDocument as? MarkdownDocument)?.showVersionHistory(sender)
     }
 
+    @objc func exportPDF(_ sender: Any?) { (activeDocument as? SkyPDFDocument)?.exportPDF(sender) }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(exportPDF(_:)):
+            return (activeDocument as? SkyPDFDocument)?.tab?.isBusy == false
         case #selector(NSDocument.save(_:)), #selector(NSDocument.saveAs(_:)), #selector(NSDocument.revertToSaved(_:)):
             guard let doc = activeDocument else { return false }
             return doc.validateUserInterfaceItem(item)
@@ -592,7 +600,7 @@ final class WorkspaceRootViewController: NSViewController {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 1220, height: 760))
+        let root = FileDropView(frame: NSRect(x: 0, y: 0, width: 1220, height: 760))
         root.wantsLayer = true
         root.layer?.backgroundColor = FolioTheme.paper.native.cgColor
 
@@ -660,7 +668,9 @@ final class WorkspaceRootViewController: NSViewController {
     }
 
     var hasActiveCellDraft: Bool {
-        installedControllers.contains { ($0 as? WorkbookViewController)?.session.editing != nil }
+        installedControllers.contains {
+            ($0 as? WorkbookViewController)?.session.editing != nil || ($0 as? PDFViewController)?.isEditingText == true
+        }
     }
 
     func focusPane(for tab: WorkspaceTab) {
@@ -693,6 +703,7 @@ final class WorkspaceRootViewController: NSViewController {
                     view.window?.endEditing(for: nil)
                     workbookVC.session.commitEditing(groupUndo: true)
                 }
+                (child as? PDFViewController)?.finishEditing()
             }
         }
         for child in installedControllers {

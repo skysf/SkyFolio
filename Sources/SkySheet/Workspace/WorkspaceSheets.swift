@@ -28,7 +28,7 @@ struct NewFileSheet: View {
                 kindCard(.markdown, subtitle: String(localized: "Markdown note with live preview"))
             }
 
-            Text(String(localized: "Word (.docx) is read-only; Slides (.pptx) support is planned."))
+            Text(String(localized: "Open existing PDFs to add text and images. Word (.docx) is read-only; Slides (.pptx) support is planned."))
                 .font(.caption)
                 .foregroundStyle(FolioTheme.secondaryInk.color)
 
@@ -140,7 +140,7 @@ struct AddProjectSheet: View {
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(FolioTheme.ink.color)
 
-            Text(String(localized: "Each project is a real folder containing your spreadsheets, Markdown and Word files."))
+            Text(String(localized: "Each project is a real folder containing your spreadsheets, Markdown, Word and PDF files."))
                 .font(.caption)
                 .foregroundStyle(FolioTheme.secondaryInk.color)
 

@@ -18,6 +18,7 @@ final class WorkbookDocumentController: NSDocumentController {
     override func documentClass(forType typeName: String) -> AnyClass? {
         if DocumentKind.markdown.contentTypes.contains(typeName) { return MarkdownDocument.self }
         if DocumentKind.word.contentTypes.contains(typeName) { return WordDocument.self }
+        if DocumentKind.pdf.contentTypes.contains(typeName) { return SkyPDFDocument.self }
         if let registered = super.documentClass(forType: typeName) { return registered }
         // 后台自检的可执行程序没有 App 包，打开工作簿仍走同一个文档控制器。
         if [DocumentKind.xlsx, .csv].contains(where: { $0.contentTypes.contains(typeName) }) { return WorkbookDocument.self }
@@ -33,6 +34,7 @@ final class WorkbookDocumentController: NSDocumentController {
             document.editor?.commitText()
             document.finishAutosave()
         }
+        for case let document as SkyPDFDocument in documents { document.finishDraft() }
         return super.hasEditedDocuments
     }
 }

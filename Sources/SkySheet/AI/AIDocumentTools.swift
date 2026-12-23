@@ -55,7 +55,10 @@ enum AIDocumentTools {
 
     static func summary(_ document: ReadOnlyDocument, current: Bool, withPosition: Bool = true) async -> [String: JSONValue] {
         let markdown = document as? MarkdownDocument
-        let model = try? currentModel(document)
+        let pdf = document as? SkyPDFDocument
+        // PDF 的文字可能要读好几秒：概况不等，先开始读，读完之前文字这几项给 null。
+        pdf?.startReadingText()
+        let model = pdf.map(\.text) ?? (try? openModel(document))
         let sourcePosition = withPosition ? markdown?.editor?.sourcePosition() : nil
         let position = withPosition && sourcePosition == nil ? await document.markdownPreview?.position() : sourcePosition
         let selection: JSONValue
@@ -67,7 +70,7 @@ enum AIDocumentTools {
         } else {
             selection = .null
         }
-        return [
+        var result: [String: JSONValue] = [
             "document": .string(label(document)),
             "path": document.fileURL.map { .string($0.path) } ?? .null,
             "kind": .string(document.kind.rawValue),
@@ -75,7 +78,7 @@ enum AIDocumentTools {
             "editable": .bool(markdown != nil),
             "unsaved_changes": .bool(markdown?.isDocumentEdited ?? false),
             "save_error": markdown?.saveErrorDescription.map(JSONValue.string) ?? .null,
-            "title": .string(model?.title ?? label(document)),
+            "title": .string((pdf == nil ? model?.title : nil) ?? label(document)),
             "blocks": .number(Double(model?.blocks.count ?? 0)),
             "tables": .number(Double(model?.blocks.count(where: { $0.table != nil }) ?? 0)),
             "unreadable": .number(Double(model?.unreadable.count ?? 0)),
@@ -84,13 +87,24 @@ enum AIDocumentTools {
             "reloaded_at": document.reloadedAt.map { .string($0.ISO8601Format()) } ?? .null,
             "reload_error": document.reloadError.map(JSONValue.string) ?? .null
         ]
+        if let pdf, let session = pdf.session {
+            result["pages"] = .number(Double(session.pageSizes.count))
+            result["user_is_on_page"] = .number(Double(session.page + 1))
+            result["user_is_on"] = model.flatMap { SkyPDFDocument.heading(ofPage: session.page, in: $0) }.map { .string($0) } ?? .null
+            result["text_ready"] = .bool(model != nil)
+            if model == nil {
+                for key in ["blocks", "tables", "unreadable"] { result[key] = .null }
+                result["text_note"] = "SkyFolio is still reading this PDF's text. describe_document, read_document and find_in_document wait for it."
+            }
+        }
+        return result
     }
 
     static func describe(_ arguments: AIToolArguments) async throws -> AIToolResult {
         let document = try resolve(arguments)
         makeCurrent(document)
+        let model = try await currentModel(document)
         var result = await summary(document, current: true)
-        let model = try currentModel(document)
         var tables: [JSONValue] = [], headings: [JSONValue] = []
         var parents: [(id: String, level: Int)] = []
         for block in model.blocks {
@@ -125,9 +139,9 @@ enum AIDocumentTools {
         return .ok(.object(result))
     }
 
-    static func read(_ arguments: AIToolArguments) throws -> AIToolResult {
+    static func read(_ arguments: AIToolArguments) async throws -> AIToolResult {
         let document = try resolve(arguments)
-        let model = try currentModel(document)
+        let model = try await currentModel(document)
         let source = (document as? MarkdownDocument)?.source
         let index = source.map { MarkdownLineIndex($0.text) }
         func rawBlock(_ block: DocumentBlock) -> String? {
@@ -165,7 +179,7 @@ enum AIDocumentTools {
         return .ok(.object(result))
     }
 
-    static func find(_ arguments: AIToolArguments) throws -> AIToolResult {
+    static func find(_ arguments: AIToolArguments) async throws -> AIToolResult {
         let query = try arguments.requiredString("query")
         let documents = arguments.has("document") ? [try resolve(arguments)] : open
         let options: String.CompareOptions = try arguments.bool("case_sensitive") == true ? [.literal] : [.caseInsensitive]
@@ -173,7 +187,14 @@ enum AIDocumentTools {
         var matches: [JSONValue] = []
         var notices: [JSONValue] = []
         for document in documents {
-            guard let model = try? currentModel(document) else { continue }
+            let model: DocumentModel
+            do { model = try await currentModel(document) } catch {
+                // 单独点名的文件读不了要说清楚；一起搜很多文件时跳过它，但要告诉 AI 这份没搜到。
+                if arguments.has("document") { throw error }
+                let reason = (error as? AIToolError)?.message ?? error.localizedDescription
+                notices.append(["document": .string(label(document)), "notice": .string("Not searched. \(reason)")])
+                continue
+            }
             var ids: Set<String> = []
             func search(_ text: String, id: String) {
                 var offset = text.startIndex
@@ -207,15 +228,21 @@ enum AIDocumentTools {
         return .ok(["matches": .array(matches), "limit_reached": .bool(matches.count == limit), "notices": .array(notices)])
     }
 
-    static func show(_ arguments: AIToolArguments) throws -> AIToolResult {
+    static func show(_ arguments: AIToolArguments) async throws -> AIToolResult {
         let document = try resolve(arguments)
         let requested = try arguments.string("block")?.lowercased()
+        var page: Int?
         if let requested {
-            let model = try currentModel(document)
+            let model = try await currentModel(document)
             guard model.index(of: requested) != nil || model.annotations.contains(where: { $0.id == requested }) else {
                 throw AIToolError("No block \(requested) in this document. Use describe_document or read_document.")
             }
+            page = document.kind == .pdf ? SkyPDFDocument.page(of: requested, in: model) : nil
         }
+        // 用户正在这份 PDF 上打字：不把页面从他眼前翻走。
+        let session = (document as? SkyPDFDocument)?.session
+        let turnsPage = page != nil && session?.isEditingText == false
+        if let page, let session, turnsPage { session.page = min(page, session.pageSizes.count - 1) }
         if let requested {
             if let markdown = document as? MarkdownDocument, let editor = markdown.editor { editor.show(requested) }
             else { document.markdownPreview?.show(requested) }
@@ -225,7 +252,12 @@ enum AIDocumentTools {
         }
         makeCurrent(document)
         var result: [String: JSONValue] = ["shown": .string(label(document)), "block": requested.map(JSONValue.string) ?? .null]
-        result["navigation_available"] = .bool(document.markdownPreview != nil)
+        result["navigation_available"] = .bool(document.markdownPreview != nil || session != nil)
+        if let page { result["page"] = .number(Double(page + 1)) }
+        if page != nil, !turnsPage {
+            result["navigation_available"] = false
+            result["message"] = "The user is typing on this PDF, so SkyFolio did not turn the page."
+        }
         if document.kind == .word {
             result["message"] = "The Word system preview is in front. Block navigation is unavailable in this preview."
         }
@@ -233,7 +265,15 @@ enum AIDocumentTools {
         return .ok(.object(result))
     }
 
-    private static func currentModel(_ document: ReadOnlyDocument) throws -> DocumentModel {
+    private static func currentModel(_ document: ReadOnlyDocument) async throws -> DocumentModel {
+        guard let pdf = document as? SkyPDFDocument else { return try openModel(document) }
+        do { return try await pdf.readText() }
+        catch is PDFTextStillReading { throw AIToolError("SkyFolio is still reading the text of \(label(document)). Try again in a minute.") }
+        catch { throw AIToolError("SkyFolio could not read the text of \(label(document)): \(error.localizedDescription)") }
+    }
+
+    /// PDF 以外的文档打开时就有内容，不用等。
+    private static func openModel(_ document: ReadOnlyDocument) throws -> DocumentModel {
         if let markdown = document as? MarkdownDocument {
             do { return try markdown.currentContent().model }
             catch { throw AIToolError("The current Markdown cannot be parsed. Open Source in SkyFolio.") }

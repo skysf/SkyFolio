@@ -37,8 +37,11 @@ enum AIMarkdownTools {
     }
 
     private static func markdown(_ arguments: AIToolArguments) throws -> MarkdownDocument {
-        guard let document = try AIDocumentTools.resolve(arguments) as? MarkdownDocument else {
-            throw AIToolError("Word documents are read-only. Choose an open Markdown document.")
+        let resolved = try AIDocumentTools.resolve(arguments)
+        guard let document = resolved as? MarkdownDocument else {
+            throw AIToolError(resolved.kind == .pdf
+                ? "PDFs are read-only for you: only the user can add text and images to a PDF, in SkyFolio. Choose an open Markdown document."
+                : "Word documents are read-only. Choose an open Markdown document.")
         }
         guard document.source != nil, !document.isEditingLocked else {
             throw AIToolError("This Markdown document is not ready for edits.")

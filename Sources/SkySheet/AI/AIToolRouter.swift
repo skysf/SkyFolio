@@ -79,8 +79,8 @@ final class AIToolRouter {
         case .evaluate: return try AIReadTools.evaluate(arguments)
         case .exportSheet: return try AIReadTools.export(arguments)
         case .describeDocument: return try await AIDocumentTools.describe(arguments)
-        case .readDocument: return try AIDocumentTools.read(arguments)
-        case .findInDocument: return try AIDocumentTools.find(arguments)
+        case .readDocument: return try await AIDocumentTools.read(arguments)
+        case .findInDocument: return try await AIDocumentTools.find(arguments)
         case .editDocument: return try AIMarkdownTools.edit(arguments)
         case .listWorkspace: return try await AIWorkspaceTools.list(arguments)
         case .createFile: return try await AIWorkspaceTools.createFile(arguments, client: client)
@@ -89,7 +89,7 @@ final class AIToolRouter {
             let workbook = ["workbook", "sheet", "range"].contains(where: arguments.has)
             let document = ["document", "block"].contains(where: arguments.has)
             guard !workbook || !document else { throw AIToolError("Show a sheet or a document in one call.") }
-            if document || (!workbook && !AIDocumentTools.open.isEmpty) { return try AIDocumentTools.show(arguments) }
+            if document || (!workbook && !AIDocumentTools.open.isEmpty) { return try await AIDocumentTools.show(arguments) }
             return try AIWorkbookTools.show(arguments)
         case .saveCopy: return try AIWorkbookTools.saveCopy(arguments)
         case .addSheet: return try AIWriteTools.addSheet(arguments)

@@ -8,7 +8,7 @@ import WebKit
 /// [--split "a.xlsx|b.md"] [--split-position 0.5] [--markdown-mode preview|source|split] [--sheet 名字] [--select C6] [--zoom 1.5]
 /// [--size 1440x900] [--appearance aqua|dark] [--project-name 名字] [--ai-clients claudeCode,codex] [--app-icon 图.png]`。
 /// 给 App Store 和官网拍真实的工作区窗口（单表截图 SnapshotRequest 只拍得到一张表）：左边项目栏（把文件夹登记成项目）、
-/// 上面多个标签、表格、Markdown、Word、两个文件分屏。和单表截图一样从不上屏幕、不进 Dock、不抢焦点、只写新文件；
+/// 上面多个标签、表格、Markdown、Word、PDF、两个文件分屏。和单表截图一样从不上屏幕、不进 Dock、不抢焦点、只写新文件；
 /// 参数都带「-」的原因也见 SnapshotRequest。
 ///
 /// 作者截图时多半正开着正式版（Claude Code 经 MCP 连着它），所以这里不碰任何真实状态：
@@ -113,7 +113,7 @@ enum WorkspaceSnapshotError: Error, CustomStringConvertible {
         switch self {
         case .invalid(let option, let value): "invalid \(option): \(value)"
         case .notOpened(let name): "--active names a file that is not opened: \(name)"
-        case .unsupported(let name): "not a spreadsheet, Markdown or Word file: \(name)"
+        case .unsupported(let name): "not a spreadsheet, Markdown, Word or PDF file: \(name)"
         case .quickLook(let name): "Quick Look produced no preview for \(name)"
         case .pageTimeout: "web previews did not finish loading"
         case .touchedRealWindow: "the real workspace window was created (it reads and writes window frames in UserDefaults)"
@@ -216,6 +216,8 @@ enum WorkspaceSnapshotRenderer {
             try await settle(window)
         }
         guard let root = window.contentView else { throw CocoaError(.fileWriteUnknown) }
+        // PDF 的页面在后台画，画好了再拍。
+        for tab in [tabState.activeTab, tabState.secondaryTab] { await (tab?.document as? SkyPDFDocument)?.session?.waitUntilDrawn() }
         let pages = webViews(in: root)
         try await waitForPages(pages)
         try await settle(window)
@@ -252,7 +254,10 @@ enum WorkspaceSnapshotRenderer {
             controller.view = visible ? try await QuickLookSnapshotPage.webView(for: url, scratch: scratch) : NSView()
             return WorkspaceTab(document: document, viewController: controller)
         case .pdf:
-            throw WorkspaceSnapshotError.unsupported(url.lastPathComponent) // 契约占位：Mac 那一路实现。
+            // 不存草稿：截图不改任何东西（草稿的根目录这时也在临时目录里）。
+            let document = try SkyPDFDocument(contentsOf: url, ofType: type)
+            guard document.prepareSession(savingDrafts: false), let tab = document.tab else { throw CocoaError(.fileReadUnknown) }
+            return WorkspaceTab(document: document, viewController: PDFViewController(tab: tab))
         }
     }
 
