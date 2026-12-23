@@ -159,8 +159,13 @@ struct PDFPageAppender {
             let matches = items.compactMap(PDFSyntax.Reference.init).filter { reference in
                 guard let widget = reader.dictionary(of: reference), PDFSyntax.name(widget["Subtype"]) == "Widget",
                       let box = PDFSyntax.numbers(reader.resolved(widget["Rect"])), box.count == 4 else { return false }
-                let rect = CGRect(x: min(box[0], box[2]), y: min(box[1], box[3]), width: abs(box[2] - box[0]), height: abs(box[3] - box[1]))
-                return abs(rect.minX - field.bounds.minX) + abs(rect.minY - field.bounds.minY) + abs(rect.maxX - field.bounds.maxX) + abs(rect.maxY - field.bounds.maxY) < 1
+                // 拆开写、类型写明：连成一长串时，CI 上旧一点的编译器推断不出来，编不过。
+                let sides: [Double] = [min(box[0], box[2]), min(box[1], box[3]), max(box[0], box[2]), max(box[1], box[3])]
+                let bounds = field.bounds
+                let edges: [CGFloat] = [bounds.minX, bounds.minY, bounds.maxX, bounds.maxY]
+                var distance = 0.0
+                for (side, edge) in zip(sides, edges) { distance += abs(side - Double(edge)) }
+                return distance < 1
             }
             guard matches.count == 1, changed.insert(matches[0]).inserted, var widget = reader.dictionary(of: matches[0]),
                   let appearance = drawn.dictionary(look)?["AP"].flatMap(drawn.resolved).flatMap({ importer.bring($0, into: &update) }) else { return false }
