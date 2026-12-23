@@ -3,7 +3,7 @@ import Foundation
 import PDFKit
 
 /// 导出的文件读回来以后和原来的比什么。比不上就不交给用户，所以只拦真的错：丢页、转错、链接跳错、内容或标注没画上。
-enum PDFExportCheck {
+package enum PDFExportCheck {
     /// 一项要核对的东西：文字和页码要一样，坐标差 1 点以内算一样（大得离谱的坐标按万分之一）。不能先取整再比，595.25 这种尺寸
     /// 写一次差一丁点就会取到两边去，好好的文件反而导不出来。
     struct Fact: Equatable {
@@ -109,9 +109,17 @@ enum PDFExportCheck {
     /// 不然满页的字里少了一小块，按整页的比例看不出来。
     /// annotations 是两边都连注释一起画。
     static func looksRight(_ page: PDFPage, expected: Picture, markups: [PDFMarkup], annotations: Bool = false) -> Bool {
-        guard let actual = Picture(page, annotations: annotations) else { return false }
+        guard let actual = Picture(page, like: expected, annotations: annotations) else { return false }
         let whole = CGRect(origin: .zero, size: PDFPageGeometry(page).size)
         return ([whole] + markups.map(\.frame)).allSatisfy { expected.matches(actual, in: $0) }
+    }
+
+    /// 没加标注的页还是原来的样子。PDFKit 照着重写一遍，本来就该一样，所以看得比 looksRight 严：浅灰的扫描图丢了也要看得出来，
+    /// 不能只数深色的点。按「差了多少墨」算，留的余地比见过的最大差别多一半：系统自带的 PDF 重写了 3,680 页，
+    /// 没有一块差到 2,100（2026-12-24 实测；一个全黑的点是 255）。图小一点就够，几千页也不会太久。
+    package static func keepsPicture(_ page: PDFPage, original: PDFPage) -> Bool {
+        guard let old = Picture(original, side: 400), let new = Picture(page, like: old) else { return false }
+        return old.keeps(new)
     }
 
     /// 页面内容的灰度图，长边 800 像素。注释不画，只画垫在标注下面的那些底色。
@@ -119,14 +127,18 @@ enum PDFExportCheck {
         private let width, height: Int, scale: CGFloat
         private let pixels: [UInt8]
 
-        init?(_ page: PDFPage, annotations: Bool = false, covering: PDFCoveringAnnotations? = nil, markups: [PDFMarkup] = []) {
+        /// like 是要和它比的那张：照它的大小画。页面尺寸写进文件时会少几位小数，各算各的可能差出一行像素。
+        init?(_ page: PDFPage, like other: Picture? = nil, side: CGFloat = 800, annotations: Bool = false, covering: PDFCoveringAnnotations? = nil,
+              markups: [PDFMarkup] = []) {
             guard let content = page.pageRef else { return nil }
             let geometry = PDFPageGeometry(page)
-            scale = 800 / max(geometry.size.width, geometry.size.height, 1)
-            width = max(1, Int(geometry.size.width * scale))
-            height = max(1, Int(geometry.size.height * scale))
+            scale = other?.scale ?? side / max(geometry.size.width, geometry.size.height, 1)
+            width = other?.width ?? max(1, Int(geometry.size.width * scale))
+            height = other?.height ?? max(1, Int(geometry.size.height * scale))
             guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
                                           space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+            // 写明怎么缩小图片。不写就听图自己的，PDFKit 重写时会给每张图加上「要平滑」，颗粒多的照片缩小以后就和原来差很多。
+            context.interpolationQuality = .low
             context.setFillColor(gray: 1, alpha: 1)
             context.fill(CGRect(x: 0, y: 0, width: width, height: height))
             // 换成用户看到的坐标：左上角原点、y 向下。
@@ -147,6 +159,41 @@ enum PDFExportCheck {
             for markup in markups { markup.draw(in: context) }
             guard let data = context.data else { return nil }
             pixels = Array(UnsafeRawBufferPointer(start: data, count: width * height))
+        }
+
+        /// 分成 40 像素见方的小块，每一块单独看：整页一起算的话，满页的字里少一个小徽标看不出来。
+        func keeps(_ other: Picture) -> Bool {
+            guard width == other.width, height == other.height else { return false }
+            /// 一边的每个点，到另一边旁边一个像素以内找最接近的，差多少加起来；和这一块一共有多少墨。
+            func difference(_ mine: UnsafeBufferPointer<UInt8>, _ theirs: UnsafeBufferPointer<UInt8>, _ rows: Range<Int>, _ columns: Range<Int>) -> (off: Int, ink: Int) {
+                var off = 0, ink = 0
+                for y in rows {
+                    for x in columns {
+                        let value = Int(mine[y * width + x])
+                        ink += 255 - value
+                        var least = abs(value - Int(theirs[y * width + x]))
+                        guard least > 2 else { continue }
+                        for row in max(0, y - 1)...min(height - 1, y + 1) {
+                            for column in max(0, x - 1)...min(width - 1, x + 1) { least = min(least, abs(value - Int(theirs[row * width + column]))) }
+                        }
+                        off += least
+                    }
+                }
+                return (off, ink)
+            }
+            return pixels.withUnsafeBufferPointer { mine in
+                other.pixels.withUnsafeBufferPointer { theirs in
+                    for top in stride(from: 0, to: height, by: 40) {
+                        for left in stride(from: 0, to: width, by: 40) {
+                            let rows = top..<min(height, top + 40), columns = left..<min(width, left + 40)
+                            // 两边都看：少了东西和多了东西都不行。
+                            let lost = difference(mine, theirs, rows, columns), added = difference(theirs, mine, rows, columns)
+                            if max(lost.off, added.off) > 3_000 + max(lost.ink, added.ink) / 10 { return false }
+                        }
+                    }
+                    return true
+                }
+            }
         }
 
         func matches(_ other: Picture, in region: CGRect) -> Bool {

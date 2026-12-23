@@ -20,8 +20,12 @@ func pdfFileChecks() {
             checkEqual(pages.map { PDFSyntax.integer($0.value("Rotate")) ?? 0 }, [0, 90, 0, 0], "\(layout): the newest version of each page")
             checkEqual(PDFSyntax.numbers(pages[2].value("CropBox")), [130, 240, 570, 910], "\(layout): boxes")
             // 每个对象都一样：值、数据流都比。
+            let reused = layout == .reused ? sample.reusedNumbers : []
             let all = (1...objects).map { number -> String in
-                let reference = PDFSyntax.Reference(number: number), body = reader.value(of: reference).map { String(decoding: $0, as: UTF8.self) } ?? "nothing"
+                let reference = PDFSyntax.Reference(number: number, generation: reused.contains(number) ? 1 : 0)
+                var body = reader.value(of: reference).map { String(decoding: $0, as: UTF8.self) } ?? "nothing"
+                body = body.replacing(/(\d+) 1 R/) { reused.contains(Int($0.1) ?? 0) ? "\($0.1) 0 R" : String($0.0) }
+                check(!reused.contains(number) || reader.value(of: PDFSyntax.Reference(number: number)) == nil, "\(layout): the older \(number) is gone")
                 return body + "|" + (reader.stream(of: reference).map { "\($0.raw.count) \($0.raw.hashValue)" } ?? "")
             }
             if expected.isEmpty { expected = all } else { checkEqual(all, expected, "\(layout): objects") }
@@ -44,7 +48,7 @@ func pdfFileChecks() {
                 dictionary["Rotate"] = Data("\(turn)".utf8)
                 dictionary["Contents"] = PDFSyntax.list((PDFSyntax.items(dictionary["Contents"]) ?? [dictionary["Contents"] ?? Data()]) + [note.bytes])
                 update.set(page.reference, dictionary)
-                guard let written = update.written() else { fail("\(layout): not written"); break }
+                guard let written = try update.written() else { fail("\(layout): not written"); break }
                 check(written.starts(with: data) && written.count > data.count, "\(layout): the original bytes come first")
                 guard let document = PDFDocument(data: written), let again = PDFObjectReader(written) else { fail("\(layout): does not open again"); break }
                 checkEqual(document.page(at: 0)?.rotation, turn, "\(layout): PDFKit sees the change")
@@ -74,11 +78,23 @@ func pdfFileChecks() {
             ("a number too long to be one", changed("startxref\n\(start)", "startxref\n" + String(repeating: "9", count: 60))),
             ("Prev pointing at itself", changed("/ID [", "/Prev \(start) /ID [")), ("Prev past the end", changed("/ID [", "/Prev 99999999 /ID [")),
             ("offsets off by some", changed("00000 n", "00000 n").map { $0 }.withShiftedOffsets), ("cut in half", table.prefix(table.count / 2)),
-            ("a huge xref", changed("xref\n0 1\n", "xref\n0 999999999\n")), ("pages looping", changed("/Kids [", "/Kids [1 0 R "))
+            ("a huge xref", changed("xref\n0 1\n", "xref\n0 999999999\n"))
         ]
-        for (name, data) in cases {
-            let reader = PDFObjectReader(Data(data))
-            check(reader == nil || reader?.pages() == nil, "\(name): refused")
+        for (name, data) in cases { check(PDFObjectReader(Data(data)) == nil, "\(name): refused") }
+        // 页树有问题的：文件本身要读得了，拦下来的才是页树这一关。
+        let trees: [(String, (RawPDF, Int) -> String)] = [
+            ("looping back to the top", { pdf, _ in "<< /Type /Pages /Count 1 /Kids [\(pdf.pageTree) 0 R] >>" }), ("pointing at itself", { _, own in "<< /Type /Pages /Count 1 /Kids [\(own) 0 R] >>" }),
+            ("the same page twice", { _, own in "<< /Type /Pages /Count 2 /Kids [\(own + 1) 0 R \(own + 1) 0 R] >>" }), ("a missing page", { _, _ in "<< /Type /Pages /Count 1 /Kids [999 0 R] >>" }),
+            ("a page written in place", { _, _ in "<< /Type /Pages /Count 1 /Kids [<< /Type /Page >>] >>" }), ("no kids", { _, _ in "<< /Type /Pages /Count 0 >>" })
+        ]
+        for (name, body) in [("nothing wrong", { _, own in "<< /Type /Pages /Count 1 /Kids [\(own + 1) 0 R] >>" })] + trees {
+            var pdf = RawPDF()
+            let node = pdf.reservePages(1)[0], leaf = pdf.add()
+            pdf.set(leaf, "<< /Type /Page /Parent \(node) 0 R /MediaBox [0 0 9 9] >>")
+            pdf.set(node, body(pdf, node))
+            let reader = PDFObjectReader(pdf.finish())
+            check(reader != nil, "page tree, \(name): the file itself reads")
+            checkEqual(reader?.pages()?.count, name == "nothing wrong" ? 1 : nil, "page tree, \(name)")
         }
         // 指错了但没有谁用到的，照样读得了；用得到的指错了才拒绝。老的 Ghostscript 写的文件就有一堆前一种。
         var spare = RawPDF()
@@ -92,7 +108,7 @@ func pdfFileChecks() {
             broken.replaceSubrange((table.lowerBound + number * 20)..<(table.lowerBound + number * 20 + 10), with: Data("0000000033".utf8))
             checkEqual(PDFObjectReader(broken)?.pages()?.count, isRead ? 1 : nil, "object \(number) misplaced")
         }
-        // 数据流的长度写在它自己里面；对象流的长度写在它自己压着的对象里。
+        // 普通数据流的长度指回它自己。对象流之间互相套着的在 PDFLimitChecks。
         var loop = RawPDF()
         let pages = loop.reservePages(1), own = loop.add()
         loop.set(own, "<< /Length \(own) 0 R >>\nstream\nabc\nendstream")
@@ -104,6 +120,72 @@ func pdfFileChecks() {
         let page = small.reservePages(1), big = small.stream(bomb, "/Filter /FlateDecode")
         small.page(page[0], "/MediaBox [0 0 9 9]", content: "")
         check(PDFObjectReader(small.finish())?.decoded(PDFSyntax.Reference(number: big)) == nil, "a stream that unpacks to 80 MB is left alone")
+    }
+
+    group("pdf file: when a table and its extra xref stream disagree, the newest version wins") {
+        // 页面有三份：老的一份在前一版；新版的表里写着「空着」或「在用」，补充的 xref 流里也有一份。规范：表里在用的听表的，空着的听补充的。
+        func sample(table: Bool, extra: Bool) -> Data {
+            var file = RawPDF.FileWriter()
+            func page(_ rotation: Int) -> Data { Data("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Rotate \(rotation) >>".utf8) }
+            let base = [(1, "<< /Type /Catalog /Pages 2 0 R >>"), (2, "<< /Type /Pages /Count 1 /Kids [3 0 R] >>")].map { (number: $0.0, place: file.object($0.0, Data($0.1.utf8))) }
+            let previous = file.table(base + [(3, file.object(3, page(0)))], size: 6, "/Root 1 0 R")
+            let direct = file.object(3, page(90)), packed = file.pack([(3, page(180))], number: 4), start = file.output.count
+            file.stream(extra ? packed : [], number: 5, "", ends: false)
+            file.table([(3, table ? direct : .free(65_535))], size: 6, "/Root 1 0 R /XRefStm \(start) /Prev \(previous)")
+            return file.output
+        }
+        for (table, extra, rotation) in [(true, true, 90), (true, false, 90), (false, true, 180)] {
+            checkEqual(PDFObjectReader(sample(table: table, extra: extra))?.pages()?.first.flatMap { PDFSyntax.integer($0.value("Rotate")) }, rotation, "in the table: \(table), in the extra stream: \(extra)")
+        }
+        // 两处都说没有，就是删掉了：不能又翻出前一版的。
+        check(PDFObjectReader(sample(table: false, extra: false))?.pages() == nil, "freed in both")
+    }
+
+    group("pdf file: an object stream that contradicts the xref is not trusted") {
+        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] >>", other = "<< /Type /Font >>", first = page.count + 1
+        /// head 是对象流开头的单子，index 是 xref 说的「第几个」。
+        func sample(_ head: String, index: Int) -> Data {
+            var file = RawPDF.FileWriter(), places: [(number: Int, place: RawPDF.Place)] = []
+            for (number, body) in [(1, "<< /Type /Catalog /Pages 2 0 R >>"), (2, "<< /Type /Pages /Count 1 /Kids [3 0 R] >>")] { places.append((number, file.object(number, Data(body.utf8)))) }
+            let content = head + " " + page + " " + other
+            places.append((5, file.object(5, Data("<< /Type /ObjStm /N 2 /First \(head.count + 1) /Length \(content.count) >>\nstream\n\(content)\nendstream".utf8))))
+            places += [(3, .packed(5, index)), (4, .packed(5, 1 - min(index, 1)))]
+            file.stream(places, number: 6, "/Root 1 0 R")
+            return file.output
+        }
+        for (name, head, index, isRead) in [
+            ("as it should be", "3 0 4 \(first)", 0, true), ("listed second", "4 \(first) 3 0", 1, false), ("the wrong place in the list", "3 0 4 \(first)", 1, false),
+            ("listed twice", "3 0 3 \(first)", 0, false), ("past the end of the list", "3 0 4 \(first)", 7, false), ("running into the next one", "3 0 4 12", 0, false),
+            ("starting past the end", "3 9999 4 9999", 0, false), ("a list longer than it says", "3 0 4 \(first) 7 8 9", 0, true)
+        ] { checkEqual(PDFObjectReader(sample(head, index: index))?.pages()?.count, isRead ? 1 : nil, name) }
+    }
+
+    group("pdf file: offsets keep all ten digits") {
+        // 2 GB 以上的文件造不出来试，只看写出来的那一行。
+        for (offset, line) in [(15, "0000000015 00002 n \n"), (2_147_483_648, "2147483648 00002 n \n"), (9_999_999_999, "9999999999 00002 n \n")] {
+            checkEqual(PDFUpdate.line(offset: offset, generation: 2), Data(line.utf8))
+        }
+        checkEqual(PDFUpdate.line(offset: 10_000_000_000, generation: 0), nil, "no room for eleven digits")
+    }
+
+    group("pdf file: a file the system really optimized for the web") {
+        let output = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 200, height: 300)
+        let context = CGContext(consumer: CGDataConsumer(data: output)!, mediaBox: &box, [kCGPDFContextCreateLinearizedPDF: true] as CFDictionary)!
+        for index in 0..<5 {
+            context.beginPDFPage(nil)
+            context.fill(CGRect(x: 20 + index * 20, y: 20, width: 40, height: 40))
+            context.endPDFPage()
+        }
+        context.closePDF()
+        let source = output as Data, text = String(data: source, encoding: .isoLatin1) ?? ""
+        // 开头要有登记文件长度和提示流位置的字典，不然就不是那种文件。
+        check(text.prefix(400).contains(/\/Linearized 1[\s\S]*\/L \d+[\s\S]*\/H \[/), "test setup: \(text.prefix(200))")
+        checkEqual(PDFObjectReader(source)?.pages()?.count, 5)
+        let result = try PDFExporter.export(source, markups: [textMarkup(3, "Ink", x: 20, y: 20)])
+        check(result.starts(with: source), "appended")
+        let exported = try PDFSource.open(result)
+        checkEqual((0..<5).map { exported.page(at: $0)?.string?.contains("Ink") == true }, [false, false, false, true, false])
     }
 
     group("pdf file: random damage never crashes or hangs the reader") {

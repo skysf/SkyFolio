@@ -183,13 +183,17 @@ public struct PDFExportOptionsView: View {
         case .attachments:
             String(localized: "Files attached to this PDF aren’t copied to the exported file. They stay in the original.")
         case .missingPages:
-            String(localized: "Some additions are on pages this PDF no longer has, so they can’t be exported.")
+            String(localized: "Some additions are outside the pages of this PDF, so they can’t be exported.")
         case .annotations:
             String(localized: "Notes, stamps and shapes under your markup become part of the page and can’t be edited.")
         case .forms:
             String(localized: "Form fields may not be fillable in other apps.")
         case .text:
             String(localized: "Some text may not be searchable or copy correctly in the exported file. It looks the same.")
+        case .leftOutContent:
+            String(localized: "Parts of pages you left out may still be in the exported file.")
+        case .features:
+            String(localized: "Page labels, layers, special links and restrictions on printing or copying aren’t kept in the exported file.")
         }
     }
 

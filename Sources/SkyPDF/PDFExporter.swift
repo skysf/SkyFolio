@@ -7,7 +7,7 @@ public enum PDFExportLoss: String, CaseIterable, Sendable {
     case signature
     /// 夹带在 PDF 里的附件文件：PDFKit 写新文件时不带。
     case attachments
-    /// 有标注落在原 PDF 里已经没有的页上，画不上去。
+    /// 有标注落在原 PDF 里已经没有的页上，或者整个在页面外面，画不上去。
     case missingPages
     /// 表单没能重新登记好：PDFKit 自己照样能填，别的阅读器可能不当它是表单。
     case forms
@@ -15,6 +15,10 @@ public enum PDFExportLoss: String, CaseIterable, Sendable {
     case annotations
     /// 原来的文字导出以后搜不到、复制不对。画面没有变化，用户自己发现不了。
     case text
+    /// 导出的页和没选的页共用一张图或一段内容，导出的页只露出其中一部分：看不见的那部分还在文件里。
+    case leftOutContent
+    /// 自定义的页码、图层、特殊的链接动作，和不许打印、复制的限制。只有重写整份文件时会丢。
+    case features
 }
 
 public enum PDFExportError: Error, LocalizedError, Equatable {

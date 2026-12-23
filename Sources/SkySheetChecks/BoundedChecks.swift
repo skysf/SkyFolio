@@ -26,6 +26,10 @@ func boundedCheckCase(_ name: String) {
     case "whitespaceInput": whitespaceInputChecks()
     case "csvWhitespace": csvWhitespaceChecks()
     case "jsonNumberText": jsonNumberTextChecks()
+    case "pdfDeepStreams": pdfDeepStreamsChecks()
+    case "pdfRepeatedSections": pdfRepeatedSectionsChecks()
+    case "pdfRepeatedPages": pdfRepeatedPagesChecks()
+    case "pdfRepeatedSpace": pdfRepeatedSpaceChecks()
     default: fail("unknown bounded check \(name)")
     }
 }

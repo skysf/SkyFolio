@@ -6,6 +6,8 @@ struct RawPDF {
     private(set) var objects: [Data] = []
     let pageTree: Int
     private var pages: [Int] = []
+    /// 页树中间还有一层时，底下一共几页。不写就是 reservePages 占的那几个。
+    var leafCount: Int?
     /// 字体资源：F1 Helvetica、F2 粗体、F3 中文。都不内嵌字体文件，由系统替换。
     let fonts: String
 
@@ -68,7 +70,7 @@ struct RawPDF {
 
     /// 补上页树、目录对象和文件信息，返回后两个的号。
     mutating func close(catalog: String = "", info: String = "") -> (root: Int, info: Int) {
-        set(pageTree, "<< /Type /Pages /Kids [\(pages.map { "\($0) 0 R" }.joined(separator: " "))] /Count \(pages.count) >>")
+        set(pageTree, "<< /Type /Pages /Kids [\(pages.map { "\($0) 0 R" }.joined(separator: " "))] /Count \(leafCount ?? pages.count) >>")
         return (add("<< /Type /Catalog /Pages \(pageTree) 0 R \(catalog) >>"), add("<< \(info) >>"))
     }
 

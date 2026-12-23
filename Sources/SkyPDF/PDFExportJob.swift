@@ -10,11 +10,16 @@ struct PDFExportJob {
     private let map: PDFPageMap
     /// 每一页要画上去的标注。空文字框不算。
     private let markups: [Int: [PDFMarkup]]
-    /// 有标注落在原文件里已经不存在的页上：原 PDF 被别的程序换成了页数更少的一份。用户没选的页不算。
+    /// 有标注画不上去：它那一页在原文件里已经没有了，或者整个在页面外面（原 PDF 被别的程序换成了页数更少、页面更小的一份）。
+    /// 用户没选的页不算。
     let hasMissingPages: Bool
     /// 原文件登记的表单，和其中留在导出的页面上的栏。
     private let form: PDFFormTree
     private let fieldNames: Set<String>
+    /// 按钮分在几页上、其中有的没导出的那些字段（单选组常这样）→ 留下的按钮里选中的是哪个，没有就是空。
+    private let splitChoices: [String: [String]]
+    /// 导出的页面上有没有带名字的栏。
+    private let hasFields: Bool
 
     init(_ source: Data, markups: [PDFMarkup], pages: [Int]?) throws {
         let document = try PDFSource.open(source)
@@ -23,13 +28,35 @@ struct PDFExportJob {
         let all = 0..<document.pageCount, chosen = pages.map(Set.init)
         let map = try PDFPageMap(document, keeping: all.filter { chosen?.contains($0) ?? true })
         self.map = map
-        let visible = markups.filter(\.isVisible), exported = Set(map.kept)
-        self.markups = Dictionary(grouping: visible.filter { exported.contains($0.page) }, by: \.page)
-        hasMissingPages = visible.contains { !all.contains($0.page) }
+        let visible = Dictionary(grouping: markups.filter(\.isVisible), by: \.page), exported = Set(map.kept)
+        var placed: [Int: [PDFMarkup]] = [:], isMissing = visible.keys.contains { !all.contains($0) }
+        for (number, items) in visible where exported.contains(number) {
+            let inside = items.filter { PDFMarkupCanvas($0, on: map.originals[number]).hasInk }
+            // 画了也看不见的不要画：字会悄悄留在文字层里。
+            if inside.count < items.count { isMissing = true }
+            if !inside.isEmpty { placed[number] = inside }
+        }
+        self.markups = placed
+        hasMissingPages = isMissing
+
         let form = PDFFormTree(document), registered = form.fields
         self.form = form
-        fieldNames = registered.isEmpty ? [] : Set(map.kept.flatMap { map.originals[$0].annotations }
-            .filter { $0.type == "Widget" }.compactMap(\.fieldName).filter { registered[$0] != nil })
+        func widgets(_ numbers: [Int]) throws -> [PDFAnnotation] {
+            try numbers.flatMap { number in
+                if number % 64 == 0 { try Task.checkCancellation() }
+                return map.originals[number].annotations.filter { $0.type == "Widget" && $0.fieldName != nil }
+            }
+        }
+        // 没登记过的栏也会带着值，挑页导出时一样要看。
+        let hasForm = !registered.isEmpty || form.isTruncated, leavesPages = map.kept.count < map.originals.count
+        let kept = hasForm || leavesPages ? try widgets(map.kept) : []
+        hasFields = !kept.isEmpty
+        fieldNames = Set(kept.compactMap(\.fieldName)).filter { registered[$0] != nil }
+        let left = leavesPages && hasFields ? try widgets(map.originals.indices.filter { map.newNumbers[$0] == nil }) : []
+        let split = Set(left.filter { $0.widgetFieldType == .button }.compactMap(\.fieldName)).intersection(kept.compactMap(\.fieldName))
+        splitChoices = Dictionary(uniqueKeysWithValues: split.map { name in
+            (name, kept.filter { $0.fieldName == name && $0.buttonWidgetState == .onState }.prefix(1).map(\.buttonWidgetStateString))
+        })
     }
 
     /// 什么都没加、也没挑页：原样交出原文件的字节，签名这些全都还在。
@@ -43,9 +70,9 @@ struct PDFExportJob {
 
     func run() throws -> Outcome {
         if map.kept.count == map.originals.count,
-           let data = try PDFPageAppender(source: source, document: document, pages: map.originals, markups: markups).run() {
+           let (data, isReadable) = try PDFPageAppender(source: source, document: document, pages: map.originals, markups: markups).run() {
             // 签过名的那部分字节还在，但签名管不到后来加的，阅读器会说签名以后又改过。
-            return Outcome(data: data, losses: PDFExportLosses.hasSignature(document) ? [.signature] : [])
+            return Outcome(data: data, losses: Set((PDFExportLosses.hasSignature(document) ? [.signature] : []) + (isReadable ? [] : [.text])))
         }
         return try rewrite()
     }
@@ -54,6 +81,7 @@ struct PDFExportJob {
     private func rewrite() throws -> Outcome {
         guard hasReadableInfo else { throw PDFExportError.writeFailed }
         var losses = PDFExportLosses.find(in: document)
+        if try PDFSharedContent.isCutOff(in: map) { losses.insert(.leftOutContent) }
         let covering = try covering()
         if covering.values.contains(where: \.flattens) { losses.insert(.annotations) }
         let before = try map.kept.map { number in
@@ -85,24 +113,53 @@ struct PDFExportJob {
             return moved
         }
         if document.outlineRoot?.numberOfChildren == 0 { document.outlineRoot = nil }
+        settleChoices(covering)
         try swapPages(redrawn, covering: covering)
 
         try Task.checkCancellation()
         guard let result = document.dataRepresentation() else { throw PDFExportError.writeFailed }
         try Task.checkCancellation()
-        guard let exported = try? PDFSource.open(result), try expected.matches(exported) else { throw PDFExportError.verificationFailed }
-        for (index, number) in map.kept.enumerated() {
-            try Task.checkCancellation()
-            guard let added = markups[number] else { continue }
-            try autoreleasepool {
-                let expected = covering[number] == nil ? PDFExportCheck.Picture(map.originals[number], markups: added)
-                    : redrawn[number].flatMap { PDFExportCheck.Picture($0) }
-                guard let page = exported.page(at: index), let expected, PDFExportCheck.looksRight(page, expected: expected, markups: added),
-                      !PDFCoveringAnnotations.hidesMarkup(on: page, markups: added) else { throw PDFExportError.verificationFailed }
-            }
+        guard let exported = try? PDFSource.open(result), try expected.matches(exported), try looksRight(exported, covering, redrawn) else {
+            throw PDFExportError.verificationFailed
         }
+        if try PDFExportLosses.hasLostFeatures(document, map: map, exported: exported) { losses.insert(.features) }
         let (data, unfixed) = try mending(result, expected: expected, texts: before)
         return Outcome(data: data, losses: losses.union(unfixed))
+    }
+
+    /// 每一页都画出来和原来的比。没加标注的页也要：PDFKit 每一页都重写，图丢了、画错了，尺寸和文字上看不出来，扫描的页更是如此。
+    /// 原来的样子另开一份来画，手上这份的注释已经搬动过了。
+    private func looksRight(_ exported: PDFDocument, _ covering: [Int: PDFCoveringAnnotations], _ redrawn: [Int: PDFPage]) throws -> Bool {
+        let original = try PDFSource.open(source)
+        for (index, number) in map.kept.enumerated() {
+            try Task.checkCancellation()
+            let isRight = autoreleasepool { () -> Bool in
+                guard let page = exported.page(at: index), let old = original.page(at: number) else { return false }
+                guard let added = markups[number] else { return PDFExportCheck.keepsPicture(page, original: old) }
+                let expected = covering[number] == nil ? PDFExportCheck.Picture(old, markups: added) : redrawn[number].flatMap { PDFExportCheck.Picture($0) }
+                guard let expected else { return false }
+                return PDFExportCheck.looksRight(page, expected: expected, markups: added) && PDFFinalPicture.shows(added, on: page, original: old)
+            }
+            guard isRight else { return false }
+        }
+        return true
+    }
+
+    /// 按钮的值和留下的按钮对上：选中的那个在没导出的页上，值就清掉，不能让人从登记里看出那一页选了什么。
+    /// 要在写文件之前做，写完再改的话，旧的那一版还在文件里。画过的按钮也要对一遍，画的时候临时改过它的状态。
+    private func settleChoices(_ covering: [Int: PDFCoveringAnnotations]) {
+        let drawn = Set(covering.values.flatMap(\.fields).filter { $0.widgetFieldType == .button }.compactMap(\.fieldName))
+        guard !splitChoices.isEmpty || !drawn.isEmpty else { return }
+        var groups: [String: [PDFAnnotation]] = [:]
+        for annotation in map.kept.flatMap({ map.originals[$0].annotations }) where annotation.type == "Widget" && annotation.widgetFieldType == .button {
+            guard let name = annotation.fieldName, splitChoices[name] != nil || drawn.contains(name) else { continue }
+            groups[name, default: []].append(annotation)
+        }
+        for buttons in groups.values {
+            if let chosen = buttons.first(where: { $0.buttonWidgetState == .onState }) { chosen.buttonWidgetState = .onState } else {
+                for button in buttons { button.buttonWidgetState = .offState }
+            }
+        }
     }
 
     /// 文件信息里有键名不是合法的 UTF-8 时，PDFKit 写文件会抛 Objective-C 异常，Swift 接不住，App 直接退出
@@ -121,11 +178,12 @@ struct PDFExportJob {
     /// 对不上就退回没补的那份，并说出是哪一样没补成。
     private func mending(_ result: Data, expected: PDFExportCheck.Expectation, texts: [String]) throws -> (Data, Set<PDFExportLoss>) {
         try Task.checkCancellation()
-        var form: CGPDFDictionaryRef?, redrawsAll: CGPDFBoolean = 0
-        if let catalog = document.documentRef?.catalog, CGPDFDictionaryGetDictionary(catalog, "AcroForm", &form), let form {
-            CGPDFDictionaryGetBoolean(form, "NeedAppearances", &redrawsAll)
+        var registry: CGPDFDictionaryRef?, redrawsAll: CGPDFBoolean = 0
+        if let catalog = document.documentRef?.catalog, CGPDFDictionaryGetDictionary(catalog, "AcroForm", &registry), let registry {
+            CGPDFDictionaryGetBoolean(registry, "NeedAppearances", &redrawsAll)
         }
-        let needsForm = !fieldNames.isEmpty, reader = PDFObjectReader(result)
+        // 登记没看完的，栏在不在登记里说不准，也当成要补。
+        let needsForm = !fieldNames.isEmpty || (form.isTruncated && hasFields), reader = PDFObjectReader(result)
         /// 原来的文字里就有部首的（比如字典），不去动它。
         let fixesText = !texts.contains { $0.unicodeScalars.contains { 0x2E80...0x2FDF ~= $0.value } }
         func mended(form includesForm: Bool) throws -> Data? {
@@ -138,14 +196,19 @@ struct PDFExportJob {
             }
             if fixesText {
                 for (map, font) in PDFTextMap.fonts(in: reader) {
-                    if let plain = reader.decoded(map).flatMap({ PDFTextMap.plain($0, font: font.name) }) { update.set(map, stream: plain) }
+                    guard let old = reader.decoded(map), let fixed = PDFTextMap.fixed(old, font: font.name), fixed != old else { continue }
+                    update.set(map, stream: fixed)
                 }
             }
             guard !update.isEmpty else { return result }
-            guard let data = update.written(), let reopened = try? PDFSource.open(data), try expected.matches(reopened) else { return nil }
+            guard let data = try update.written(), let reopened = try? PDFSource.open(data), try expected.matches(reopened) else { return nil }
             guard includesForm else { return data }
             let fields = PDFFormTree(reopened).fields
-            return fieldNames.allSatisfy { fields[$0].map(PDFExportCheck.plain) == self.form.fields[$0].map(PDFExportCheck.plain) } ? data : nil
+            return fieldNames.allSatisfy { name in
+                var wanted = self.form.fields[name]
+                if let choice = splitChoices[name] { wanted?.values = choice }
+                return fields[name].map(PDFExportCheck.plain) == wanted.map(PDFExportCheck.plain)
+            } ? data : nil
         }
         var losses: Set<PDFExportLoss> = []
         let data: Data

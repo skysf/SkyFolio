@@ -23,12 +23,6 @@ enum PDFTextMap {
         return fonts
     }
 
-    /// 改好的对照表；没有要改的，或者读不懂，返回 nil。letters 是确切知道的字形号 → 字，以它为准。
-    static func plain(_ map: Data, font: String, letters: PDFActualText.Letters = [:]) -> Data? {
-        guard let output = rewritten(map, font: font, letters: letters), output != map else { return nil }
-        return output
-    }
-
     /// 字体原来没有对照表，给它写一份，只写知道的那几个字。
     static func new(_ letters: PDFActualText.Letters) -> Data {
         let width = letters.keys.first?.count ?? 1
@@ -55,7 +49,8 @@ enum PDFTextMap {
         }
     }
 
-    private static func rewritten(_ map: Data, font: String, letters: PDFActualText.Letters) -> Data? {
+    /// 改好的对照表，没有要改的就原样返回；读不懂返回 nil。letters 是确切知道的字形号 → 字，以它为准。
+    static func fixed(_ map: Data, font: String, letters: PDFActualText.Letters = [:]) -> Data? {
         var output = Data(), scanner = PDFSyntax.Scanner(map), copied = 0, missing = letters
         func plain(_ code: [UInt8], _ target: [UInt8]) -> [UInt8]? {
             guard let letter = missing.removeValue(forKey: code) else { return self.plain(target, font: font) }

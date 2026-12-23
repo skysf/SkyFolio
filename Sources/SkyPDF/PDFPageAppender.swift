@@ -15,21 +15,19 @@ struct PDFPageAppender {
     let pages: [PDFPage]
     let markups: [Int: [PDFMarkup]]
 
-    /// 做好并且核对过的文件；哪一步做不成、哪一条对不上，都返回 nil，由调用方走另一条路。
-    func run() throws -> Data? {
+    /// 做好并且核对过的文件，和加上去的字是不是都搜得准；哪一步做不成、哪一条对不上，都返回 nil，由调用方走另一条路。
+    func run() throws -> (data: Data, isReadable: Bool)? {
         guard let reader = PDFObjectReader(source), let raw = reader.pages(), raw.count == pages.count else { return nil }
         let numbers = markups.keys.sorted()
-        // 同一个页面对象出现两次的话，改一页另一页跟着变。
-        guard Set(raw.map(\.reference)).count == raw.count else { return nil }
 
-        // 每页一层画在页面内容上；被原来的注释挡住的标注，另外各画一层，放到最上面。
+        // 每页一层画在页面内容上；被原来的注释挡住的标注，另外各画一层，按先后放到最上面。
         var layers: [PDFOverlay.Layer] = [], plans: [(number: Int, closing: String, covering: PDFCoveringAnnotations, raised: [PDFMarkup])] = []
         for number in numbers {
             try Task.checkCancellation()
             let page = pages[number], size = PDFPageGeometry(page).size, added = markups[number] ?? []
             guard size.width > 0, size.height > 0, size.width < 100_000, size.height < 100_000,
                   let closing = page.pageRef.flatMap(PDFContentBalance.closing) else { return nil }
-            let covering = PDFCoveringAnnotations(on: page, over: added).onlyFields, raised = covering.markupsBehindNotes(added), hidden = Set(raised.map(\.id))
+            let covering = PDFCoveringAnnotations(on: page, over: added).onlyFields, raised = covering.raised(added), hidden = Set(raised.map(\.id))
             layers.append(PDFOverlay.Layer(size: size) { context in
                 covering.draw(in: context)
                 for markup in added {
@@ -74,8 +72,8 @@ struct PDFPageAppender {
         let marked = Dictionary(uniqueKeysWithValues: plans.map { plan in
             (plan.number, PDFAppendCheck.Marked(markups: markups[plan.number] ?? [], raised: Set(plan.raised.map(\.id)), covering: plan.covering))
         })
-        guard let result = update.written(), try PDFAppendCheck.accepts(result, source: source, original: document, pages: pages, marked: marked) else { return nil }
-        return result
+        guard let result = try update.written(), try PDFAppendCheck.accepts(result, source: source, original: document, pages: pages, marked: marked) else { return nil }
+        return (result, !importer.hasUnfixableText)
     }
 
     /// 改写过的页面对象。原来的内容流一个不动，前后各接一小段：前面存一份图形状态，后面收好、还原，再画标注。
@@ -150,7 +148,7 @@ struct PDFPageAppender {
             PDFCoveringAnnotations.clearBackground(of: field)
             blank.addAnnotation(field)
         }
-        guard let drawn = paper.dataRepresentation().flatMap(PDFObjectReader.init), let sheet = drawn.pages()?.first,
+        guard let drawn = paper.dataRepresentation().flatMap({ PDFObjectReader($0, trusted: true) }), let sheet = drawn.pages()?.first,
               let looks = PDFSyntax.items(drawn.resolved(sheet.value("Annots"))),
               looks.count == fields.count else { return false }
         var importer = PDFObjectImporter(drawn, pages: [sheet]), changed: Set<PDFSyntax.Reference> = []

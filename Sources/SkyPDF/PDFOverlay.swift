@@ -24,7 +24,7 @@ struct PDFOverlay {
             context.endPDFPage()
         }
         context.closePDF()
-        return PDFObjectReader(data as Data)
+        return PDFObjectReader(data as Data, trusted: true)
     }
 
     /// 把一层放进 update，返回那个 Form：自己带着字体，只等摆上去。matrix 是这一层的坐标 → 页面坐标，area 是要露出来的一块（层里的坐标）。

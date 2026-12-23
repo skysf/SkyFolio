@@ -17,24 +17,32 @@ struct PDFXrefTable {
     private(set) var trailer = PDFSyntax.Dictionary()
     private(set) var style = PDFObjectReader.Style.table
     private let data: Data
+    private let budget: PDFReadBudget
+    /// 一条登记按多少字节算。它只占 3 到 20 个字节，读进来却要记两份、还要核对一次。
+    private static let entryCost = 64
 
-    init?(_ data: Data, start: Int) {
+    init?(_ data: Data, start: Int, budget: PDFReadBudget) {
         self.data = data
-        var next: Int? = start, seen: Set<Int> = []
+        self.budget = budget
+        var next: Int? = start, seen: Set<Int> = [], extras: Set<Int> = []
         while let position = next {
             // 指回看过的一段会没完没了。
             guard seen.insert(position).inserted, seen.count <= Self.maximumSections, position > 0, position < data.count else { return nil }
-            var scanner = PDFSyntax.Scanner(data, at: position)
+            var scanner = PDFSyntax.Scanner(data, at: position, budget: budget)
             let isTable = scanner.take("xref")
-            guard let section = isTable ? readTable(&scanner) : readStream(at: position) else { return nil }
+            var freed: [Int] = []
+            guard let section = isTable ? readTable(&scanner, &freed) : readStream(at: position) else { return nil }
             if seen.count == 1 {
                 trailer = section
                 style = isTable ? .table : .stream
             }
-            // 混着写的：表里没有的对象在另一段 xref 流里，比更早的几段优先。
+            // 混着写的：压起来的对象在表里写成空着（老软件就当没有），真正的位置在另一段 xref 流里。所以表里空着的，
+            // 要等看过那一段才算数。几版都指着同一段的，读一次就够。
             if isTable, let extra = section["XRefStm"] {
-                guard let position = PDFSyntax.integer(extra), position > 0, position < data.count, readStream(at: position) != nil else { return nil }
+                guard let position = PDFSyntax.integer(extra), position > 0, position < data.count else { return nil }
+                if extras.insert(position).inserted { guard readStream(at: position) != nil else { return nil } }
             }
+            for number in freed { record(number, .free) }
             guard let previous = section["Prev"] else { break }
             guard let position = PDFSyntax.integer(previous) else { return nil }
             next = position
@@ -47,19 +55,22 @@ struct PDFXrefTable {
         if entries[number] == nil { entries[number] = entry }
     }
 
-    private mutating func readTable(_ scanner: inout PDFSyntax.Scanner) -> PDFSyntax.Dictionary? {
+    /// freed 是表里写着空的那些号码。
+    private mutating func readTable(_ scanner: inout PDFSyntax.Scanner, _ freed: inout [Int]) -> PDFSyntax.Dictionary? {
         while !scanner.take("trailer") {
             guard let first = scanner.integer(), let count = scanner.integer(), first + count <= Self.maximumObjects else { return nil }
             scanner.skipSpace()
+            guard budget.spend(16) else { return nil }
             // 每一条固定 20 字节：偏移 10 位、代数 5 位、在用还是空着，各隔一个空格。宽度不对的，别的软件也要修复才读得了。
             let table = scanner.position
             guard count <= (data.count - table) / 20 else { return nil }
             for index in 0..<count {
+                if index % 1_024 == 0 { guard budget.spend(min(count - index, 1_024) * Self.entryCost) else { return nil } }
                 let line = table + index * 20
                 guard let offset = digits(line, 10), data[line + 10] == 32, let generation = digits(line + 11, 5), data[line + 16] == 32 else { return nil }
                 switch data[line + 17] {
                 case UInt8(ascii: "n"): record(first + index, .offset(offset, generation: generation))
-                case UInt8(ascii: "f"): record(first + index, .free)
+                case UInt8(ascii: "f"): freed.append(first + index)
                 default: return nil
                 }
             }
@@ -78,12 +89,12 @@ struct PDFXrefTable {
     }
 
     private mutating func readStream(at position: Int) -> PDFSyntax.Dictionary? {
-        var scanner = PDFSyntax.Scanner(data, at: position)
+        var scanner = PDFSyntax.Scanner(data, at: position, budget: budget)
         // 长度、压缩这些都要直接写在字典里：xref 还没读出来，引用没处找。
         guard scanner.integer() != nil, scanner.integer() != nil, scanner.take("obj"),
-              let (dictionary, raw) = PDFObjectReader.stream(&scanner, in: data, length: { PDFSyntax.integer($0) }),
+              let (dictionary, raw) = PDFObjectReader.stream(&scanner, in: data, budget: budget, length: { PDFSyntax.integer($0) }),
               PDFSyntax.name(dictionary["Type"]) == "XRef",
-              let content = PDFStreamDecoder.decode(raw, dictionary, resolve: { PDFSyntax.Reference($0) == nil ? $0 : nil }),
+              let content = PDFStreamDecoder.decode(raw, dictionary, budget: budget, resolve: { PDFSyntax.Reference($0) == nil ? $0 : nil }),
               let widths = PDFSyntax.items(dictionary["W"])?.compactMap({ PDFSyntax.integer($0) }), widths.count == 3, widths.allSatisfy({ $0 <= 8 }),
               let size = PDFSyntax.integer(dictionary["Size"]), size <= Self.maximumObjects else { return nil }
         let ranges: [Int]
@@ -105,6 +116,8 @@ struct PDFXrefTable {
         for pair in stride(from: 0, to: ranges.count, by: 2) {
             guard ranges[pair] + ranges[pair + 1] <= Self.maximumObjects, ranges[pair + 1] <= (bytes.count - position) / width else { return nil }
             for number in ranges[pair]..<(ranges[pair] + ranges[pair + 1]) {
+                let done = number - ranges[pair]
+                if done % 1_024 == 0 { guard budget.spend(min(ranges[pair + 1] - done, 1_024) * Self.entryCost) else { return nil } }
                 guard let kind = widths[0] == 0 ? 1 : field(0, position), let second = field(1, position + widths[0]),
                       let third = field(2, position + widths[0] + widths[1]) else { return nil }
                 switch kind {

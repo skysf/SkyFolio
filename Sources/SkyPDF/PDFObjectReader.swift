@@ -23,17 +23,33 @@ package final class PDFObjectReader {
     /// 下一个没用过的对象号。
     package let nextNumber: Int
     private let entries: [Entry]
+    let budget: PDFReadBudget
     /// 解开过的对象流，读同一个流里的几百个对象不用反复解。太多了就清掉重来。
-    private var unpacked: [Int: (content: Data, positions: [Int: Int])] = [:]
+    private var unpacked: [Int: Packed] = [:]
     private var unpackedSize = 0
+    /// 正在解的对象流，一层套一层：解这一个要用到的长度，可能压在另一个里。
     private var unpacking: Set<Int> = []
+    /// 规范不许对象流的长度放在对象流里，正常文件一层都没有。不设限的话，几千层能把线程的栈用光。
+    private static let maximumNesting = 8
+    /// 正常的文件几千页就算很厚了。
+    private static let maximumPages = 100_000
 
-    package init?(_ source: Data) {
+    /// 一个对象流解开以后的内容，和里面第几个是几号对象、占哪一段。
+    private struct Packed {
+        let content: Data
+        let members: [(number: Int, range: Range<Int>)]
+        var size: Int { content.count + members.count * 24 }
+    }
+
+    /// trusted 是自己让系统写出来的文件：不限力气，只管取消。
+    package init?(_ source: Data, trusted: Bool = false) {
         let data = source.startIndex == 0 ? source : Data(source)
         guard data.starts(with: Data("%PDF-".utf8)),
               let marker = data.range(of: Data("startxref".utf8), options: .backwards, in: max(0, data.count - 2048)..<data.count) else { return nil }
-        var scanner = PDFSyntax.Scanner(data, at: marker.upperBound)
-        guard let start = scanner.integer(), let table = PDFXrefTable(data, start: start) else { return nil }
+        let budget = PDFReadBudget(trusted ? .max : PDFReadBudget.limit)
+        var scanner = PDFSyntax.Scanner(data, at: marker.upperBound, budget: budget)
+        guard let start = scanner.integer(), let table = PDFXrefTable(data, start: start, budget: budget) else { return nil }
+        self.budget = budget
         self.data = data
         startOfXref = start
         style = table.style
@@ -48,12 +64,12 @@ package final class PDFObjectReader {
             // 偏移是 0 的当它空着：系统给字体占了号，发现装不下它的字形又另起一个，原来那个就没有写（2026-12-24 实测）。
             case .offset(0, _): continue
             case .offset(let offset, let generation):
-                var scanner = PDFSyntax.Scanner(data, at: offset)
-                if scanner.integer() == number, scanner.integer() == generation, scanner.take("obj") {
+                if Self.body(number, generation, at: offset, in: data, budget) != nil {
                     entries[number] = .offset(offset, generation: generation)
                 } else { misplaced.insert(number) }
             }
         }
+        guard !budget.isSpent else { return nil }
         self.entries = entries
         nextNumber = max(entries.count, PDFSyntax.integer(trailer["Size"]) ?? 0)
         guard nextNumber < PDFXrefTable.maximumObjects else { return nil }
@@ -70,8 +86,12 @@ package final class PDFObjectReader {
             guard let next = PDFSyntax.references(in: value) else { return true }
             for reference in next where seen.insert(reference.number).inserted { pending.append(reference) }
         }
-        return false
+        // 没走完的不能说没用到。
+        return budget.isSpent
     }
+
+    /// 力气用完了，或者用户取消了：读不出来的东西不等于文件里没有。
+    var isSpent: Bool { budget.isSpent }
 
     // MARK: - 取对象
 
@@ -81,15 +101,30 @@ package final class PDFObjectReader {
         switch entries[reference.number] {
         case .unused: return nil
         case .offset(let offset, let generation):
-            guard generation == reference.generation else { return nil }
-            var scanner = PDFSyntax.Scanner(data, at: offset)
-            guard scanner.integer() != nil, scanner.integer() != nil, scanner.take("obj") else { return nil }
-            return scanner.value()
-        case .packed(let stream, _):
-            guard reference.generation == 0, let (content, positions) = unpack(stream), let position = positions[reference.number] else { return nil }
-            var scanner = PDFSyntax.Scanner(content, at: position)
-            return scanner.value()
+            guard generation == reference.generation, var scanner = Self.body(reference.number, generation, at: offset, in: data, budget) else { return nil }
+            return value(&scanner)
+        case .packed(let stream, let index):
+            // 第几个、几号、到哪为止，三样都要对得上。对不上时各家阅读器取的可能不是同一个，改错了用户看不出来。
+            guard reference.generation == 0, let packed = unpack(stream), packed.members.indices.contains(index),
+                  packed.members[index].number == reference.number else { return nil }
+            var scanner = PDFSyntax.Scanner(packed.content, at: packed.members[index].range.lowerBound, budget: budget)
+            guard let value = value(&scanner), scanner.position <= packed.members[index].range.upperBound else { return nil }
+            return value
         }
+    }
+
+    private func value(_ scanner: inout PDFSyntax.Scanner) -> Data? {
+        guard !budget.isSpent else { return nil }
+        let begin = scanner.position, value = scanner.value()
+        return budget.spend(scanner.position - begin) ? value : nil
+    }
+
+    /// 「12 0 obj」后面从哪开始。不是这个号就返回 nil。
+    private static func body(_ number: Int, _ generation: Int, at offset: Int, in data: Data, _ budget: PDFReadBudget) -> PDFSyntax.Scanner? {
+        guard !budget.isSpent else { return nil }
+        var scanner = PDFSyntax.Scanner(data, at: offset, budget: budget)
+        let isRight = scanner.integer() == number && scanner.integer() == generation && scanner.take("obj")
+        return budget.spend(16) && isRight ? scanner : nil
     }
 
     /// 是引用就取出它指的对象。指来指去绕圈的，走几步就放弃。
@@ -113,51 +148,54 @@ package final class PDFObjectReader {
     /// 数据流的字典和没解开的字节；不是数据流返回 nil。
     package func stream(of reference: PDFSyntax.Reference) -> (dictionary: PDFSyntax.Dictionary, raw: Data)? {
         guard entries.indices.contains(reference.number), case .offset(let offset, let generation) = entries[reference.number],
-              generation == reference.generation else { return nil }
-        var scanner = PDFSyntax.Scanner(data, at: offset)
-        guard scanner.integer() != nil, scanner.integer() != nil, scanner.take("obj") else { return nil }
-        return Self.stream(&scanner, in: data) { PDFSyntax.integer(self.resolved($0)) }
+              generation == reference.generation, var scanner = Self.body(reference.number, generation, at: offset, in: data, budget) else { return nil }
+        return Self.stream(&scanner, in: data, budget: budget) { PDFSyntax.integer(self.resolved($0)) }
     }
 
     package func decoded(_ reference: PDFSyntax.Reference) -> Data? {
         guard let (dictionary, raw) = stream(of: reference) else { return nil }
-        return PDFStreamDecoder.decode(raw, dictionary) { self.resolved($0) }
+        return PDFStreamDecoder.decode(raw, dictionary, budget: budget) { self.resolved($0) }
     }
 
     /// 从对象的值开始读一个数据流。长度要对得上：后面必须紧跟 endstream。
-    static func stream(_ scanner: inout PDFSyntax.Scanner, in data: Data, length: (Data?) -> Int?) -> (dictionary: PDFSyntax.Dictionary, raw: Data)? {
-        guard let dictionary = scanner.dictionary(), scanner.take("stream") else { return nil }
+    static func stream(_ scanner: inout PDFSyntax.Scanner, in data: Data, budget: PDFReadBudget,
+                       length: (Data?) -> Int?) -> (dictionary: PDFSyntax.Dictionary, raw: Data)? {
+        let begin = scanner.position
+        guard let dictionary = scanner.dictionary(), scanner.take("stream"), budget.spend(scanner.position - begin) else { return nil }
         var start = scanner.position
         if start < data.count, data[start] == 13 { start += 1 }
         if start < data.count, data[start] == 10 { start += 1 }
-        guard let count = length(dictionary["Length"]), count <= data.count - start else { return nil }
+        guard let count = length(dictionary["Length"]), count <= data.count - start, budget.spend(count) else { return nil }
         scanner.position = start + count
         guard scanner.take("endstream") else { return nil }
         return (dictionary, Data(data[start..<(start + count)]))
     }
 
-    private func unpack(_ number: Int) -> (content: Data, positions: [Int: Int])? {
+    private func unpack(_ number: Int) -> Packed? {
         if let done = unpacked[number] { return done }
-        // 对象流的长度又写在它自己里面，会绕回来。
-        guard entries.indices.contains(number), case .offset = entries[number], unpacking.insert(number).inserted else { return nil }
+        guard entries.indices.contains(number), case .offset(_, let generation) = entries[number],
+              unpacking.count < Self.maximumNesting, unpacking.insert(number).inserted else { return nil }
         defer { unpacking.remove(number) }
-        let reference = PDFSyntax.Reference(number: number)
-        guard let (dictionary, raw) = stream(of: reference), PDFSyntax.name(dictionary["Type"]) == "ObjStm",
-              let content = PDFStreamDecoder.decode(raw, dictionary, resolve: { self.resolved($0) }),
+        guard let (dictionary, raw) = stream(of: PDFSyntax.Reference(number: number, generation: generation)), PDFSyntax.name(dictionary["Type"]) == "ObjStm",
+              let content = PDFStreamDecoder.decode(raw, dictionary, budget: budget, resolve: { self.resolved($0) }),
               let count = PDFSyntax.integer(resolved(dictionary["N"])), let first = PDFSyntax.integer(resolved(dictionary["First"])),
-              first <= content.count, count <= content.count else { return nil }
-        var scanner = PDFSyntax.Scanner(content), positions: [Int: Int] = [:]
+              first <= content.count, count <= entries.count else { return nil }
+        // 开头是一张单子：几号对象、从哪开始。号码不能重复，位置要一个比一个靠后。
+        var scanner = PDFSyntax.Scanner(content), starts: [(number: Int, start: Int)] = [], seen: Set<Int> = []
         for _ in 0..<count {
-            guard let member = scanner.integer(), let offset = scanner.integer(), offset <= content.count - first else { return nil }
-            positions[member] = first + offset
+            guard budget.spend(32), let member = scanner.integer(), let offset = scanner.integer(), scanner.position <= first, seen.insert(member).inserted,
+                  first + offset >= starts.last?.start ?? first, offset <= content.count - first else { return nil }
+            starts.append((member, first + offset))
         }
-        unpackedSize += content.count
+        let ends = starts.dropFirst().map(\.start) + [content.count]
+        let packed = Packed(content: content, members: zip(starts, ends).map { ($0.number, $0.start..<$1) })
+        unpackedSize += packed.size
         if unpackedSize > PDFStreamDecoder.limit {
             unpacked = [:]
-            unpackedSize = content.count
+            unpackedSize = packed.size
         }
-        unpacked[number] = (content, positions)
-        return (content, positions)
+        unpacked[number] = packed
+        return packed
     }
 
     // MARK: - 页
@@ -171,19 +209,19 @@ package final class PDFObjectReader {
         package func value(_ key: String) -> Data? { dictionary[key] ?? inherited[key] }
     }
 
-    /// 按先后排好的所有页。页树有一处读不通就返回 nil。
+    /// 按先后排好的所有页。页树有一处读不通，或者同一个对象出现两次（改一页另一页跟着变，也可能是绕回了自己），就返回 nil。
     package func pages() -> [Page]? {
         guard let catalog = dictionary(of: root), let top = PDFSyntax.Reference(catalog["Pages"]) else { return nil }
-        var pages: [Page] = [], pending: [(reference: PDFSyntax.Reference, inherited: [String: Data])] = [(top, [:])], branches: Set<Int> = []
+        var pages: [Page] = [], pending: [(reference: PDFSyntax.Reference, inherited: [String: Data])] = [(top, [:])], seen: Set<Int> = []
         while let (reference, inherited) = pending.popLast() {
-            guard let node = dictionary(of: reference), pages.count < PDFXrefTable.maximumObjects else { return nil }
+            // 重复的一遇到就停，不要攒完再查：几十 KB 的文件能把一大页列上几万次。
+            guard seen.insert(reference.number).inserted, pages.count < Self.maximumPages, let node = dictionary(of: reference) else { return nil }
             guard node["Kids"] != nil else {
                 guard PDFSyntax.name(resolved(node["Type"])) != "Pages" else { return nil }
                 pages.append(Page(reference: reference, dictionary: node, inherited: inherited))
                 continue
             }
-            // 上级指回自己会没完没了。
-            guard branches.insert(reference.number).inserted, let kids = PDFSyntax.items(resolved(node["Kids"])) else { return nil }
+            guard let kids = PDFSyntax.items(resolved(node["Kids"])) else { return nil }
             var passed = inherited
             for key in ["Resources", "MediaBox", "CropBox", "Rotate"] { if let value = node[key] { passed[key] = value } }
             for kid in kids.reversed() {

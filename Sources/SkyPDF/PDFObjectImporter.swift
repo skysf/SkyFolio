@@ -1,17 +1,28 @@
 import Foundation
 
 /// 把另一份 PDF（系统刚写出来的）里的一串对象搬进要追加的那一段，号码重新编。字体的文字对照表顺手改好。
-struct PDFObjectImporter {
+package struct PDFObjectImporter {
     let source: PDFObjectReader
-    let actualText: PDFActualText
-    private let maps: [PDFSyntax.Reference: PDFTextMap.Font]
+    package let actualText: PDFActualText
+    /// 改好的对照表。
+    private let maps: [PDFSyntax.Reference: Data]
     private var moved: [PDFSyntax.Reference: PDFSyntax.Reference] = [:]
 
-    init(_ source: PDFObjectReader, pages: [PDFObjectReader.Page]) {
+    package init(_ source: PDFObjectReader, pages: [PDFObjectReader.Page]) {
         self.source = source
-        actualText = PDFActualText(source, pages: pages)
-        maps = PDFTextMap.fonts(in: source)
+        var actualText = PDFActualText(source, pages: pages), maps: [PDFSyntax.Reference: Data] = [:]
+        // 先看哪些对照表改得了，再决定去掉哪些标记，两步要一致。没有对照表的字体会另写一份，总是成的。
+        for (map, font) in PDFTextMap.fonts(in: source) {
+            if let fixed = source.decoded(map).flatMap({ PDFTextMap.fixed($0, font: font.name, letters: actualText.letters(for: font.reference)) }) {
+                maps[map] = fixed
+            } else { actualText.unfixable.insert(font.reference) }
+        }
+        self.actualText = actualText
+        self.maps = maps
     }
+
+    /// 有字体的对照表读不懂，部首没法换回来：画面没事，搜索和复制说不准。
+    package var hasUnfixableText: Bool { !actualText.unfixable.isEmpty }
 
     /// 返回换过号码的值；它牵出来的对象都放进 update。有一处搬不了就返回 nil。
     mutating func bring(_ value: Data, into update: inout PDFUpdate) -> Data? {
@@ -29,9 +40,8 @@ struct PDFObjectImporter {
         while let reference = pending.popLast() {
             guard let new = moved[reference] else { return nil }
             if let (dictionary, raw) = source.stream(of: reference) {
-                if let font = maps[reference], let map = source.decoded(reference),
-                   let plain = PDFTextMap.plain(map, font: font.name, letters: actualText.letters(for: font.reference)) {
-                    update.set(new, stream: plain)
+                if let map = maps[reference] {
+                    update.set(new, stream: map)
                     continue
                 }
                 guard let bytes = renumbered(dictionary.bytes) else { return nil }
@@ -52,6 +62,7 @@ struct PDFObjectImporter {
                 update.set(new, value: bytes)
             }
         }
-        return result
+        // 用户取消了的话，后面那些是当成空对象搬的。
+        return source.isSpent ? nil : result
     }
 }

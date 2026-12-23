@@ -12,9 +12,9 @@ func pdfMarkupChecks() {
         let page = pdf.reservePages(1)
         pdf.page(page[0], "/MediaBox [0 0 420 260]", content: "")
         let source = pdf.finish()
-        let marks = (1...8).map { orientation in
-            PDFMarkup(page: 0, frame: CGRect(x: 10 + CGFloat((orientation - 1) % 4) * 100, y: orientation > 4 ? 120 : 20, width: 80, height: 40),
-                      content: .image(cornerImage(type: "public.jpeg", orientation: UInt32(orientation))))
+        let marks = (1...8).map { orientation -> PDFMarkup in
+            let column = (orientation - 1) % 4, x = CGFloat(10 + column * 100), y: CGFloat = orientation > 4 ? 120 : 20
+            return PDFMarkup(page: 0, frame: CGRect(x: x, y: y, width: 80, height: 40), content: .image(cornerImage(type: "public.jpeg", orientation: UInt32(orientation))))
         }
         let exported = try PDFSource.open(PDFExporter.export(source, markups: marks))
         guard let picture = exported.page(at: 0).flatMap(ShownPicture.init) else { return fail("cannot draw") }
@@ -115,6 +115,71 @@ func pdfMarkupChecks() {
         checkEqual(try PDFExporter.losses(exporting: source, markups: aside), [])
         let kept = try PDFSource.open(PDFExporter.export(source, markups: aside)).page(at: 0)?.annotations.first { $0.type == "Stamp" }
         checkEqual([kept?.userName, kept?.contents], ["Harbor Office", "Approved"], "a stamp out of the way keeps its author and comment")
+    }
+
+    group("pdf: raising markup above a stamp keeps the order the user put things in") {
+        // 白图章只压着第一项。后面的项目和图章不沾边，但是压在第一项上面：第一项挪到最上层时，它们要跟着，先后不变。
+        var pdf = RawPDF()
+        let pages = pdf.reservePages(2), look = pdf.stream(Data("1 g 0 0 80 80 re f".utf8), "/Type /XObject /Subtype /Form /BBox [0 0 80 80]")
+        let stamp = pdf.add("<< /Type /Annot /Subtype /Stamp /F 4 /Rect [40 240 120 320] /AP << /N \(look) 0 R >> >>")
+        pdf.page(pages[0], "/MediaBox [0 0 400 400]", content: "", annotations: [stamp])
+        pdf.page(pages[1], "/MediaBox [0 0 400 400]", content: "")
+        let source = pdf.finish(), photo = PDFMarkup(page: 0, frame: CGRect(x: 60, y: 80, width: 300, height: 100), content: .image(cornerImage(type: "public.png")))
+        let caption = textMarkup(0, "Ink", x: 260, y: 100, width: 60, size: 30), aside = textMarkup(0, "Ink", x: 260, y: 300, width: 60, size: 30)
+        for pages in [nil, [0]] as [[Int]?] {
+            let name = pages == nil ? "whole" : "one page"
+            for (marks, readable) in [([photo, caption, aside], true), ([caption, photo, aside], false)] {
+                checkEqual(try PDFExporter.losses(exporting: source, markups: marks, pages: pages), pages == nil ? [] : [.annotations], "\(name): what the user is told")
+                let result = try PDFExporter.export(source, markups: marks, pages: pages)
+                guard let page = try PDFSource.open(result).page(at: 0), let shown = seen(page) else { fail(name); continue }
+                checkEqual(result.starts(with: source), pages == nil, "\(name): route")
+                check(shown.isClose(80, 90, [255, 0, 0]) && shown.isClose(80, 160, [0, 0, 255]), "\(name): the photo is above the stamp")
+                let ink = shown.count(in: caption.frame, where: isMagenta)
+                check(readable ? ink > 100 : ink == 0, "\(name), the caption \(readable ? "above" : "below") the photo: \(ink) pixels show")
+                check(shown.count(in: aside.frame, where: isMagenta) > 100, "\(name): the one beside it")
+                // 不相干的留在页面内容里，不要整页都变成注释。
+                if pages == nil { checkEqual(page.annotations.count, readable ? 3 : 2, "only what has to be raised is") }
+            }
+        }
+    }
+
+    group("pdf: many small notes that hide markup together are noticed") {
+        // 十二条白条，每条只盖住图片的百分之八，合起来全盖住。一次用方框，一次用表单栏。
+        let look = "1 g 0 0 10 100 re f"
+        for (name, entries) in [("squares", "/Subtype /Square /IC [1 1 1]"), ("fields", "/Subtype /Widget /FT /Tx /DA (/F1 9 Tf 0 g) /T (fINDEX) AP")] {
+            var pdf = RawPDF()
+            let pages = pdf.reservePages(2), form = pdf.stream(Data(look.utf8), "/Type /XObject /Subtype /Form /BBox [0 0 10 100]")
+            let strips = (0..<12).map { index in
+                pdf.add("<< /Type /Annot /F 4 /Rect [\(40 + index * 10) 40 \(50 + index * 10) 140] "
+                    + entries.replacingOccurrences(of: "INDEX", with: "\(index)").replacingOccurrences(of: "AP", with: "/AP << /N \(form) 0 R >>") + " >>")
+            }
+            pdf.page(pages[0], "/MediaBox [0 0 200 200]", content: "", annotations: strips)
+            pdf.page(pages[1], "/MediaBox [0 0 200 200]", content: "")
+            let fields = name == "fields" ? strips.map { "\($0) 0 R" }.joined(separator: " ") : ""
+            let source = pdf.finish(catalog: "/AcroForm << /Fields [\(fields)] /DR << \(pdf.fonts) >> >>")
+            let photo = PDFMarkup(page: 0, frame: CGRect(x: 40, y: 60, width: 120, height: 100), content: .image(cornerImage(type: "public.png")))
+            for pages in [nil, [0]] as [[Int]?] {
+                let case_ = "\(name), \(pages == nil ? "whole" : "one page")"
+                checkEqual(try PDFExporter.losses(exporting: source, markups: [photo], pages: pages), name == "squares" && pages != nil ? [.annotations] : [], "\(case_): what the user is told")
+                guard let page = try PDFSource.open(PDFExporter.export(source, markups: [photo], pages: pages)).page(at: 0), let shown = seen(page) else { fail(case_); continue }
+                check(shown.isClose(55, 75, [255, 0, 0]) && shown.isClose(145, 75, [0, 200, 0]) && shown.isClose(55, 145, [0, 0, 255]), "\(case_): the photo shows")
+                if name == "fields" { checkEqual(page.annotations.count { $0.type == "Widget" }, 12, "\(case_): the fields are still there") }
+            }
+        }
+    }
+
+    group("pdf: a small mark a note covers is noticed next to a large one it barely touches") {
+        var pdf = RawPDF()
+        let pages = pdf.reservePages(2), note = pdf.add("<< /Type /Annot /F 4 /Subtype /Square /IC [1 1 1] /Rect [180 180 220 220] >>")
+        pdf.page(pages[0], "/MediaBox [0 0 400 400]", content: "", annotations: [note])
+        pdf.page(pages[1], "/MediaBox [0 0 400 400]", content: "")
+        let source = pdf.finish(), photo = PDFMarkup(page: 0, frame: CGRect(x: 5, y: 215, width: 390, height: 180), content: .image(cornerImage(type: "public.png")))
+        let small = textMarkup(0, "Ink", x: 184, y: 186, width: 34, size: 16)
+        for pages in [nil, [0]] as [[Int]?] {
+            guard let page = try PDFSource.open(PDFExporter.export(source, markups: [photo, small], pages: pages)).page(at: 0), let shown = seen(page) else { fail("no page"); continue }
+            let ink = shown.count(in: small.frame, where: isMagenta)
+            check(ink > 40, "\(pages == nil ? "whole" : "one page"): \(ink) pixels of the small mark show")
+        }
     }
 
     group("pdf: markup over a form field stays visible, and the field stays a field") {
