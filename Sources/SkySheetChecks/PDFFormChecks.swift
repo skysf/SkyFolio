@@ -7,8 +7,9 @@ import SkyPDF
 /// PDFKit 按页面上的栏认表单，登记（AcroForm / Fields）丢了它照样能填，拿它读回来查不出问题（2026-12-24 用 Poppler 查出来的）。
 @MainActor
 func pdfFormChecks() {
+    // 带中文：系统嵌中文字体时，写出来的文件和只有英文的不完全一样。
     let ink = { (page: Int, x: CGFloat, y: CGFloat) in
-        PDFMarkup(page: page, frame: CGRect(x: x, y: y, width: 60, height: 20), content: .text(PDFMarkupText(string: "Ink", fontSize: 14)))
+        PDFMarkup(page: page, frame: CGRect(x: x, y: y, width: 60, height: 20), content: .text(PDFMarkupText(string: "Ink 墨", fontSize: 14)))
     }
 
     group("pdf forms: every kept field stays registered, pointing at the field on the page") {
@@ -40,10 +41,30 @@ func pdfFormChecks() {
                 }
             } catch { fail("\(name): \(error)") }
         }
-        let guide = try Data(contentsOf: fixtureURL("Documents/HarborGuide.pdf"))
-        let marked = WrittenPDF(try PDFExporter.export(guide, markups: (0..<4).map { ink($0, 150, 298) }))
-        checkEqual(marked.fields, ["vessel": ["MV Lantern"]], "the shared sample")
-        checkEqual(marked.problems, [], "the shared sample")
+    }
+
+    group("pdf forms: the shared sample, marked on every page and over its field") {
+        // 用户最平常的一次：每页一段会换行的中英文、一张图，还有一条正写在栏上。
+        let guide = try Data(contentsOf: fixtureURL("Documents/HarborGuide.pdf")), document = try PDFSource.open(guide)
+        let picture = cornerImage(type: "public.png", transparent: true)
+        var markups: [PDFMarkup] = []
+        for index in 0..<document.pageCount {
+            guard let page = document.page(at: index) else { continue }
+            let size = PDFPageGeometry(page).size, text = PDFMarkupText(string: "Approved 已确认 page \(index + 1)\nsecond line wraps when the box is narrow", fontSize: 16)
+            markups.append(PDFMarkup(page: index, frame: CGRect(x: 40, y: size.height * 0.6, width: 180, height: PDFTextLayout.height(of: text, width: 180)), content: .text(text)))
+            markups.append(PDFMarkup(page: index, frame: CGRect(x: size.width - 120, y: size.height - 120, width: 80, height: 40), content: .image(picture)))
+            for field in page.annotations where field.type == "Widget" {
+                let place = PDFPageGeometry(page).shownRect(field.bounds)
+                markups.append(PDFMarkup(page: index, frame: CGRect(x: place.minX + 60, y: place.minY, width: 140, height: 16), content: .text(PDFMarkupText(string: "OVER 压住", fontSize: 12))))
+            }
+        }
+        checkEqual(markups.count, 9, "test setup: one of them is over the field")
+        checkEqual(try PDFExporter.losses(exporting: guide, markups: markups), [], "an ordinary form gets no warning")
+        let result = try PDFExporter.export(guide, markups: markups), written = WrittenPDF(result)
+        checkEqual((String(data: result, encoding: .isoLatin1) ?? "").matches(of: /startxref/).count, 2, "the fields were registered again")
+        checkEqual(written.fields, ["vessel": ["MV Lantern"]])
+        // problems 里就有这一条：Fields 指的必须是页面 /Annots 里的那个对象。
+        checkEqual(written.problems, [], "Fields point at the field on the page")
     }
 
     group("pdf forms: fill the exported form in, save it, open it again") {
@@ -215,7 +236,10 @@ struct WrittenPDF {
             for line in table.1.split(whereSeparator: \.isNewline) {
                 let parts = line.split(separator: " ")
                 if parts.count == 2 { number = Int(parts[0]) ?? 0; continue }
-                if parts.last == "n", !slice(Int(parts[0]) ?? -1, 20).hasPrefix("\(number) 0 obj") { problems.append("xref entry \(number) is wrong") }
+                let offset = Int(parts[0]) ?? -1
+                // 系统有时占了号却没写那个对象，偏移记成 0；没有谁指着它就不碍事。
+                let unused = offset == 0 && !text.contains(" \(number) 0 R")
+                if parts.last == "n", !unused, !slice(offset, 20).hasPrefix("\(number) 0 obj") { problems.append("xref entry \(number) is wrong") }
                 number += 1
             }
             next = table.2.firstMatch(of: /\/Prev (\d+)/).flatMap { Int($0.1) }

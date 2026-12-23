@@ -47,7 +47,8 @@ struct PDFWrittenFile {
         for index in 0..<count {
             var entry = Scanner(data: pdf, position: table + index * 20)
             guard let offset = entry.integer(), let generation = entry.integer() else { return nil }
-            if entry.take("f") { offsets.append(-1); continue }
+            // 偏移是 0 的也当空着：系统偶尔占了号却没写这个对象（带中文字体时就有，2026-12-24 实测）。
+            if entry.take("f") || offset == 0 { offsets.append(-1); continue }
             guard generation == 0, entry.take("n") else { return nil }
             var object = Scanner(data: pdf, position: offset)
             guard object.integer() == index, object.integer() == 0, object.take("obj") else { return nil }
