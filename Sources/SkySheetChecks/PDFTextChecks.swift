@@ -46,10 +46,10 @@ func pdfTextChecks() {
     group("pdf: text for AI, page by page") {
         let bytes = try Data(contentsOf: fixtureURL("Documents/HarborGuide.pdf"))
         let model = try PDFTextReader.read(bytes)
-        let headings = model.blocks.indices.filter { model.blocks[$0].kind == .heading }
-        checkEqual(headings.map { model.blocks[$0].text }, ["Page 1", "Page 2", "Page 3", "Page 4"])
-        check(headings.allSatisfy { model.blocks[$0].level == 2 }, "level 2")
-        let sections = headings.map { model.section(at: $0).dropFirst().map { model.blocks[$0] } }
+        let headings = model.blocks.filter { $0.kind == .heading }
+        checkEqual(headings.map(\.text), ["Page 1", "Page 2", "Page 3", "Page 4"])
+        check(headings.allSatisfy { $0.level == 2 }, "level 2")
+        let sections = pageBlocks(model)
         checkEqual(sections[0].map(\.text), [
             "Harbor Pilot Guide", "港口引航手册",
             "Ships longer than 120 metres take a pilot at the outer buoy. The pilot boat leaves the east quay one hour before high water.",
@@ -65,13 +65,15 @@ func pdfTextChecks() {
         checkEqual(comment?.kind, .comments)
         checkEqual(comment?.text, "Check the tide table before printing.")
         checkEqual(comment?.author, "Harbor Office")
-        checkEqual(comment?.anchors, [model.blocks[headings[0]].id], "comments are anchored to their page")
+        checkEqual(comment?.anchors, [headings[0].id], "comments are anchored to their page")
         checkEqual(Set(model.blocks.map(\.id)).count, model.blocks.count, "unique ids")
 
         // 导出时加上去的字，AI 也读得到。
         let text = PDFMarkupText(string: "Approved 已批准")
         let marked = try PDFExporter.export(bytes, markups: [PDFMarkup(page: 3, frame: CGRect(x: 40, y: 40, width: 200, height: 22), content: .text(text))])
-        check(try PDFTextReader.read(marked).blocks.contains { $0.text.contains("Approved 已批准") }, "exported markup")
+        let after = try pageBlocks(PDFTextReader.read(marked))
+        checkEqual(after.last?.map(\.text), ["Approved 已批准"], "exported markup is on the page it was added to")
+        check(after.count == 4 && !after.dropLast().joined().contains { $0.text.contains("Approved") }, "and on no other page")
     }
 
     group("pdf: scans, notes on the page, passwords, and cancelling") {
@@ -79,15 +81,19 @@ func pdfTextChecks() {
         let pages = pdf.reservePages(9)
         for (index, page) in pages.enumerated() {
             let note = pdf.add("<< /Type /Annot /Subtype /FreeText /Rect [10 10 90 40] /DA (/F1 12 Tf 0 g) /Contents (Typed on page \(index + 1)) >>")
-            let secret = pdf.add("<< /Type /Annot /Subtype /Widget /FT /Tx /Ff 8192 /T (code) /V (1234) /DA (/F1 12 Tf 0 g) /Rect [10 60 90 80] >>")
+            let secret = pdf.add("<< /Type /Annot /Subtype /Widget /FT /Tx /Ff 8192 /T (code) /V (1234) /Contents (1234) /DA (/F1 12 Tf 0 g) /Rect [10 60 90 80] >>")
             pdf.page(page, "/MediaBox [0 0 200 200]", content: [0, 3].contains(index) ? RawPDF.text("Quay \(index + 1)", x: 20, y: 150, size: 14) : "",
                      annotations: index == 0 ? [note, secret] : [])
         }
         let source = pdf.finish()
         let model = try PDFTextReader.read(source)
         checkEqual(model.unreadable, ["pages 2-3, 5-9: no text layer (scanned, drawn or blank)"])
-        check(model.blocks.contains { $0.text == "Typed on page 1" }, "text typed onto the page is page text")
-        check(!model.blocks.contains { $0.text.contains("1234") }, "password fields stay hidden")
+        // 按页核对整页内容：密码栏要真的认出来、写着 (hidden)，光查「哪里都没有 1234」的话，这一栏根本没读到也会过。
+        checkEqual(pageBlocks(model)[0].map(\.text), ["Quay 1", "Typed on page 1", "Form fields:\ncode: (hidden)"], "text typed onto the page is page text")
+        checkEqual(pageBlocks(model)[3].map(\.text), ["Quay 4"])
+        for index in [1, 2, 4, 5, 6, 7, 8] { checkEqual(pageBlocks(model)[index].map(\.kind), [.unsupported], "page \(index + 1)") }
+        let everything = model.blocks.flatMap { [$0.text, $0.markdown] } + model.annotations.flatMap { [$0.text, $0.author ?? ""] }
+        check(!everything.contains { $0.contains("1234") }, "the password is nowhere in the text, markdown or comments")
         checkThrows(PDFSourceError.unreadable) { try PDFTextReader.read(Data()) }
 
         // 作者禁止复制、但不用密码就能打开的：文字层是有的，不能说成扫描件。
@@ -115,6 +121,46 @@ func pdfTextChecks() {
         check(done.wait(timeout: .now() + 20) == .success && box.cancelled, "a cancelled task stops reading")
         task.cancel()
     }
+
+    group("pdf: only what the page shows reaches the AI") {
+        for turned in [0, 90, 180, 270] {
+            var pdf = RawPDF()
+            let page = pdf.reservePages(1)[0]
+            var notes: [Int] = []
+            // 每种位置、每种标志位各放三样：填好的表单栏、写在页面上的字、便签。
+            func add(_ name: String, _ rect: String, _ flags: String = "") {
+                for kind in ["/Widget /FT /Tx /T (\(name)) /V (field \(name))", "/FreeText /Contents (typed \(name))", "/Text /T (Clerk) /Contents (note \(name))"] {
+                    notes.append(pdf.add("<< /Type /Annot /Subtype \(kind) /DA (/F1 12 Tf 0 g) /Rect [\(rect)] \(flags) >>"))
+                }
+            }
+            add("plain", "110 120 190 140")
+            add("locked", "110 120 190 140", "/F 132")
+            add("edge", "80 120 160 140", "/F 4")
+            add("hidden", "110 120 190 140", "/F 2")
+            add("hidden-print", "110 120 190 140", "/F 6")
+            add("noview", "110 120 190 140", "/F 32")
+            add("noview-print", "110 120 190 140", "/F 36")
+            add("outside", "10 20 90 40", "/F 4")
+            notes.append(pdf.add("<< /Type /Annot /Subtype /Widget /FT /Tx /T (store) /V (4417) /DA (/F1 12 Tf 0 g) /F 4 /Rect [0 0 0 0] >>"))
+            notes.append(pdf.add("<< /Type /Annot /Subtype /Widget /FT /Tx /T (dot) /V (4417) /DA (/F1 12 Tf 0 g) /F 4 /Rect [150 150 150 150] >>"))
+            let body = [("Berth list", 120, 250), ("Quay fees", 120, 200), ("Resting on the edge", 120, 101), ("Above", 120, 340),
+                        ("Below", 120, 60), ("Left", 20, 200), ("Right", 330, 200)].map { RawPDF.text($0.0, x: $0.1, y: $0.2, size: 12) }.joined()
+            pdf.page(page, "/MediaBox [0 0 400 400] /CropBox [100 100 300 300] /Rotate \(turned)", content: body, annotations: notes)
+            let model = try PDFTextReader.read(pdf.finish())
+            // 字没有跟着页面转，转过的页分段会不一样，这里只管有哪些词。
+            func words(_ text: String) -> Set<String> { Set(text.split(whereSeparator: \.isWhitespace).map(String.init)) }
+            checkEqual(words(pageBlocks(model)[0].map(\.text).joined(separator: "\n")), words("""
+                Berth list Quay fees Resting on the edge typed plain typed locked typed edge \
+                Form fields: plain: field plain locked: field locked edge: field edge
+                """), "turned \(turned)")
+            checkEqual(model.annotations.map(\.text), ["note plain", "note locked", "note edge"], "comments, turned \(turned)")
+        }
+    }
+}
+
+/// 每一页标题下面的内容。
+private func pageBlocks(_ model: DocumentModel) -> [[DocumentBlock]] {
+    model.blocks.indices.filter { model.blocks[$0].kind == .heading }.map { model.section(at: $0).dropFirst().map { model.blocks[$0] } }
 }
 
 /// 只在后台写一次，等信号量以后才读。
