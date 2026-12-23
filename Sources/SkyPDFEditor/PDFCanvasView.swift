@@ -26,11 +26,13 @@ struct PDFCanvasView: View {
             }
         }
         .scrollPosition($position)
-        // initial：视图重建（转屏、换标签）以后回到原来的位置。
         .onChange(of: canvas.request, initial: true) { _, request in
-            if request.id > 0 { position.scrollTo(point: request.point) }
+            // 到了就松手，不留着目标（见 PDFCanvasModel.request）。
+            if let request { position.scrollTo(point: request.point) } else { position = ScrollPosition() }
         }
-        .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, rect in canvas.scrolled(to: rect) }
+        .onScrollGeometryChange(for: Report.self) { Report(visible: $0.visibleRect, content: $0.contentSize) } action: { _, report in
+            canvas.scrolled(to: report.visible, content: report.content)
+        }
         .onScrollPhaseChange { _, phase in
             if phase == .tracking || phase == .interacting || phase == .decelerating { canvas.userScrolls() }
         }
@@ -40,6 +42,8 @@ struct PDFCanvasView: View {
         .onAppear { canvas.displayScale = displayScale }
         .onChange(of: displayScale) { canvas.displayScale = displayScale }
     }
+
+    private struct Report: Equatable { let visible: CGRect, content: CGSize }
 
     private var magnify: some Gesture {
         MagnifyGesture()

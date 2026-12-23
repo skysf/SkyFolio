@@ -74,18 +74,22 @@ public final class PDFCanvasModel {
     public private(set) var visiblePages: Range<Int>
     /// 看得见的瓦片（见 PDFTile）。
     private(set) var tiles: [PDFTile] = []
-    /// 要滚动容器滚到哪里。编号每次都变，滚到同一处也算新的一次。
+    /// 要滚动容器滚到哪里，只在路上有：到了，或者用户自己滚走了，就是 nil，视图随即松手。
+    /// 不一直留着：macOS 15 上跳转以后再滚走，画面会停在跳转的目标不动（2026-12-24 CI；macOS 26 上没有）。
+    /// 推测是滚动容器更新时又按还绑着的目标摆了一次。
     /// 不把 ScrollPosition 直接放在这里：滚动容器每一轮都会往回写它，经过 @Observable 又触发下一轮，
     /// 到不了的位置（比如半个像素）会让它没完没了（2026-12-24 离屏自检抓到，占满一个核）。
     struct ScrollRequest: Equatable {
-        var id = 0
-        var point = CGPoint.zero
+        let id: Int
+        let point: CGPoint
+        /// 这一路上要求过的别的位置。前一次的要求可能晚到，报来时不能当成用户滚的。
+        var earlier: [CGPoint] = []
     }
-    private(set) var request = ScrollRequest()
+    private(set) var request: ScrollRequest?
+    @ObservationIgnored private var requests = 0
     /// 滚动容器最近一次报来的位置。`visible` 会先按要去的地方算，这个是它真到了哪里。
     @ObservationIgnored private var reported = CGRect.zero
-    /// 还没到位的那次滚动。到了，或者用户自己滚走了，就是 nil。
-    @ObservationIgnored private var journey: Journey?
+    @ObservationIgnored private var reportedContent = CGSize.zero
     @ObservationIgnored private var resizing = false
     /// 「适合宽度」是按多宽算的。
     @ObservationIgnored private var fittedWidth: CGFloat = 0
@@ -125,11 +129,12 @@ public final class PDFCanvasModel {
                       width: shown.width / zoom, height: shown.height / zoom)
     }
 
-    /// 滚动容器报来新的位置或大小。
-    func scrolled(to rect: CGRect) {
+    /// 滚动容器报来新的位置、大小，或者内容的大小。
+    func scrolled(to rect: CGRect, content: CGSize) {
         guard rect.width > 1, rect.height > 1 else { return }
-        let before = reported.origin
+        let before = reported.origin, contentChanged = content != reportedContent
         reported = rect
+        reportedContent = content
         guard rect.size == visible.size else {
             guard visible != .zero else { return resize(to: rect) }
             // 这时正在排版中间，马上改页面大小会让系统再排一遍；来回几次 AppKit 就直接抛异常退出（2026-12-24 自检抓到）。
@@ -142,15 +147,17 @@ public final class PDFCanvasModel {
             }
             return
         }
-        if let journey {
+        if let request {
             if Self.near(rect.origin, request.point) {
-                self.journey = nil
-            } else if journey.isOurs(from: before, to: rect.origin) {
-                // 还在半路上，或者报来的是出发前的位置：别当成用户滚的，当前页也先不认。
-                if !Self.near(before, rect.origin) { self.journey?.detours -= 1 }
+                self.request = nil
+            } else if contentChanged || Self.near(before, rect.origin) || request.earlier.contains(where: { Self.near($0, rect.origin) }) {
+                // 页面刚变大小，滚动容器按新的内容截了一下；或者报来的是出发前、前一次要去的位置：
+                // 还在半路上，别当成用户滚的，当前页也先不认。
                 return
             } else {
-                self.journey = nil
+                // 都不是，那就是用户滚走了：没到的那次作废，不能再把画面拉回去。
+                // 只看报来的位置，不看过了多久，也不补滚第二次：机器忙的时候，位置报得比补滚还晚。
+                self.request = nil
                 settledOffset = nil
             }
         }
@@ -168,31 +175,17 @@ public final class PDFCanvasModel {
 
     /// 用户开始用手指、触控板或滚轮滚了：没到位的那次作废，不能再把画面拉回去。
     func userScrolls() {
-        guard journey != nil else { return }
-        journey = nil
+        guard request != nil else { return }
+        request = nil
         settledOffset = nil
         visible.origin = reported.origin
         refreshVisible()
     }
 
     /// 滚动和改大小都停下来了。截图和自检等它，不靠猜要等多久。
-    public var isAtRest: Bool { visible != .zero && journey == nil && !resizing && reported.size == visible.size && sharpZoom == layout.zoom }
+    public var isAtRest: Bool { visible != .zero && request == nil && !resizing && reported.size == visible.size && sharpZoom == layout.zoom }
 
     private static func near(_ one: CGPoint, _ other: CGPoint) -> Bool { abs(one.x - other.x) < 1.5 && abs(one.y - other.y) < 1.5 }
-
-    /// 自己要求的一次滚动，从提出到滚动容器报来「到了」为止。只看报来的位置，不看过了多久，也不补滚第二次：
-    /// 机器忙的时候，位置报得比补滚还晚，补的那次会把用户刚滚走的画面拉回来（2026-12-24 在 CI 上两次抓到）。
-    private struct Journey {
-        /// 这一路上要求过的位置。前一次的要求可能晚到，报来时不能当成用户滚的。
-        var asked: [CGPoint]
-        /// 还允许停在别处几次。页面大小刚变过时，滚动容器会先按旧的内容高度截一下，停在半路上；再多就是用户滚的了。
-        var detours: Int
-
-        /// 这次挪动是不是自己人弄的。不是，那就是用户滚走了：没到的那次作废。
-        @MainActor func isOurs(from before: CGPoint, to now: CGPoint) -> Bool {
-            detours > 0 || near(before, now) || asked.contains { near($0, now) }
-        }
-    }
 
     /// 用户点了某一页上的东西：那一页就是当前页，画布不动。
     func adopt(page: Int) { if page != self.page { self.page = page } }
@@ -262,7 +255,7 @@ public final class PDFCanvasModel {
         if let anchor {
             let frame = next.frame(of: anchor.page)
             scroll(to: CGPoint(x: frame.minX + anchor.point.x * frame.width - visible.width * unit.x,
-                               y: frame.minY + anchor.point.y * frame.height - visible.height * unit.y), resized: true)
+                               y: frame.minY + anchor.point.y * frame.height - visible.height * unit.y), resizing: true)
         }
         refreshVisible()
         sharpen()
@@ -314,21 +307,14 @@ public final class PDFCanvasModel {
         refreshVisible()
     }
 
-    private func scroll(to point: CGPoint, resized: Bool = false) {
+    /// `resizing`：页面大小也变了，就算位置碰巧没变也要提一次，内容变大变小时滚动容器会自己挪。
+    private func scroll(to point: CGPoint, resizing: Bool = false) {
         let most = CGPoint(x: max(0, layout.contentSize.width - visible.width), y: max(0, layout.contentSize.height - visible.height))
         visible.origin = CGPoint(x: min(max(0, point.x.rounded()), most.x), y: min(max(0, point.y.rounded()), most.y))
-        ask(for: visible.origin)
-        // 本来就在那里，滚动容器不会再报一次。
-        guard !Self.near(reported.origin, visible.origin) || journey != nil || resized else { return }
-        journey = Journey(asked: (journey?.asked ?? []).suffix(8) + [visible.origin], detours: resized ? 3 : journey?.detours ?? 0)
-    }
-
-    /// ScrollPosition 和上次一样时，滚动容器当作什么都没发生：跳到第 5 页，拖滚动条走开，再点第 5 页就不动了。
-    /// 所以两次要去同一处时差开百分之一个点，看不出来，但算新的一次。
-    private func ask(for point: CGPoint) {
-        var point = point
-        if point == request.point { point.y += point.y >= 0.01 ? -0.01 : 0.01 }
-        request = ScrollRequest(id: request.id + 1, point: point)
+        // 本来就在那里，滚动容器不会再报「到了」，不用提。
+        guard resizing || request != nil || !Self.near(reported.origin, visible.origin) else { return }
+        requests += 1
+        request = ScrollRequest(id: requests, point: visible.origin, earlier: request.map { $0.earlier.suffix(8) + [$0.point] } ?? [])
     }
 
     // MARK: - 看得见什么

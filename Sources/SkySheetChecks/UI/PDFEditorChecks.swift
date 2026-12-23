@@ -2,7 +2,7 @@ import AppKit
 import PDFKit
 import SkyFolioTheme
 import SkyPDF
-import SkyPDFEditor
+@testable import SkyPDFEditor
 import SwiftUI
 
 /// 三端共用的 PDF 编辑器：每个动作和撤销、几何规则、几百页的画布，以及离屏窗口里真的点、拖、打字。
@@ -170,6 +170,8 @@ func pdfEditorChecks() async {
         checkEqual(session.draftMarkups, session.markups, "after the user confirms, the shown positions are the real ones")
     }
 
+    await pdfJumpChecks()
+    await pdfScrollProbe()
     await pdfTypingDraftChecks()
     await pdfCanvasChecks()
     await pdfPixelChecks()
@@ -249,7 +251,7 @@ private func pdfCanvasChecks() async {
         guard let scroll = stage.canvasScrollView else { fail("no scroll view behind the canvas"); return }
         check(await stage.wait { stage.rests(at: 599) }, "the jump arrives at the last page")
         stage.userScrolls(to: 120)
-        check(await stage.wait { session.page == 120 }, "the current page follows scrolling (\(session.page))")
+        check(await stage.wait { session.page == 120 }, "the current page follows scrolling (\(stage.scrollState))")
         // 刚跳到，用户马上就滚走：之后不能再被拉回去。
         // 第一组和上面是同一个目的地：拖滚动条走开以后，再跳回同一页也要到。
         for (jump, away) in [(599, 40), (300, 500), (10, 200)] {
@@ -257,7 +259,7 @@ private func pdfCanvasChecks() async {
             check(await stage.wait { stage.rests(at: jump) }, "the jump arrives at page \(jump + 1)")
             stage.userScrolls(to: away)
             await stage.settle(600)
-            check(stage.rests(at: away), "scrolling right after a jump to page \(jump + 1) stays put (\(scroll.documentVisibleRect.minY))")
+            check(stage.rests(at: away), "scrolling right after a jump to page \(jump + 1) stays put (\(stage.scrollState))")
             checkEqual(session.page, away, "and the current page is where the user went")
         }
         // 慢机器：滚动容器已经到了，也已经被用户滚走，可主线程忙着，这两次的位置都还没报给画布；
@@ -268,9 +270,16 @@ private func pdfCanvasChecks() async {
             stage.userScrolls(to: away)
             stage.blockMainThread(for: 0.4)
             await stage.settle(600)
-            check(stage.rests(at: away), "a busy main thread does not bring page \(jump + 1) back (\(scroll.documentVisibleRect.minY))")
+            check(stage.rests(at: away), "a busy main thread does not bring page \(jump + 1) back (\(stage.scrollState))")
             checkEqual(session.page, away, "and the current page is where the user went")
         }
+        // 真的滚轮事件（直接交给这个滚动视图，不经过系统）：鼠标滚轮和触控板都一样，跳完就能滚走。
+        session.page = 300
+        check(await stage.wait { stage.rests(at: 300) }, "the jump arrives at page 301")
+        let jumped = scroll.documentVisibleRect.minY
+        stage.wheel(by: 900)
+        await stage.settle(600)
+        check(abs(scroll.documentVisibleRect.minY - jumped - 900) < 2, "the wheel scrolls away from a jump and it stays (\(stage.scrollState))")
 
         // 滚动时主线程每一步花多少：几百页也只重算看得见的那几页。
         var worst = Duration.zero
@@ -357,6 +366,69 @@ private func pdfCanvasChecks() async {
 
     await pdfMouseChecks()
     await pdfTwoViewChecks()
+}
+
+/// 跳转和用户滚动碰在一起，按画布收到的先后一步步来。慢机器上位置报得晚，这里把「晚」直接造出来：
+/// 滚动容器早就动了，画布过了很久才听说。
+@MainActor
+private func pdfJumpChecks() async {
+    Checks.currentGroup = "pdf: a jump ends when it arrives or the user scrolls"
+    let view = CGSize(width: 800, height: 700)
+    func report(_ canvas: PDFCanvasModel, page: Int?) {
+        let y = page.map { canvas.layout.frame(of: $0).minY - 8 } ?? 0
+        canvas.scrolled(to: CGRect(origin: CGPoint(x: 0, y: y), size: view), content: canvas.layout.contentSize)
+    }
+    func start() -> PDFCanvasModel {
+        let canvas = PDFCanvasModel(pageSizes: Array(repeating: CGSize(width: 595, height: 842), count: 600))
+        for _ in 0..<2 { report(canvas, page: nil) }
+        return canvas
+    }
+
+    var canvas = start()
+    checkEqual(canvas.request, nil, "nothing is asked of the scroll view at first")
+    canvas.show(page: 300)
+    let asked = canvas.request
+    check(asked != nil && canvas.page == 300, "a jump asks once")
+    report(canvas, page: nil)
+    checkEqual(canvas.page, 300, "a position from before the jump does not count")
+    // 用户已经滚到 500，可是画布什么都还没听说。这时不管过多久，都不能再去要一次。
+    try? await Task.sleep(for: .milliseconds(500))
+    checkEqual(canvas.request, asked, "a jump is asked for once, however late the reports are")
+    report(canvas, page: 500)
+    checkEqual(canvas.page, 500, "the first report already shows where the user went")
+    checkEqual(canvas.request, nil, "and the target is let go")
+
+    canvas = start()
+    canvas.show(page: 300)
+    report(canvas, page: 300)
+    checkEqual(canvas.request, nil, "the target is let go on arrival, so nothing can pull the page back")
+    report(canvas, page: 500)
+    checkEqual(canvas.page, 500, "scrolling after the jump arrived counts at once")
+    canvas.show(page: 300)
+    check(canvas.request != nil, "going to the same place again asks again")
+
+    canvas = start()
+    canvas.show(page: 300)
+    canvas.show(page: 10)
+    report(canvas, page: 300)
+    checkEqual(canvas.page, 10, "a late report of an earlier jump is not the user")
+    report(canvas, page: 10)
+    checkEqual(canvas.page, 10)
+    checkEqual(canvas.request, nil)
+
+    canvas = start()
+    canvas.show(page: 300)
+    canvas.userScrolls()
+    checkEqual(canvas.request, nil, "a scroll gesture ends the jump")
+    report(canvas, page: 40)
+    checkEqual(canvas.page, 40)
+    // 放大：内容变大，滚动容器先停在旧的位置上，再到要去的位置。
+    canvas.zoomIn()
+    let zoomed = canvas.request
+    canvas.scrolled(to: CGRect(origin: CGPoint(x: 0, y: 47_000), size: view), content: canvas.layout.contentSize)
+    checkEqual(canvas.request, zoomed, "a stop on the way while the content changes size is not the user")
+    canvas.scrolled(to: CGRect(origin: zoomed?.point ?? .zero, size: view), content: canvas.layout.contentSize)
+    check(canvas.request == nil && canvas.page == 40, "the zoom arrives on the same page (\(canvas.page))")
 }
 
 /// 打字途中崩溃也不丢字：隔一会儿把打到一半的字交出去存，但不算改动、不多出撤销步骤。
