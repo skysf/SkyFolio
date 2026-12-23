@@ -6,6 +6,7 @@ import SwiftUI
 /// 窄的（iPhone、分屏）选中一项标注时换成那一项的按钮。触屏上每个按钮至少 44 点见方。
 struct PDFEditorBar: View {
     let session: PDFEditSession
+    let canvas: PDFCanvasModel
     let isNarrow: Bool
     let togglePages: () -> Void
     let chooseImage: () -> Void
@@ -66,7 +67,7 @@ struct PDFEditorBar: View {
             undoButtons
             divider
             if zoom { zoomControls }
-            Text(String(localized: "\(session.page + 1) of \(session.pageSizes.count)"))
+            Text(String(localized: "\(canvas.page + 1) of \(session.pageSizes.count)"))
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(FolioTheme.secondaryInk.color)
                 .lineLimit(1)
@@ -119,6 +120,7 @@ struct PDFEditorBar: View {
 
     private func addText(titled: Bool) -> some View {
         labeled("character.textbox", String(localized: "Text"), help: String(localized: "Add Text"), titled: titled, id: "pdf-add-text") {
+            session.activate(canvas)
             session.addText()
         }
     }
@@ -128,13 +130,13 @@ struct PDFEditorBar: View {
     }
 
     @ViewBuilder private var undoButtons: some View {
-        icon("arrow.uturn.backward", String(localized: "Undo"), id: "pdf-undo") { session.undo() }
+        icon("arrow.uturn.backward", String(localized: "Undo"), id: "pdf-undo") { session.activate(canvas); session.undo() }
             .disabled(!session.canUndo && !session.isEditingText)
             // iPad 接键盘时用。打字时让给输入框自己。Mac 走菜单。
             #if os(iOS)
             .keyboardShortcut(session.isEditingText ? nil : KeyboardShortcut("z", modifiers: .command))
             #endif
-        icon("arrow.uturn.forward", String(localized: "Redo"), id: "pdf-redo") { session.redo() }
+        icon("arrow.uturn.forward", String(localized: "Redo"), id: "pdf-redo") { session.activate(canvas); session.redo() }
             .disabled(!session.canRedo || session.isEditingText)
             #if os(iOS)
             .keyboardShortcut(session.isEditingText ? nil : KeyboardShortcut("z", modifiers: [.command, .shift]))
@@ -159,7 +161,7 @@ struct PDFEditorBar: View {
                 .help(String(localized: "Text Color"))
                 .accessibilityIdentifier("pdf-text-color")
             if !(isNarrow && session.isEditingText) {
-                icon("pencil", String(localized: "Edit Text"), id: "pdf-edit-text") { session.beginEditing() }
+                icon("pencil", String(localized: "Edit Text"), id: "pdf-edit-text") { session.activate(canvas); session.beginEditing() }
                     .disabled(session.isEditingText)
             }
         }
@@ -193,9 +195,9 @@ struct PDFEditorBar: View {
     }
 
     @ViewBuilder private var zoomControls: some View {
-        icon("minus.magnifyingglass", String(localized: "Zoom Out"), id: "pdf-zoom-out") { session.canvas.zoomOut() }
-        Button { session.canvas.zoomToFit() } label: {
-            Text("\(Int((session.canvas.zoom * 100).rounded()))%").font(.callout.monospacedDigit()).lineLimit(1)
+        icon("minus.magnifyingglass", String(localized: "Zoom Out"), id: "pdf-zoom-out") { canvas.zoomOut() }
+        Button { canvas.zoomToFit() } label: {
+            Text("\(Int((canvas.zoom * 100).rounded()))%").font(.callout.monospacedDigit()).lineLimit(1)
                 .frame(minWidth: 42, minHeight: Self.target)
                 .contentShape(Rectangle())
         }
@@ -203,7 +205,7 @@ struct PDFEditorBar: View {
         .fixedSize()
         .help(String(localized: "Zoom to Fit"))
         .accessibilityIdentifier("pdf-zoom-fit")
-        icon("plus.magnifyingglass", String(localized: "Zoom In"), id: "pdf-zoom-in") { session.canvas.zoomIn() }
+        icon("plus.magnifyingglass", String(localized: "Zoom In"), id: "pdf-zoom-in") { canvas.zoomIn() }
     }
 
     private var divider: some View {

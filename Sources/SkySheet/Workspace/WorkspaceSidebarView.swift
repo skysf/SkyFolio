@@ -314,7 +314,7 @@ struct FileTypeBadge: View {
         case "xlsx", "csv", "tsv": return Color(red: 0.12, green: 0.42, blue: 0.25)
         case "md", "markdown": return FolioTheme.ink.color
         case "docx", "dotx", "docm": return Color(red: 0.14, green: 0.33, blue: 0.64)
-        case "pdf": return Color(red: 0.68, green: 0.13, blue: 0.13)
+        case "pdf": return FolioTheme.accent.color
         case "pptx", "potx", "ppsx": return Color(red: 0.75, green: 0.26, blue: 0.09)
         default: return FolioTheme.secondaryInk.color
         }

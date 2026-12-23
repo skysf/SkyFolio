@@ -90,6 +90,21 @@ func pdfTextChecks() {
         check(!model.blocks.contains { $0.text.contains("1234") }, "password fields stay hidden")
         checkThrows(PDFSourceError.unreadable) { try PDFTextReader.read(Data()) }
 
+        // 作者禁止复制、但不用密码就能打开的：文字层是有的，不能说成扫描件。
+        let locked = NSMutableData()
+        var paper = CGRect(x: 0, y: 0, width: 300, height: 300)
+        if let consumer = CGDataConsumer(data: locked),
+           let context = CGContext(consumer: consumer, mediaBox: &paper, [kCGPDFContextOwnerPassword: "quay", kCGPDFContextAllowsCopying: false] as CFDictionary) {
+            context.beginPDFPage(nil)
+            context.translateBy(x: 0, y: 300)
+            context.scaleBy(x: 1, y: -1)
+            PDFTextLayout.draw(PDFMarkupText(string: "Restricted tide table"), in: CGRect(x: 20, y: 20, width: 260, height: 30), context: context)
+            context.endPDFPage()
+            context.closePDF()
+        }
+        let restricted = try PDFTextReader.read(locked as Data)
+        check(restricted.blocks.contains { $0.text.contains("Restricted tide table") }, "copy-restricted text: \(restricted.blocks.map(\.text)) \(restricted.unreadable)")
+
         let done = DispatchSemaphore(value: 0)
         let box = CancelledRead()
         let task = Task.detached {

@@ -192,7 +192,7 @@ private func pdfCanvasChecks() async {
 
         let stage = PDFStage(session)
         await stage.settle()
-        let canvas = session.canvas
+        let canvas: PDFCanvasModel = stage.canvas
         check(canvas.visible.width > 300 && canvas.visible.height > 300, "the canvas reports its viewport (\(canvas.visible))")
         check(canvas.zoom > 0.3, "pages fit the window width (\(canvas.zoom))")
         check(canvas.visiblePages.count <= 6, "only pages near the window are built (\(canvas.visiblePages))")
@@ -243,22 +243,22 @@ private func pdfCanvasChecks() async {
         let session = try PDFEditSession(bytes: try PDFSamples.plain(pages: 3), markups: [PDFMarkupGeometry.fitted(low)], undoManager: UndoManager())
         let stage = PDFStage(session, size: NSSize(width: 320, height: 480))
         func shown(_ note: String) {
-            guard let area = session.canvas.visibleArea(of: 0) else { return fail("\(note): the page is out of view") }
+            guard let area = stage.canvas.visibleArea(of: 0) else { return fail("\(note): the page is out of view") }
             let frame = session.displayed(session.markups[0]).frame
             check(area.insetBy(dx: -0.5, dy: -0.5).contains(frame), "\(note): the text stays in view, \(frame) in \(area)")
             if let scroll = stage.canvasScrollView {
-                check(abs(scroll.documentVisibleRect.minY - session.canvas.visible.minY) < 1.5,
-                      "\(note): the scroll view is where the model says, \(scroll.documentVisibleRect) \(session.canvas.visible)")
+                check(abs(scroll.documentVisibleRect.minY - stage.canvas.visible.minY) < 1.5,
+                      "\(note): the scroll view is where the model says, \(scroll.documentVisibleRect) \(stage.canvas.visible)")
             }
         }
         await stage.settle()
-        check(abs(session.canvas.visible.width - 320) < 16, "nothing pushes the canvas wider than the window (\(session.canvas.visible.width))")
+        check(abs(stage.canvas.visible.width - 320) < 16, "nothing pushes the canvas wider than the window (\(stage.canvas.visible.width))")
         session.selection = low.id
         await stage.settle()
-        check(abs(session.canvas.visible.width - 320) < 16, "nor does the selection bar (\(session.canvas.visible.width))")
+        check(abs(stage.canvas.visible.width - 320) < 16, "nor does the selection bar (\(stage.canvas.visible.width))")
         session.beginEditing()
         await stage.settle()
-        check(abs(session.canvas.visible.width - 320) < 16, "nor the typing panel (\(session.canvas.visible.width))")
+        check(abs(stage.canvas.visible.width - 320) < 16, "nor the typing panel (\(stage.canvas.visible.width))")
         shown("typing starts")
         // 键盘弹出来：画布突然矮一大截。
         stage.window.setContentSize(NSSize(width: 320, height: 300))
@@ -269,6 +269,17 @@ private func pdfCanvasChecks() async {
         shown("the text grows")
         let load = await stage.idleLoad()
         check(load < 0.5, "an idle editor rests (\(load))")
+        session.finishEditing()
+        // 手机横过来打字：键盘上面只剩一百来点高，还是要看得到正在改的那一行，也不能把外面撑高。
+        stage.window.setContentSize(NSSize(width: 667, height: 118))
+        await stage.settle()
+        session.setEditingText("One line")
+        session.finishEditing()
+        session.beginEditing(low.id)
+        await stage.settle(600)
+        check(stage.window.contentView.map { $0.bounds.height == 118 } == true, "typing does not push the editor out of its place")
+        check(stage.canvas.visible.height > 50, "some of the page is left to see (\(stage.canvas.visible.height))")
+        shown("typing in landscape")
         session.finishEditing()
         // 文字框本来就在屏幕外：滚动和输入框弹出撞在一起。
         stage.window.setContentSize(NSSize(width: 700, height: 520))
@@ -282,6 +293,72 @@ private func pdfCanvasChecks() async {
     } catch { fail("unexpected error: \(error)") }
 
     await pdfMouseChecks()
+    await pdfTwoViewChecks()
+}
+
+/// 同一份 PDF 开在两个窗口里（iPad 上会这样）：内容是同一份，怎么看各归各的，而且都能静下来。
+@MainActor
+private func pdfTwoViewChecks() async {
+    Checks.currentGroup = "pdf: two windows share one session"
+    do {
+        let image = PDFMarkup(page: 0, frame: CGRect(x: 80, y: 420, width: 120, height: 60), content: .image(try PDFSamples.image(width: 400, height: 200)))
+        let text = PDFMarkupGeometry.fitted(PDFMarkup(page: 0, frame: CGRect(x: 300, y: 420, width: 160, height: 0),
+                                                      content: .text(PDFMarkupText(string: "Shared", fontSize: 20))))
+        let session = try PDFEditSession(bytes: try PDFSamples.plain(pages: 30), markups: [image, text], undoManager: UndoManager())
+        let large = PDFStage(session, size: NSSize(width: 1000, height: 900))
+        await large.settle(600)
+        let small = PDFStage(session, size: NSSize(width: 380, height: 620))
+        await small.settle(600)
+        check(large.canvas !== small.canvas, "each window has its own view state")
+        check(large.canvas.zoom > small.canvas.zoom * 1.3, "each window fits its own width (\(large.canvas.zoom), \(small.canvas.zoom))")
+        var load = await large.idleLoad()
+        check(load < 0.5, "two windows come to rest (\(load))")
+
+        // 一边滚动，另一边不动；之后从外面翻页，落在刚用过的那一边。
+        guard let scroll = large.canvasScrollView else { fail("no scroll view behind the canvas"); return }
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: large.canvas.layout.frame(of: 12).minY - 4))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        await large.settle()
+        checkEqual([large.canvas.page, small.canvas.page, session.page], [12, 0, 12], "only the scrolled window moves")
+        session.page = 20
+        await large.settle()
+        checkEqual([large.canvas.page, small.canvas.page], [20, 0], "a page set from outside turns the window used last")
+        session.page = 0
+        await large.settle()
+
+        // 在小窗口里拖，大窗口马上跟着变。
+        await small.drag(page: 0, from: CGPoint(x: image.frame.midX, y: image.frame.midY), by: CGSize(width: 60, height: 100))
+        let moved = session.markups[0].frame
+        check(abs(moved.minX - image.frame.minX - 60) < 2, "the drag in the small window moved the image: \(moved)")
+        await large.settle()
+        for stage in [large, small] {
+            let corner = CGPoint(x: moved.minX + 8, y: moved.minY + 8)
+            let color = stage.picture(ofPage: 0)?.color(at: corner) ?? []
+            check(color.count == 3 && color[2] > 150 && color[0] < 120, "both windows show it in the new place (\(color))")
+        }
+
+        // 打字：输入框只在一个窗口里，字两边都看得到；在另一边接着打，输入框搬过去。
+        await large.click(page: 0, at: CGPoint(x: text.frame.minX + 20, y: text.frame.midY), count: 2)
+        await large.settle()
+        check(large.window.firstResponder is NSTextView && !(small.window.firstResponder is NSTextView), "one typing field, in the window that was clicked")
+        session.setEditingText("Shared by both")
+        await small.click(page: 0, at: CGPoint(x: text.frame.minX + 20, y: text.frame.midY), count: 2)
+        await small.settle()
+        checkEqual(session.editing?.string, "Shared by both", "going on in the other window keeps the text")
+        check(small.window.firstResponder is NSTextView && !(large.window.firstResponder is NSTextView), "the typing field moved over")
+        load = await small.idleLoad()
+        check(load < 0.5, "typing in one of two windows comes to rest (\(load))")
+
+        // 正在打字的那个窗口关掉：字留下来。
+        small.window.contentViewController = NSViewController()
+        await large.settle()
+        check(!session.isEditingText, "closing the window ends typing")
+        guard case .text(let kept) = session.markups[1].content else { fail("text markup changed kind"); return }
+        checkEqual(kept.string, "Shared by both")
+        check(session.canvas === large.canvas, "the remaining window takes over")
+        load = await large.idleLoad()
+        check(load < 0.5, "the remaining window rests (\(load))")
+    } catch { fail("unexpected error: \(error)") }
 }
 
 @MainActor

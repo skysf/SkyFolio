@@ -4,6 +4,7 @@ import SwiftUI
 /// 页面缩略图。宽窗口在侧边排一列；手机上弹出来排成格子，点一页就跳过去。
 struct PDFThumbnails: View {
     let session: PDFEditSession
+    let canvas: PDFCanvasModel
     /// 手机的格子排法。
     var grid = false
     var chosen: () -> Void = {}
@@ -18,8 +19,8 @@ struct PDFThumbnails: View {
                     LazyVStack(spacing: 12) { pages(marked) }.padding(12)
                 }
             }
-            .onAppear { scroll.scrollTo(session.page, anchor: .center) }
-            .onChange(of: session.page) { _, page in scroll.scrollTo(page) }
+            .onAppear { scroll.scrollTo(canvas.page, anchor: .center) }
+            .onChange(of: canvas.page) { _, page in scroll.scrollTo(page) }
         }
         .background(FolioTheme.paper.color)
         .accessibilityIdentifier("pdf-thumbnails")
@@ -28,15 +29,18 @@ struct PDFThumbnails: View {
     private func pages(_ marked: Set<Int>) -> some View {
         ForEach(session.pageSizes.indices, id: \.self) { page in
             Button {
+                session.activate(canvas)
                 session.finishEditing()
+                // 已经是当前页也滚回页首。
+                canvas.show(page: page)
                 session.page = page
                 chosen()
             } label: {
-                PDFThumbnail(session: session, page: page, current: page == session.page, marked: marked.contains(page))
+                PDFThumbnail(session: session, page: page, current: page == canvas.page, marked: marked.contains(page))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Page \(page + 1)"))
-            .accessibilityAddTraits(page == session.page ? .isSelected : [])
+            .accessibilityAddTraits(page == canvas.page ? .isSelected : [])
             .accessibilityIdentifier("pdf-thumbnail-\(page + 1)")
             .id(page)
         }

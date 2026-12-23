@@ -106,6 +106,32 @@ func pdfExportChecks() {
         }
     }
 
+    group("pdf: a photo's location does not travel with the exported PDF") {
+        let plain = cornerImage(type: "public.jpeg", orientation: 6), photo = NSMutableData()
+        let source = CGImageSourceCreateWithData(plain as CFData, nil)!, destination = CGImageDestinationCreateWithData(photo, "public.jpeg" as CFString, 1, nil)!
+        CGImageDestinationAddImageFromSource(destination, source, 0, [kCGImagePropertyGPSDictionary: [
+            kCGImagePropertyGPSLatitude: 1.5, kCGImagePropertyGPSLatitudeRef: "N", kCGImagePropertyGPSLongitude: 2.5, kCGImagePropertyGPSLongitudeRef: "E"
+        ]] as CFDictionary)
+        CGImageDestinationFinalize(destination)
+        /// 数据里第一张 JPEG 的 (位置, 方向)。
+        func details(_ data: Data) -> (gps: Bool, orientation: Int?)? {
+            guard let start = data.range(of: Data([0xFF, 0xD8, 0xFF])),
+                  let source = CGImageSourceCreateWithData(Data(data[start.lowerBound...]) as CFData, nil),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return nil }
+            return (properties[kCGImagePropertyGPSDictionary] != nil, properties[kCGImagePropertyOrientation] as? Int)
+        }
+        checkEqual(details(photo as Data)?.gps, true, "test setup: the photo has a location")
+        var pdf = RawPDF()
+        let page = pdf.reservePages(1)
+        pdf.page(page[0], "/MediaBox [0 0 200 200]", content: "")
+        let exported = try PDFExporter.export(pdf.finish(), markups: [
+            PDFMarkup(page: 0, frame: CGRect(x: 20, y: 20, width: 80, height: 40), content: .image(photo as Data))
+        ])
+        checkEqual(details(exported)?.gps, false, "no location in the export")
+        let picture = try PDFSource.open(exported).page(at: 0).flatMap(ShownPicture.init)
+        check(picture?.isClose(40, 30, [255, 0, 0]) == true && picture?.isClose(80, 30, [0, 200, 0]) == true, "still upright")
+    }
+
     group("pdf: links, form values and outline survive a full export") {
         let url = fixtureURL("Documents/HarborGuide.pdf")
         let source = try Data(contentsOf: url)
@@ -137,6 +163,103 @@ func pdfExportChecks() {
             let frame = textMarkup(index, "Checked 已核对").frame.insetBy(dx: -2, dy: -2)
             let different = old.differences(from: new, outside: frame)
             check(different <= 20, "page \(index + 1) looks the same outside the markup, \(different) pixels differ")
+        }
+    }
+
+    group("pdf: markup over a form field stays visible, and the field stays a field") {
+        for (rotation, box, origin) in [(0, "[0 0 300 300]", 0), (90, "[0 0 300 300]", 0), (270, "[40 40 340 340]", 40)] {
+            var pdf = RawPDF()
+            let pages = pdf.reservePages(1)
+            func look(_ body: String) -> Int { pdf.stream(Data(body.utf8), "/Type /XObject /Subtype /Form /BBox [0 0 80 60]") }
+            func place(_ x: Int, _ y: Int) -> String { "/Rect [\(x + origin) \(y + origin) \(x + origin + 80) \(y + origin + 60)]" }
+            func text(_ name: String, _ x: Int, _ y: Int, value: String, body: String) -> Int {
+                let look = look(body)
+                return pdf.add("<< /Type /Annot /Subtype /Widget /FT /Tx /T (\(name)) /V (\(value)) /F 4 /DA (/F1 12 Tf 0 g) \(place(x, y)) /AP << /N \(look) 0 R >> >>")
+            }
+            let white = "1 g 0 0 80 60 re f", outlineOnly = "0 G 1 1 78 58 re s"
+            let empty = text("empty", 20, 20, value: "", body: white), filled = text("filled", 20, 200, value: "MV Heron", body: white)
+            let clear = text("clear", 200, 200, value: "", body: outlineOnly), untouched = text("untouched", 200, 20, value: "Kept", body: white)
+            let on = look(white + " 0 g 20 20 20 20 re f"), off = look(white)
+            let tick = pdf.add("<< /Type /Annot /Subtype /Widget /FT /Btn /T (aboard) /V /Yes /AS /Yes /F 4 \(place(110, 110)) /AP << /N << /Yes \(on) 0 R /Off \(off) 0 R >> >> >>")
+            let all = [empty, filled, clear, untouched, tick]
+            pdf.page(pages[0], "/MediaBox \(box) /Rotate \(rotation)", content: "0.8 g 0 0 400 400 re f", annotations: all)
+            let source = pdf.finish(catalog: "/AcroForm << /Fields [\(all.map { "\($0) 0 R" }.joined(separator: " "))] /DR << \(pdf.fonts) >> /DA (/F1 12 Tf 0 g) >>")
+
+            guard let page = try PDFSource.open(source).page(at: 0) else { fail("setup"); continue }
+            let spots = Dictionary(uniqueKeysWithValues: page.annotations.map { ($0.fieldName ?? "", PDFPageGeometry(page).shownRect($0.bounds)) })
+            let marks = ["empty", "filled", "clear", "aboard"].map { textMarkup(0, "Ink", x: spots[$0]!.minX + 30, y: spots[$0]!.minY + 34, width: 26, size: 14) }
+            let exported = try PDFSource.open(PDFExporter.export(source, markups: marks))
+            guard let new = exported.page(at: 0), let content = ShownPicture(new),
+                  // 连注释一起画，和阅读器里看到的一样。
+                  let seen = ShownPicture(size: PDFPageGeometry(new).size, draw: { new.draw(with: .cropBox, to: $0) }) else { fail("no page"); continue }
+            for (name, mark) in zip(["empty", "filled", "clear", "aboard"], marks) {
+                let below = content.count(in: mark.frame, where: isMagenta), above = seen.count(in: mark.frame, where: isMagenta)
+                // 栏还在原处，它自己的勾和字画在标注上面，会压住几笔。
+                check(below > 30 && above * 4 >= below * 3, "rotate \(rotation), \(name): \(above) of \(below) markup pixels show")
+            }
+            let fields = Dictionary(uniqueKeysWithValues: new.annotations.map { ($0.fieldName ?? "", $0) })
+            checkEqual(fields.keys.sorted(), ["aboard", "clear", "empty", "filled", "untouched"], "rotate \(rotation): every field is still there")
+            checkEqual(fields["filled"]?.widgetStringValue, "MV Heron", "rotate \(rotation): covered value")
+            checkEqual(fields["untouched"]?.widgetStringValue, "Kept", "rotate \(rotation): other value")
+            checkEqual(fields["aboard"]?.buttonWidgetState, .onState, "rotate \(rotation): still ticked")
+            check(fields.values.allSatisfy { !$0.isReadOnly }, "rotate \(rotation): still fillable")
+            for name in ["empty", "filled", "aboard", "untouched"] {
+                guard let spot = spots[name] else { continue }
+                check(seen.isClose(spot.maxX - 5, spot.minY + 5, [255, 255, 255]), "rotate \(rotation), \(name): white background kept")
+            }
+            // 真的还能填：填一个值、存、再打开。
+            fields["empty"]?.widgetStringValue = "Typed later"
+            let saved = exported.dataRepresentation().flatMap(PDFDocument.init(data:))
+            checkEqual(saved?.page(at: 0)?.annotations.first { $0.fieldName == "empty" }?.widgetStringValue, "Typed later", "rotate \(rotation): fill it in later")
+        }
+    }
+
+    group("pdf: unusual links and form fields still export, whole or in part") {
+        var pdf = RawPDF()
+        let pages = pdf.reservePages(3)
+        let actions = [
+            "/A << /S /URI /URI (www.example.com/no scheme) >>", "/A << /S /URI /URI (mailto:pilot@example.com?subject=Tide \\(high\\)) >>",
+            "/A << /S /URI /URI (https://example.com/\\346\\270\\257?q=a%20b#c) >>", "/A << /S /URI /URI () >>", "/Dest (missing)", "/Dest /Gone", "",
+            "/A << /S /GoToR /F (other.pdf) /D [0 /Fit] >>", "/A << /S /Launch /F (tool) >>", "/A << /S /Named /N /NextPage >>",
+            "/A << /S /JavaScript /JS (app.beep\\(\\)) >>", "/Dest [\(pages[1]) 0 R /FitR 10 10 90 90]", "/Dest [\(pages[2]) 0 R /FitH null]", "/Dest [1 /Fit]"
+        ]
+        let linked = actions.enumerated().map { index, action in
+            pdf.add("<< /Type /Annot /Subtype /Link /Rect [10.25 \(10 + index * 12).5 60.75 \(20 + index * 12).005] /Border [0 0 0] \(action) >>")
+        }
+        let fields = [
+            "/FT /Ch /Ff 131072 /T (berth) /Opt [(North) (East)] /V (East)", "/FT /Ch /Ff 2097152 /T (days) /Opt [(Mon) (Tue) (Wed)] /V [(Mon) (Wed)]",
+            "/FT /Tx /Ff 4096 /T (notes) /V (First line\\nSecond line)", "/FT /Tx /T (<FEFF6E2F53E3>) /V <FEFF5F1582EA>", "/FT /Tx /Ff 16777216 /MaxLen 6 /T (code) /V (A1B2)",
+            "/FT /Btn /T (bare) /V /Yes /AS /Yes", "/FT /Btn /Ff 65536 /T (send) /MK << /CA (Send) >>", "/FT /Sig /T (sign)", "/FT /Tx /T (none)", "/FT /Tx /T (none) /V (twin)",
+            "/FT /Tx /Ff 4096 /T (lines) /V (One\\rTwo\\r\\nThree  )", "/FT /Btn /Ff 49152 /T (tide) /V /High /AS /High"
+        ].enumerated().map { index, field in
+            pdf.add("<< /Type /Annot /Subtype /Widget /F 4 /DA (/F1 10 Tf 0 g) /Rect [120 \(10 + index * 24) 260 \(30 + index * 24)] \(field) >>")
+        }
+        pdf.page(pages[0], "/MediaBox [0 0 300 300.125]", content: "", annotations: linked + fields)
+        pdf.page(pages[1], "/MediaBox [0 0 595.276 841.89]", content: "")
+        pdf.page(pages[2], "/MediaBox [0.5 0.5 595.75 842.35]", content: "")
+        let source = pdf.finish(catalog: "/AcroForm << /Fields [\(fields.map { "\($0) 0 R" }.joined(separator: " "))] /DR << \(pdf.fonts) >> /DA (/F1 0 Tf 0 g) >>")
+        for (name, marks, kept) in [("marked", [textMarkup(0, "Over a field", x: 110, y: 40)], nil), ("other page marked", [textMarkup(1, "Aside")], nil),
+                                    ("some pages", [textMarkup(0, "Over a field", x: 110, y: 40)], [0, 2])] as [(String, [PDFMarkup], [Int]?)] {
+            do {
+                let exported = try PDFSource.open(PDFExporter.export(source, markups: marks, pages: kept))
+                let widgets = exported.page(at: 0)?.annotations.filter { $0.type == "Widget" } ?? []
+                checkEqual(widgets.count, fields.count, "\(name): fields")
+                checkEqual(widgets.first { $0.fieldName == "berth" }?.widgetStringValue, "East", "\(name): choice")
+            } catch { fail("\(name): \(error)") }
+        }
+    }
+
+    group("pdf: small and dense markup passes the export's own check") {
+        var pdf = RawPDF()
+        let pages = pdf.reservePages(1)
+        pdf.page(pages[0], "/MediaBox [0 0 595 842]", content: "")
+        let source = pdf.finish(), words = String(repeating: "Harbor pilot notes 港口引航记录，潮汐与泊位。", count: 24)
+        for (size, color) in [(8, PDFMarkupColor.black), (9.5, PDFMarkupColor(red: 0.9, green: 0.8, blue: 0.1)), (120, .black)] as [(CGFloat, PDFMarkupColor)] {
+            let text = PDFMarkupText(string: size > 100 ? "Aa港" : words, fontSize: size, color: color)
+            for x in [30, 30.37, 31.5] as [CGFloat] {
+                let mark = PDFMarkup(page: 0, frame: CGRect(x: x, y: 41.3, width: 480, height: 100), content: .text(text))
+                check(try PDFSource.open(PDFExporter.export(source, markups: [mark])).pageCount == 1, "\(size) pt at \(x)")
+            }
         }
     }
 
