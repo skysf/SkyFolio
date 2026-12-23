@@ -28,6 +28,7 @@ func pdfDocumentChecks() async {
         try await pdfRealChangeChecks(folder)
         try await pdfExportUIChecks(folder)
         try await pdfExportRaceChecks(folder)
+        try pdfExportTargetChecks()
         try await pdfMenuChecks(folder)
         try await pdfMCPChecks(folder)
         try await pdfWindowCloseChecks(folder)

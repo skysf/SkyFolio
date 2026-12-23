@@ -80,9 +80,16 @@ final class PDFStage {
     /// 这个窗口里那个视图的滚动和缩放。第一次 settle 时认下来：视图刚出现，最近用过的就是它。
     /// 一个会话开几个窗口时，建一个、settle 一个。
     private(set) var canvas: PDFCanvasModel!
+    private var hasCanvas = true
 
     convenience init(_ session: PDFEditSession, size: NSSize = NSSize(width: 1000, height: 760)) {
         self.init(session, controller: NSHostingController(rootView: PDFEditorView(session: session, chooseImage: {}, export: {})), size: size)
+    }
+
+    /// 导出选项那一页，没有画布。
+    convenience init(_ session: PDFEditSession, options: PDFExportOptionsView) {
+        self.init(session, controller: NSHostingController(rootView: options), size: NSSize(width: 420, height: 520))
+        hasCanvas = false
     }
 
     private init(_ session: PDFEditSession, controller: NSViewController, size: NSSize) {
@@ -103,6 +110,7 @@ final class PDFStage {
     func settle(_ milliseconds: Int = 350) async {
         try? await Task.sleep(for: .milliseconds(milliseconds))
         window.layoutIfNeeded()
+        guard hasCanvas else { return }
         await wait { session.canvas != nil }
         if canvas == nil { canvas = session.canvas }
         // 忙的机器上光等固定的时间不够，再等画布自己说停稳了。
@@ -138,9 +146,12 @@ final class PDFStage {
     /// 用户用滚轮把画布滚到这一页开头。
     /// 不直接挪滚动视图：macOS 15 的 SwiftUI 把一次跳转摆两遍，第二遍晚几十毫秒，中间直接挪的会被盖掉；
     /// 真的滚轮事件不会（2026-12-24 在 macOS 15.8 上逐次记录过）。
-    func userScrolls(to page: Int) {
-        guard let scroll = canvasScrollView else { return }
-        wheel(by: Int32((canvas.layout.frame(of: page).minY - 4 - scroll.documentVisibleRect.minY).rounded()))
+    /// 机器忙时 AppKit 收下滚轮事件，过一秒多才真的滚；不等它，下一次滚动会和这一次加在一起。返回它动了没有。
+    func userScrolls(to page: Int) async -> Bool {
+        guard let scroll = canvasScrollView else { return false }
+        let from = scroll.documentVisibleRect.minY
+        wheel(by: Int32((canvas.layout.frame(of: page).minY - 4 - from).rounded()))
+        return await wait { abs(scroll.documentVisibleRect.minY - from) > 1 }
     }
 
     /// 鼠标滚轮往下滚这么多点。事件在本进程里造好，直接交给这个滚动视图，不发给系统。
@@ -197,13 +208,22 @@ final class PDFStage {
     private func identifier(_ item: Any) -> String? { accessibility(item, "accessibilityIdentifier") as? String }
 
     /// 辅助功能树里带这个标识的元素占的地方（屏幕坐标）。
-    private func place(of wanted: String) -> NSRect? {
+    private func place(of wanted: String) -> NSRect? { node(wanted).flatMap { (accessibility($0, "accessibilityFrame") as? NSValue)?.rectValue } }
+
+    func shows(_ wanted: String) -> Bool { node(wanted) != nil }
+    func isEnabled(_ wanted: String) -> Bool { node(wanted).flatMap { accessibility($0, "isAccessibilityEnabled") as? Bool } ?? false }
+    /// 读屏软件会念出来的字。
+    func words(of wanted: String) -> String {
+        node(wanted).map { node in ["accessibilityLabel", "accessibilityValue"].compactMap { accessibility(node, $0) as? String }.joined(separator: " ") } ?? ""
+    }
+
+    private func node(_ wanted: String) -> Any? {
         // 没有辅助功能客户端时，SwiftUI 不建这棵树。告诉它有人在看。
         NSApp.perform(Selector(("accessibilitySetValue:forAttribute:")), with: NSNumber(value: true), with: "AXEnhancedUserInterface")
         var queue: [Any] = window.contentView.map { [$0] } ?? []
         while !queue.isEmpty {
             let next = queue.removeFirst()
-            if identifier(next) == wanted { return (accessibility(next, "accessibilityFrame") as? NSValue)?.rectValue }
+            if identifier(next) == wanted { return next }
             queue += accessibility(next, "accessibilityChildren") as? [Any] ?? []
         }
         return nil
@@ -220,6 +240,15 @@ final class PDFStage {
             found = accessibility(current, "accessibilityParent")
         }
         return false
+    }
+
+    /// 按下一个按钮，和读屏软件按它一样，按不动的按了没反应。系统样式的按钮不能用 click：
+    /// 它按下后自己等鼠标松开，而松开的事件没有进系统的队列，会一直等下去。
+    func press(button identifier: String) async {
+        if let button = node(identifier) as? NSObject, button.responds(to: Selector(("accessibilityPerformPress"))) {
+            button.perform(Selector(("accessibilityPerformPress")))
+        }
+        await settle()
     }
 
     /// 在元素正中点一下。

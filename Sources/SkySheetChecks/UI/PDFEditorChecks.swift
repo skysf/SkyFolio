@@ -249,14 +249,14 @@ private func pdfCanvasChecks() async {
         checkEqual(session.page, 599, "the last page stays current even if it cannot reach the top")
         guard let scroll = stage.canvasScrollView else { fail("no scroll view behind the canvas"); return }
         check(await stage.wait { stage.rests(at: 599) }, "the jump arrives at the last page")
-        stage.userScrolls(to: 120)
+        check(await stage.userScrolls(to: 120), "the wheel scrolls the canvas")
         check(await stage.wait { session.page == 120 }, "the current page follows scrolling (\(stage.scrollState))")
         // 刚跳到，用户马上就滚走：之后不能再被拉回去。位置报得晚的情形见 pdfJumpChecks。
         // 第一组和上面是同一个目的地：拖滚动条走开以后，再跳回同一页也要到。
         for (jump, away) in [(599, 40), (300, 500), (10, 200)] {
             session.page = jump
             check(await stage.wait { stage.rests(at: jump) }, "the jump arrives at page \(jump + 1)")
-            stage.userScrolls(to: away)
+            check(await stage.userScrolls(to: away), "the wheel scrolls away from page \(jump + 1)")
             await stage.settle(600)
             check(stage.rests(at: away), "scrolling right after a jump to page \(jump + 1) stays put (\(stage.scrollState))")
             checkEqual(session.page, away, "and the current page is where the user went")
@@ -345,6 +345,7 @@ private func pdfCanvasChecks() async {
         session.finishEditing()
     } catch { fail("unexpected error: \(error)") }
 
+    await pdfExportOptionsChecks()
     await pdfRotationChecks()
     await pdfMouseChecks()
     await pdfTwoViewChecks()

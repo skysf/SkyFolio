@@ -66,7 +66,7 @@ extension SkyPDFDocument {
             Result { try target.write(drawn.get(), source: source, bytes: request.source, stamp: stamp) }
         }.value
         tab.working = nil
-        tab.exportResult = written.map { target.url }.mapError { PDFExportFailure(reason: $0.localizedDescription) }
+        tab.exportResult = written.map { target.url }.mapError { PDFExportFailure($0) }
         return (try? written.get()) != nil
     }
 
