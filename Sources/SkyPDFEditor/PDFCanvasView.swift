@@ -28,12 +28,14 @@ struct PDFCanvasView: View {
         .scrollPosition($position)
         .onChange(of: canvas.request, initial: true) { _, request in
             // 到了就松手，不留着目标（见 PDFCanvasModel.request）。
-            if let request { position.scrollTo(point: request.point) } else { position = ScrollPosition() }
+            PDFCanvasModel.trace?("binding \(request.map { "to \(Int($0.point.y))" } ?? "released"), was \(position.point.map { "\(Int($0.y))" } ?? "none")\(position.isPositionedByUser ? " by user" : "")")
+            if let request { position.scrollTo(point: request.point) } else if !PDFCanvasModel.keepsTarget { position = ScrollPosition() }
         }
         .onScrollGeometryChange(for: Report.self) { Report(visible: $0.visibleRect, content: $0.contentSize) } action: { _, report in
             canvas.scrolled(to: report.visible, content: report.content)
         }
         .onScrollPhaseChange { _, phase in
+            PDFCanvasModel.trace?("phase \(phase)")
             if phase == .tracking || phase == .interacting || phase == .decelerating { canvas.userScrolls() }
         }
         .simultaneousGesture(magnify)

@@ -171,7 +171,7 @@ func pdfEditorChecks() async {
     }
 
     await pdfJumpChecks()
-    await pdfScrollProbe()
+    await pdfCanvasProbe()
     await pdfTypingDraftChecks()
     await pdfCanvasChecks()
     await pdfPixelChecks()

@@ -109,6 +109,14 @@ final class PDFStage {
         await wait { canvas?.isAtRest == true }
     }
 
+    /// 再等页面画清楚：忙的时候先看到的是垫在下面的小图。
+    func settleDrawn() async {
+        await settle()
+        await session.waitUntilDrawn()
+        // 图片画好以后，界面还要一轮才换上去。
+        await settle(200)
+    }
+
     /// 等条件成立，最多等 limit。机器忙的时候慢一点也不算错，真不成立才算。
     @discardableResult
     func wait(_ limit: Duration = .seconds(8), until ready: () -> Bool) async -> Bool {

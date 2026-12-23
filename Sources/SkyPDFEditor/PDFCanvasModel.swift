@@ -68,6 +68,9 @@ public struct PDFCanvasLayout: Equatable, Sendable {
 public final class PDFCanvasModel {
     public static let zooms: ClosedRange<CGFloat> = 0.1...8
 
+    static var trace: ((String) -> Void)? // 临时诊断：查清 macOS 15 上的现象以后删
+    static var keepsTarget = false // 临时诊断
+
     @ObservationIgnored let pageSizes: [CGSize]
     public private(set) var layout: PDFCanvasLayout
     /// 看得见的页，上下各多备半屏。只在这个范围变化时才通知界面，滚动时不会每一帧都重算。
@@ -133,6 +136,7 @@ public final class PDFCanvasModel {
     func scrolled(to rect: CGRect, content: CGSize) {
         guard rect.width > 1, rect.height > 1 else { return }
         let before = reported.origin, contentChanged = content != reportedContent
+        Self.trace?("report \(Int(rect.minY)) size \(Int(rect.width))x\(Int(rect.height)) content \(Int(content.height)), target \(request.map { "\(Int($0.point.y))" } ?? "none")")
         reported = rect
         reportedContent = content
         guard rect.size == visible.size else {
@@ -175,6 +179,7 @@ public final class PDFCanvasModel {
 
     /// 用户开始用手指、触控板或滚轮滚了：没到位的那次作废，不能再把画面拉回去。
     func userScrolls() {
+        Self.trace?("gesture, target \(request.map { "\(Int($0.point.y))" } ?? "none")")
         guard request != nil else { return }
         request = nil
         settledOffset = nil
@@ -314,6 +319,7 @@ public final class PDFCanvasModel {
         // 本来就在那里，滚动容器不会再报「到了」，不用提。
         guard resizing || request != nil || !Self.near(reported.origin, visible.origin) else { return }
         requests += 1
+        Self.trace?("ask \(Int(visible.origin.y))")
         request = ScrollRequest(id: requests, point: visible.origin, earlier: request.map { $0.earlier.suffix(8) + [$0.point] } ?? [])
     }
 
@@ -323,7 +329,10 @@ public final class PDFCanvasModel {
         guard visible != .zero else { return }
         let nearby = visible.insetBy(dx: -visible.width / 2, dy: -visible.height / 2)
         let pages = layout.pages(from: nearby.minY, to: nearby.maxY)
-        if pages != visiblePages { visiblePages = pages }
+        if pages != visiblePages {
+            Self.trace?("pages \(visiblePages) -> \(pages)")
+            visiblePages = pages
+        }
         let scale = (sharpZoom > 0 ? sharpZoom : zoom) * displayScale
         let wanted = pages.flatMap { page in
             area(of: page, in: nearby).map { PDFTile.covering($0, of: page, size: pageSizes[page], scale: scale) } ?? []
