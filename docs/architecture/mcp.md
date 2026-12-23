@@ -90,7 +90,11 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skyfolio-mcp ─�
 15. **文档**：`get_status` 的 `documents` 和 `workbooks` 各自记录当前文件。文档用 `describe_document` 查目录和表格，
    `read_document` 按章节或块范围读取，用 `next` 接着读。表格用 `table` 按格子取，`next_row` 从下一页接续。
    Word 的脚注、尾注、批注和修订通过 `include` 请求。Markdown 的已读块在这一轮用紫线标记，`show` 可以定位。
-   Word 保持只读，`show` 将系统预览移到前面。外部改动使文档重新载入后，工具会提示调用方重新读取块编号。
+   Word 保持只读，`show` 将系统预览移到前面。
+   PDF 只读，用同一套工具，不加新的。每页是一个二级标题 `Page N`（N 是文件里的第几页，不是印在页脚的页码），`read_document` 按页读，
+   `show` 翻到那一页。没有文字层的页（扫描件、只有图或空白）写进 `unreadable_types`，正文里那一页也有一个 `unsupported` 块，
+   不许让 AI 当成空白页；`find_in_document` 搜不到这些页。写在页面上的字（FreeText）和填了值的表单字段跟着那一页的正文，
+   便签和划线批注走 `include=["comments"]`，锚在那一页的标题上。用户加的标注导出之前只存在本机草稿里，工具读不到，也改不了 PDF。外部改动使文档重新载入后，工具会提示调用方重新读取块编号。
    `edit_document` 只在 Mac 上编辑已打开的 Markdown。每项操作带原文或 `read_document` 返回的指纹，
    批次全部验证通过才提交一步撤销，正文和改动标记分开。AI 的 `undo document=…` 不会撤掉用户后续编辑；
    整轮撤销还检查轮内是否有用户编辑。Markdown 统一走逐步自动保存和本机历史，外部冲突留给用户处理。
