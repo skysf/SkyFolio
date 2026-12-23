@@ -25,8 +25,8 @@ final class PDFUITests: XCTestCase {
         app.buttons["pdf-redo"].tap()
         XCTAssertTrue(text.wait(for: \.label, toEqual: "Approved by Mia", timeout: 5), text.label)
         keep("PDF text selected", app)
-        // 往上挪开，后面加的图片落在正中，不会叠在一起。
-        drag(text, by: CGVector(dx: 0, dy: -120), in: app)
+        // 往下挪到空白处：后面加的图片落在正中，不会叠在一起；导出以后也好认字。
+        drag(text, by: CGVector(dx: 0, dy: 120), in: app)
         deselect(in: app)
 
         addImage(in: app)
