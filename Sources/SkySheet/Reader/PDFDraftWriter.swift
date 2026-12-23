@@ -8,7 +8,8 @@ import Synchronization
 final class PDFDraftWriter: Sendable {
     private struct State {
         var file: URL
-        var source: Data
+        /// nil：原文件变了、用户还没确认位置，草稿里仍记旧的那份，下次打开还会提示。
+        var source: Data?
         var pending: [PDFMarkup]?
         var change = 0
         var failure: (any Error)?
@@ -18,7 +19,7 @@ final class PDFDraftWriter: Sendable {
     private let queue = DispatchQueue(label: "ai.skylu.skyfolio.pdf-draft", qos: .userInitiated)
     private let state: Mutex<State>
 
-    init(store: PDFDraftStore, file: URL, source: Data) {
+    init(store: PDFDraftStore, file: URL, source: Data?) {
         self.store = store
         state = Mutex(State(file: file, source: source))
     }
@@ -54,15 +55,15 @@ final class PDFDraftWriter: Sendable {
         }
     }
 
-    /// 外面的程序改了原 PDF。下一次存草稿时记的就是新的这份；在那之前草稿仍算「原文件变过」，再打开还会提醒。
-    func replaceSource(_ source: Data) {
+    /// 之后存草稿时记哪份原文件。排在已经交来的改动后面，那些仍按原来的记。
+    func replaceSource(_ source: Data?) {
         queue.async { [self] in state.withLock { $0.source = source } }
     }
 
     private func write() -> (any Error)? {
         let (file, source, pending, change, failure) = state.withLock { ($0.file, $0.source, $0.pending, $0.change, $0.failure) }
         guard let pending else { return failure }
-        let result = Result { try store.save(pending, for: file, source: source) }
+        let result = Result { try store.save(pending, for: file, source: source ?? Data()) }
         return state.withLock { state in
             switch result {
             case .success:
