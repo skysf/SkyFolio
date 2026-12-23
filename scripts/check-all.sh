@@ -3,7 +3,7 @@
 # 任何一项红，退出码就不是 0；单项失败不中断，一次跑完看全貌。
 #
 # 用法：
-#   scripts/check-all.sh        # 全部：编译、SkySheetChecks、UI 自检、SampleData 守卫（本机照旧这么用）
+#   scripts/check-all.sh        # 全部（写成 all 也行）：编译、SkySheetChecks、UI 自检、SampleData 守卫（本机照旧这么用）
 #   scripts/check-all.sh core   # 只跑编译、SkySheetChecks、SampleData 守卫
 #   scripts/check-all.sh ui     # 只跑 UI 自检（scripts/check-ui.sh 自己编一份，在 .build/ui-checks）
 # CI 把 core 和 ui 分到两台机器上并行跑，再由汇总的 check-all 要求两边都过（设计第十一节）。
@@ -15,8 +15,8 @@ cd "$(dirname "$0")/.."
 
 # 参数写错就直接失败，不悄悄退回「全部」：CI 上拼错一个字会变成两台机器都跑全套，或者什么都没跑却报绿。
 MODE=all
-if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "core" ] && [ "$1" != "ui" ]; }; then
-  echo "用法：scripts/check-all.sh [core|ui]" >&2
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "core" ] && [ "$1" != "ui" ] && [ "$1" != "all" ]; }; then
+  echo "用法：scripts/check-all.sh [core|ui|all]" >&2
   exit 2
 fi
 if [ "$#" -eq 1 ]; then
