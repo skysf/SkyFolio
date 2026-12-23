@@ -14,12 +14,14 @@ func textMarkup(_ page: Int, _ string: String, x: CGFloat = 40, y: CGFloat = 60,
 func isMagenta(_ red: Int, _ green: Int, _ blue: Int) -> Bool { red > 180 && blue > 180 && green < 120 }
 
 /// 每一页一种框和旋转。原内容是一块灰底、右下角（转正以后的位置各不相同）一个蓝块和一行字。
-private func turnedPages() -> (data: Data, names: [String]) {
+/// extra 是再加一张白页：导出时不选它，就会走重写整份文件的那条路。
+private func turnedPages(extra: Bool) -> (data: Data, names: [String]) {
     let boxes: [(String, String)] = [0, 90, 180, 270].map { ("rotate \($0), crop, origin off zero", "/MediaBox [50 100 450 700] /CropBox [70 130 430 650] /Rotate \($0)") }
         + [("rotate -90", "/MediaBox [0 0 300 500] /Rotate -90"), ("rotate 450, negative origin", "/MediaBox [-100 -50 200 450] /Rotate 450"),
            ("crop larger than the media box", "/MediaBox [0 0 400 600] /CropBox [-20 -20 380 700]"), ("small page", "/MediaBox [0 0 280 260]")]
     var pdf = RawPDF()
-    let pages = pdf.reservePages(boxes.count)
+    let pages = pdf.reservePages(boxes.count + (extra ? 1 : 0))
+    if extra, let last = pages.last { pdf.page(last, "/MediaBox [0 0 100 100]", content: "") }
     for (page, box) in zip(pages, boxes) {
         pdf.page(page, box.1, content: "0.9 g -200 -200 1200 1200 re f 0 0 0.8 rg 75 135 60 30 re f 0 g\n" + RawPDF.text("Harbor", x: 80, y: 200, size: 24))
     }
@@ -28,61 +30,64 @@ private func turnedPages() -> (data: Data, names: [String]) {
 
 @MainActor
 func pdfExportChecks() {
-    group("pdf: markup lands where the user put it, for every rotation and box") {
-        let (source, names) = turnedPages()
-        let before = source
-        let image = cornerImage(type: "public.png", transparent: true)
-        let marks = names.indices.flatMap { page in
-            [textMarkup(page, "Pilot 港口引航 wraps here"),
-             PDFMarkup(page: page, frame: CGRect(x: 150, y: 150, width: 80, height: 40), content: .image(image))]
-        }
-        let result = try PDFExporter.export(source, markups: marks)
-        checkEqual(source, before, "source bytes")
-        let original = try PDFSource.open(source), exported = try PDFSource.open(result)
-        checkEqual(exported.pageCount, names.count)
-        for (index, name) in names.enumerated() {
-            guard let old = original.page(at: index), let new = exported.page(at: index),
-                  let was = ShownPicture(old), let now = ShownPicture(new), let content = new.pageRef else { fail(name); continue }
-            checkEqual(new.rotation, old.rotation, "\(name): rotation")
-            checkEqual(new.bounds(for: .mediaBox).size, old.bounds(for: .mediaBox).size, "\(name): media box")
-            checkEqual(new.bounds(for: .cropBox).size, old.bounds(for: .cropBox).size, "\(name): crop box")
-            let size = PDFPageGeometry(old).size
-            checkEqual(size, ShownPicture.size(content), "\(name): shown size")
+    for rewrites in [false, true] {
+        group("pdf: markup lands where the user put it, for every rotation and box, \(rewrites ? "written again" : "appended")") {
+            let (source, names) = turnedPages(extra: rewrites)
+            let before = source
+            let image = cornerImage(type: "public.png", transparent: true)
+            let marks = names.indices.flatMap { page in
+                [textMarkup(page, "Pilot 港口引航 wraps here"),
+                 PDFMarkup(page: page, frame: CGRect(x: 150, y: 150, width: 80, height: 40), content: .image(image))]
+            }
+            let result = try PDFExporter.export(source, markups: marks, pages: rewrites ? Array(names.indices) : nil)
+            checkEqual(result.starts(with: source), !rewrites, "route")
+            checkEqual(source, before, "source bytes")
+            let original = try PDFSource.open(source), exported = try PDFSource.open(result)
+            checkEqual(exported.pageCount, names.count)
+            for (index, name) in names.enumerated() {
+                guard let old = original.page(at: index), let new = exported.page(at: index),
+                      let was = ShownPicture(old), let now = ShownPicture(new), let content = new.pageRef else { fail(name); continue }
+                checkEqual(new.rotation, old.rotation, "\(name): rotation")
+                checkEqual(new.bounds(for: .mediaBox).size, old.bounds(for: .mediaBox).size, "\(name): media box")
+                checkEqual(new.bounds(for: .cropBox).size, old.bounds(for: .cropBox).size, "\(name): crop box")
+                let size = PDFPageGeometry(old).size
+                checkEqual(size, ShownPicture.size(content), "\(name): shown size")
 
-            let text = marks[index * 2], frame = text.frame
-            let ink = now.bounds(where: isMagenta)
-            check(frame.insetBy(dx: -1.5, dy: -1.5).contains(ink), "\(name): text ink \(ink) stays in \(frame)")
-            check(ink.minX < frame.minX + 4 && ink.minY < frame.minY + 8 && ink.maxY > frame.maxY - 10, "\(name): text fills its box \(ink)")
-            // 屏幕上怎么画（同一份排版直接画），导出的就该长什么样：换行、位置都一样。
-            func screen(shifted: CGFloat = 0) -> ShownPicture? {
-                ShownPicture(size: size) { context in
-                    context.saveGState()
-                    if let page = old.pageRef {
-                        context.concatenate(page.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: size), rotate: 0, preserveAspectRatio: true))
-                        context.drawPDFPage(page)
+                let text = marks[index * 2], frame = text.frame
+                let ink = now.bounds(where: isMagenta)
+                check(frame.insetBy(dx: -1.5, dy: -1.5).contains(ink), "\(name): text ink \(ink) stays in \(frame)")
+                check(ink.minX < frame.minX + 4 && ink.minY < frame.minY + 8 && ink.maxY > frame.maxY - 10, "\(name): text fills its box \(ink)")
+                // 屏幕上怎么画（同一份排版直接画），导出的就该长什么样：换行、位置都一样。
+                func screen(shifted: CGFloat = 0) -> ShownPicture? {
+                    ShownPicture(size: size) { context in
+                        context.saveGState()
+                        if let page = old.pageRef {
+                            context.concatenate(page.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: size), rotate: 0, preserveAspectRatio: true))
+                            context.drawPDFPage(page)
+                        }
+                        context.restoreGState()
+                        context.translateBy(x: shifted, y: size.height)
+                        context.scaleBy(x: 1, y: -1)
+                        marks[index * 2].draw(in: context)
+                        marks[index * 2 + 1].draw(in: context)
                     }
-                    context.restoreGState()
-                    context.translateBy(x: shifted, y: size.height)
-                    context.scaleBy(x: 1, y: -1)
-                    marks[index * 2].draw(in: context)
-                    marks[index * 2 + 1].draw(in: context)
                 }
-            }
-            let different = screen()?.differences(from: now) ?? .max
-            check(different <= 30, "\(name): export matches the screen, \(different) pixels differ")
-            check(screen(shifted: 3)?.differences(from: now) ?? 0 > 200, "\(name): a 3 pt shift would be noticed")
+                let different = screen()?.differences(from: now) ?? .max
+                check(different <= 30, "\(name): export matches the screen, \(different) pixels differ")
+                check(screen(shifted: 3)?.differences(from: now) ?? 0 > 200, "\(name): a 3 pt shift would be noticed")
 
-            check(now.isClose(170, 160, [255, 0, 0]) && now.isClose(210, 160, [0, 200, 0]) && now.isClose(170, 180, [0, 0, 255]),
-                  "\(name): image upright \([now.color(170, 160), now.color(210, 160), now.color(170, 180)])")
-            checkEqual(now.color(210, 180), was.color(210, 180), "\(name): transparent corner shows the page")
+                check(now.isClose(170, 160, [255, 0, 0]) && now.isClose(210, 160, [0, 200, 0]) && now.isClose(170, 180, [0, 0, 255]),
+                      "\(name): image upright \([now.color(170, 160), now.color(210, 160), now.color(170, 180)])")
+                checkEqual(now.color(210, 180), was.color(210, 180), "\(name): transparent corner shows the page")
 
-            // 搜得到，选区落在文字框里。
-            for word in ["Pilot", "港口"] {
-                let found = exported.findString(word, withOptions: []).first { $0.pages.first === new }
-                let area = found.map { PDFPageGeometry(new).shownRect($0.bounds(for: new)) } ?? .null
-                check(frame.insetBy(dx: -4, dy: -6).contains(area), "\(name): \(word) is found at \(area)")
+                // 搜得到，选区落在文字框里。
+                for word in ["Pilot", "港口"] {
+                    let found = exported.findString(word, withOptions: []).first { $0.pages.first === new }
+                    let area = found.map { PDFPageGeometry(new).shownRect($0.bounds(for: new)) } ?? .null
+                    check(frame.insetBy(dx: -4, dy: -6).contains(area), "\(name): \(word) is found at \(area)")
+                }
+                check(new.string?.contains("Harbor") == true, "\(name): original text still there")
             }
-            check(new.string?.contains("Harbor") == true, "\(name): original text still there")
         }
     }
 
@@ -175,8 +180,9 @@ func pdfExportChecks() {
                 checkEqual(widgets.count, fields.count, "\(name): fields")
                 checkEqual(widgets.first { $0.fieldName == "berth" }?.widgetStringValue, "East", "\(name): choice")
                 // 每条链接逐一对：去向和原文件一样，指到没导出的页的才没有了。
-                // 网址里有空格的、空网址和脚本，PDFKit 自己读不懂，写出来就没有动作了：不加标注原样重写也一样。
-                let expected = links(on: original, renumbered: kept ?? [0, 1, 2]).map { ["PDFActionURL | ", "PDFAction | "].contains($0) ? "none | " : $0 }, actual = links(on: exported, renumbered: [0, 1, 2])
+                // 网址里有空格的、空网址和脚本，PDFKit 自己读不懂，由它重写就没有动作了；追加的话一条都不动。
+                let expected = links(on: original, renumbered: kept ?? [0, 1, 2])
+                    .map { kept != nil && ["PDFActionURL | ", "PDFAction | "].contains($0) ? "none | " : $0 }, actual = links(on: exported, renumbered: [0, 1, 2])
                 checkEqual(actual.count, expected.count, "\(name): links")
                 for (one, other) in zip(actual, expected) { checkEqual(one, other, "\(name): link") }
             } catch { fail("\(name): \(error)") }
@@ -322,28 +328,30 @@ func pdfExportChecks() {
     group("pdf: signatures and attachments are reported only when an export would lose them") {
         func form(_ fields: String) -> Data {
             var pdf = RawPDF()
-            let page = pdf.reservePages(1)
-            pdf.page(page[0], "/MediaBox [0 0 200 200]", content: "")
+            for page in pdf.reservePages(2) { pdf.page(page, "/MediaBox [0 0 200 200]", content: "") }
             return pdf.finish(catalog: "/AcroForm << /SigFlags 3 /Fields [\(fields)] >>")
         }
         let value = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 0 0 0] /Contents <00> >>"
         let signed = form("<< /FT /Sig /T (Approval) /V \(value) >>")
         let mark = [textMarkup(0, "After signing", x: 5, y: 5, width: 150)]
-        checkEqual(try PDFExporter.losses(exporting: signed, markups: mark), [.signature])
+        checkEqual(try PDFExporter.losses(exporting: signed, markups: mark), [.signature], "added after the original")
+        checkEqual(try PDFExporter.losses(exporting: signed, markups: mark, pages: [0]), [.signature], "chosen pages")
         checkEqual(try PDFExporter.losses(exporting: signed, markups: []), [], "an untouched copy keeps its signature")
         checkEqual(try PDFExporter.losses(exporting: form("<< /T (Group) /FT /Sig /Kids [<< /T (Inner) /V \(value) >>] >>"), markups: mark), [.signature],
                    "type inherited from the parent field")
         checkEqual(try PDFExporter.losses(exporting: form("<< /FT /Sig /T (Empty) >>"), markups: mark), [], "an unsigned field")
         checkEqual(try PDFExporter.losses(exporting: form("<< /FT /Tx /T (Name) /V (MV Lantern) >>"), markups: mark), [], "a text field")
-        check(try PDFSource.open(PDFExporter.export(signed, markups: mark)).pageCount == 1, "a signed PDF still exports")
+        checkEqual(try PDFSource.open(PDFExporter.export(signed, markups: mark)).pageCount, 2, "a signed PDF still exports")
+        check(try PDFExporter.export(signed, markups: mark).starts(with: signed), "with every signed byte in place")
 
         var pdf = RawPDF()
-        let page = pdf.reservePages(1), file = pdf.stream(Data("tide".utf8), "/Type /EmbeddedFile")
-        pdf.page(page[0], "/MediaBox [0 0 200 200]", content: "")
+        let pages = pdf.reservePages(2), file = pdf.stream(Data("tide".utf8), "/Type /EmbeddedFile")
+        for page in pages { pdf.page(page, "/MediaBox [0 0 200 200]", content: "") }
         let attached = pdf.finish(catalog: "/Names << /EmbeddedFiles << /Names [(tide.txt) << /Type /Filespec /F (tide.txt) /EF << /F \(file) 0 R >> >>] >> >>")
-        checkEqual(try PDFExporter.losses(exporting: attached, markups: mark), [.attachments])
+        checkEqual(try PDFExporter.losses(exporting: attached, markups: mark), [], "attachments stay in the file")
+        checkEqual(try PDFExporter.losses(exporting: attached, markups: mark, pages: [0]), [.attachments], "chosen pages leave them behind")
         checkEqual(try PDFExporter.losses(exporting: attached, markups: []), [], "an untouched copy keeps its attachments")
-        checkEqual(try PDFExporter.losses(exporting: attached, markups: [], pages: [0]), [], "picking every page changes nothing")
+        checkEqual(try PDFExporter.losses(exporting: attached, markups: [], pages: [0, 1]), [], "picking every page changes nothing")
     }
 
     group("pdf: writing refuses to replace the original") {
