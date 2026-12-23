@@ -1,10 +1,11 @@
 # Mac 自检和 iPhone / iPad 模拟器。用法和规矩见 docs/development.md「CI 怎么跑」。
-# plan 在 ubuntu 上排好要跑哪几份、占几台 macOS（scripts/ci.py）；check-all 是 main 保护规则要求的汇总项。
+# plan 在 ubuntu 上排好要跑哪几份、占几台 macOS（scripts/ci_plan.py）；check-all 是 main 保护规则要求的汇总项。
 name: checks
 
 on:
   pull_request:
     # 只管合向 main 的：合向别的分支的 PR 按那个分支比，少跑了也会在同一个提交上报出 check-all。
+    # 后来才改成合向 main 的，关掉再打开一次就会跑。
     branches: [main]
     # 草稿 PR 只跑 Mac 自检，转成正式的时候（ready_for_review）跑全套。
     types: [opened, synchronize, reopened, ready_for_review]
@@ -64,8 +65,8 @@ jobs:
           # 只有合进 main 以后要查 PR 测没测过。
           GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: |
-          python3 -m doctest scripts/ci.py
-          python3 scripts/ci.py plan >> "$GITHUB_OUTPUT"
+          python3 -m doctest scripts/ci_plan.py scripts/ci.py
+          python3 scripts/ci_plan.py >> "$GITHUB_OUTPUT"
 
   verify:
     name: ${{ matrix.name }}

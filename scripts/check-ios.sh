@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
-# iPhone 和 iPad 使用同一目标，模拟器包只编一次。可以按设备和系统版本独立复查：
-#   SKYFOLIO_SIM_FAMILY=iPhone SKYFOLIO_SIM_RUNTIME=27.2 scripts/check-ios.sh
+# iPhone 和 iPad 使用同一目标，模拟器包只编一次。可以按设备和系统版本独立复查。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/skyfolio-mobile.XXXXXX")"
 results="${SKYFOLIO_RESULTS:-$work/results}"
 mkdir -p "$results"
 settings=(-project Mobile/SkyFolio.xcodeproj -scheme SkyFolio -configuration Debug -derivedDataPath "$work/build" -jobs 4)
+# 编真机版只看编不编得过。CI 上一轮只有一份任务编它（scripts/ci_plan.py 的 device_build）。
+if [[ "${SKYFOLIO_DEVICE_BUILD:-1}" == 1 ]]; then
+  xcodebuild "${settings[@]}" -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+fi
+xcodebuild "${settings[@]}" -destination 'generic/platform=iOS Simulator' build-for-testing
+# 模拟器等编完再开，不要同时做：CI 的机器只有 3 个核、7 GB 内存，开着模拟器编译从 80 秒变成 5 分半（2026-12-24 试过）。
+app="$work/build/Build/Products/Debug-iphonesimulator/SkyFolio.app"
+ditto -c -k --keepParent "$app" "$results/SkyFolio-Simulator.zip"
 
 xcrun simctl list devices available --json > "$work/devices.json"
 python3 - "$work/devices.json" "${SKYFOLIO_SIM_RUNTIME:-}" "${SKYFOLIO_SIM_FAMILY:-}" > "$work/selected" <<'PY'
@@ -37,32 +44,27 @@ else:
 PY
 
 device=""
-warming=""
 cleanup_device() {
-  # 编译失败时后台可能还在开机：连它的子进程一起停掉、等它退出，再删设备。
-  if [[ -n "$warming" ]]; then
-    pkill -P "$warming" || true
-    kill "$warming" 2>/dev/null || true
-    wait "$warming" 2>/dev/null || true
-  fi
   if [[ -n "$device" ]]; then xcrun simctl delete "$device"; fi
 }
 trap cleanup_device EXIT
-
-# 第一次开机加上「文件」登记自己的目录，CI 上要两到五分钟，几乎都是干等：放到后台，和编译同时做。
-# 打印系统 Files 自己的「我的 iPhone / iPad」目录：样本放那里，和 SkyFolio 的 Documents 分开。
-warm_device() {
-  xcrun simctl bootstatus "$1" -b >&2
-  xcrun simctl launch "$1" com.apple.DocumentsApp >&2
+failed=0
+while read -r family hardware runtime <&3; do
+  device="$(xcrun simctl create "SkyFolio checks $family" "$hardware" "$runtime")"
+  xcrun simctl bootstatus "$device" -b
+  xcrun simctl install "$device" "$app"
+  container="$(xcrun simctl get_app_container "$device" ai.skylu.skyfolio data)"
+  # 在系统 Files 自己的「我的 iPhone / iPad」放样本，和 SkyFolio 的 Documents 分开。
+  xcrun simctl launch "$device" com.apple.DocumentsApp
   # 这个共享目录在部分 runtime 属于提供方扩展，Files 主应用的 get_app_container 查不到。
-  xcrun simctl list devices --json | python3 -c '
-import json, pathlib, plistlib, sys, time
+  source_container="$(python3 - "$container" <<'PY'
+from pathlib import Path
+import plistlib, sys, time
 
-devices = [device for group in json.load(sys.stdin)["devices"].values() for device in group]
-data = next(device["dataPath"] for device in devices if device["udid"] == sys.argv[1])
+groups = Path(sys.argv[1]).parents[2] / "Shared/AppGroup"
 providers = set()
-for _ in range(120):
-    for metadata in pathlib.Path(data).glob("Containers/Shared/AppGroup/*/.com.apple.mobile_container_manager.metadata.plist"):
+for _ in range(30):
+    for metadata in groups.glob("*/.com.apple.mobile_container_manager.metadata.plist"):
         identifier = plistlib.loads(metadata.read_bytes()).get("MCMMetadataIdentifier", "")
         if "fileprovider" in identifier.lower():
             providers.add(identifier)
@@ -71,33 +73,8 @@ for _ in range(120):
             sys.exit(0)
     time.sleep(1)
 sys.exit(f"Local File Provider group unavailable. Found {sorted(providers)}")
-' "$1"
-}
-start_device() { # 机型系列 硬件 系统
-  device="$(xcrun simctl create "SkyFolio checks $1" "$2" "$3")"
-  warm_device "$device" > "$work/$1-provider" &
-  warming=$!
-}
-
-read -r family hardware runtime < "$work/selected"
-start_device "$family" "$hardware" "$runtime"
-
-# 编真机版只看编不编得过。CI 上只有一份任务编它（scripts/ci.py 的 device_build）。
-if [[ "${SKYFOLIO_DEVICE_BUILD:-1}" == 1 ]]; then
-  xcodebuild "${settings[@]}" -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
-fi
-xcodebuild "${settings[@]}" -destination 'generic/platform=iOS Simulator' build-for-testing
-app="$work/build/Build/Products/Debug-iphonesimulator/SkyFolio.app"
-ditto -c -k --keepParent "$app" "$results/SkyFolio-Simulator.zip"
-
-failed=0
-while read -r family hardware runtime <&3; do
-  if [[ -z "$device" ]]; then start_device "$family" "$hardware" "$runtime"; fi
-  wait "$warming"
-  warming=""
-  source_container="$(cat "$work/$family-provider")"
-  xcrun simctl install "$device" "$app"
-  container="$(xcrun simctl get_app_container "$device" ai.skylu.skyfolio data)"
+PY
+)"
   provider_file="$source_container/File Provider Storage/Picker Seed.csv"
   mkdir -p "$(dirname "$provider_file")"
   printf '31,93\n' > "$provider_file"
