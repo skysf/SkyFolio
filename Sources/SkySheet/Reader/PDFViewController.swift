@@ -5,7 +5,16 @@ import SkyPDF
 import SkyPDFEditor
 import SwiftUI
 
-struct PDFExportFailure: Error { let reason: String }
+struct PDFExportFailure: Error {
+    let reason: String
+    /// 从目标位置换下来、放不回去的文件留在了哪里。
+    var kept: [URL] = []
+
+    init(_ error: any Error) {
+        reason = error.localizedDescription
+        if case PDFExportTargetError.kept(_, let places) = error { kept = places }
+    }
+}
 
 /// PDF 标签页里除了编辑器以外的状态：提示条、导出面板。
 @MainActor
@@ -225,7 +234,11 @@ private struct PDFTabView: View {
                 Button(String(localized: "Dismiss")) { tab.exportResult = nil }
             }
         case .failure(let failure):
-            PDFNotice(String(localized: "Nothing was exported. \(failure.reason)"), warning: true) {
+            // 有文件留在别处时，目标位置可能已经是新的那份，不能说什么都没导出。
+            PDFNotice(failure.kept.isEmpty ? String(localized: "Nothing was exported. \(failure.reason)") : failure.reason, warning: true) {
+                if let kept = failure.kept.first {
+                    Button(String(localized: "Show in Finder")) { WorkspaceController.shared.revealInFinder(kept) }
+                }
                 Button(String(localized: "OK")) { tab.exportResult = nil }
             }
         case nil: EmptyView()
