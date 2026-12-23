@@ -45,8 +45,20 @@ struct PDFCanvasView: View {
         .background(FolioTheme.header.color)
         .accessibilityIdentifier("pdf-canvas")
         .onAppear { canvas.displayScale = displayScale }
+        #if os(macOS)
+        .onAppear { canvas.barWidth = Self.barWidth }
+        .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
+            canvas.barWidth = Self.barWidth
+        }
+        #endif
         .onChange(of: displayScale) { canvas.displayScale = displayScale }
     }
+
+    #if os(macOS)
+    private static var barWidth: CGFloat {
+        NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+    }
+    #endif
 
     private struct Report: Equatable {
         let visible: CGRect, content: CGSize

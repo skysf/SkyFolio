@@ -90,6 +90,12 @@ public final class PDFCanvasModel {
     @ObservationIgnored private var reported = CGRect.zero
     @ObservationIgnored private var reportedContent = CGSize.zero
     @ObservationIgnored private var resizing = false
+    /// 滚动容器报来的原样，滚动条还没去掉。
+    @ObservationIgnored private var container = CGRect.zero
+    /// 一直显示的滚动条有多宽；浮在内容上面的不占地方，是 0。插上鼠标时会从 0 变过来。
+    @ObservationIgnored var barWidth: CGFloat = 0 {
+        didSet { if barWidth != oldValue, container != .zero { scrolled(to: container, content: reportedContent) } }
+    }
     /// 「适合宽度」是按多宽算的。
     @ObservationIgnored private var fittedWidth: CGFloat = 0
     /// nil 是「适合宽度」：窗口变宽变窄，页面跟着变。
@@ -129,7 +135,9 @@ public final class PDFCanvasModel {
     }
 
     /// 滚动容器报来新的位置、大小，或者内容的大小。
-    func scrolled(to rect: CGRect, content: CGSize) {
+    func scrolled(to frame: CGRect, content: CGSize) {
+        container = frame
+        let rect = uncovered(frame, content: content)
         guard rect.width > 1, rect.height > 1 else { return }
         let before = reported.origin, contentChanged = content != reportedContent
         reported = rect
@@ -174,6 +182,17 @@ public final class PDFCanvasModel {
         guard current != page else { return }
         page = current
         userTurnedPage?()
+    }
+
+    /// 去掉一直显示的滚动条占的地方。SwiftUI 报来的大小连它们也算在里面（2026-12-24 在 macOS 15 和 26 上量过）：
+    /// 不去掉的话，页面按宽了的地方排，平白多出一条横的滚动条，正在改的字也会压在它底下。
+    private func uncovered(_ frame: CGRect, content: CGSize) -> CGRect {
+        guard barWidth > 0 else { return frame }
+        var right = content.height > frame.height + 0.5
+        let below = content.width > frame.width - (right ? barWidth : 0) + 0.5
+        // 横的那条占掉一截高度，原来刚好放得下的就放不下了。
+        if below, content.height > frame.height - barWidth + 0.5 { right = true }
+        return CGRect(x: frame.minX, y: frame.minY, width: frame.width - (right ? barWidth : 0), height: frame.height - (below ? barWidth : 0))
     }
 
     /// 用户开始用手指、触控板或滚轮滚了：没到位的那次作废，不能再把画面拉回去。
