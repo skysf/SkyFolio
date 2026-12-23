@@ -56,6 +56,8 @@ struct MobilePDFExportSheet: View {
     let file: ExportedPDF
     /// 选文件夹时先打开哪里。
     let startingFolder: URL
+    /// 原文件还是导出时的那一版。不是了就不存：宿主会收起这一页，让用户重新确认。
+    let isCurrent: () -> Bool
     let saved: (URL, _ folder: URL) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var choosingFolder = false
@@ -79,7 +81,7 @@ struct MobilePDFExportSheet: View {
                 ShareLink(item: file.url) { Label(String(localized: "Share"), systemImage: "square.and.arrow.up") }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("pdf-share")
-                Button(String(localized: "Choose Folder…")) { choosingFolder = true }
+                Button(String(localized: "Choose Folder…")) { if isCurrent() { choosingFolder = true } }
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("pdf-choose-folder")
             }
@@ -100,6 +102,7 @@ struct MobilePDFExportSheet: View {
     }
 
     private func save(_ result: Result<URL, Error>) {
+        guard isCurrent() else { return }
         // 权限要在选择器的回调里就拿到，写完再放。
         let choice = result.map { DocumentFileAccess($0) }
         saving = true

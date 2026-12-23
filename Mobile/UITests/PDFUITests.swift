@@ -130,14 +130,7 @@ final class PDFUITests: XCTestCase {
         XCTAssertEqual(try isDark(app.buttons["pdf-pages"]), appearance == "dark", "The toolbar follows the \(appearance) appearance")
         removeMarkups(in: app)
         keep("PDF \(appearance) portrait", app)
-        // 宽窗口的缩略图一直在侧边，窄的要点开。
-        let second = app.buttons["pdf-thumbnail-2"]
-        if !second.waitForExistence(timeout: 2) { app.buttons["pdf-pages"].tap() }
-        XCTAssertTrue(second.waitForExistence(timeout: 5), app.debugDescription)
-        keep("PDF \(appearance) pages", app)
-        // 按位置点：iPad 侧边栏里的缩略图，XCTest 说它点不到（2026-12-24，iPadOS 26.5），真点下去有没有反应由页码来核对。
-        second.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(app.staticTexts["pdf-page-number"].wait(for: \.label, toEqual: "2 of 4", timeout: 5), app.debugDescription)
+        goToPage(2, in: app, screenshot: "PDF \(appearance) pages")
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
             let name = "\(appearance) \(orientation == .portrait ? "portrait" : "landscape")"
             device.orientation = orientation
@@ -160,7 +153,7 @@ final class PDFUITests: XCTestCase {
         XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 10))
     }
 
-    /// 字还没点「Done」就切到别的文件、或者切到后台再被系统结束，那几个字也要在。原文件始终不变。
+    /// 字还没点「Done」就切到别的文件、切到后台、或者 App 当场被结束，那几个字也要在。原文件始终不变。
     @MainActor func testUnfinishedTextSurvivesSwitchingAndBackground() throws {
         continueAfterFailure = false
         let pdf = try makePDF("Switch Test")
@@ -195,6 +188,13 @@ final class PDFUITests: XCTestCase {
         app.open(pdf)
         XCTAssertTrue(markup("Left in background", in: app).waitForExistence(timeout: 40), app.debugDescription)
         XCTAssertTrue(markup("Half typed", in: app).exists)
+
+        // 打字途中隔两秒存一次草稿。直接结束，不给它收尾的机会，和崩溃一样。
+        startText("Before a crash", in: app)
+        Thread.sleep(forTimeInterval: 5)
+        app.terminate()
+        app.open(pdf)
+        XCTAssertTrue(markup("Before a crash", in: app).waitForExistence(timeout: 40), app.debugDescription)
         app.buttons["close-document"].tap()
         XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 10))
         XCTAssertEqual(try Data(contentsOf: pdf), original, "The original PDF is never written")
@@ -236,6 +236,54 @@ final class PDFUITests: XCTestCase {
         app.buttons["close-document"].tap()
     }
 
+    /// 原文件变短了，用户还没确认位置：标注原来在第几页、什么位置都还记着，原文件换回来就回到原处。
+    @MainActor func testUnconfirmedPositionsAreKept() throws {
+        continueAfterFailure = false
+        let long = pdfData("Two pages", pages: 2)
+        let pdf = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).pdf")
+        try long.write(to: pdf)
+        defer { try? FileManager.default.removeItem(at: pdf) }
+        let app = XCUIApplication()
+        func reopen() {
+            app.open(pdf)
+            XCTAssertTrue(app.buttons["pdf-add-text"].waitForExistence(timeout: 40), app.debugDescription)
+        }
+        func close() {
+            XCTAssertTrue(saved(in: app), app.debugDescription)
+            app.buttons["close-document"].tap()
+            XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 10))
+        }
+        let notice = app.staticTexts["pdf-source-changed"]
+        reopen()
+        goToPage(2, in: app)
+        addText("On page two", in: app)
+        close()
+
+        try pdfData("One page").write(to: pdf)
+        reopen()
+        XCTAssertTrue(notice.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(markup("On page two", in: app).waitForExistence(timeout: 10))
+        // 不点 OK，另加一条，草稿会再存一次。
+        app.buttons["pdf-add-text"].tap()
+        type("Added later", in: app)
+        close()
+        reopen()
+        XCTAssertTrue(notice.waitForExistence(timeout: 10), "The positions are still unconfirmed")
+        app.buttons["close-document"].tap()
+        XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 10))
+
+        try long.write(to: pdf)
+        reopen()
+        XCTAssertFalse(notice.waitForExistence(timeout: 3), "This is the file the markups were placed on")
+        goToPage(2, in: app)
+        let box = markup("On page two", in: app)
+        XCTAssertTrue(box.waitForExistence(timeout: 10), app.debugDescription)
+        let page = app.descendants(matching: .any)["pdf-page-2"].frame
+        XCTAssertTrue(page.contains(CGPoint(x: box.frame.midX, y: box.frame.midY)), "\(box.frame) on page 2 at \(page)")
+        keep("PDF positions restored", app)
+        app.buttons["close-document"].tap()
+    }
+
     /// 打不开要说原因，不能停在空白页。
     @MainActor func testUnreadablePDFExplainsWhy() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).pdf")
@@ -265,6 +313,19 @@ final class PDFUITests: XCTestCase {
     /// 顶上的文件标签。
     @MainActor private func tab(_ file: String, in app: XCUIApplication) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", file)).firstMatch
+    }
+
+    @MainActor private func goToPage(_ page: Int, in app: XCUIApplication, screenshot: String? = nil) {
+        // 宽窗口的缩略图一直在侧边，窄的要点开。
+        let thumbnail = app.buttons["pdf-thumbnail-\(page)"]
+        if !thumbnail.waitForExistence(timeout: 2) { app.buttons["pdf-pages"].tap() }
+        XCTAssertTrue(thumbnail.waitForExistence(timeout: 5), app.debugDescription)
+        if let screenshot { keep(screenshot, app) }
+        // 按位置点：iPad 侧边栏里的缩略图，XCTest 说它点不到（2026-12-24，iPadOS 26.5），真点下去有没有反应由页码来核对。
+        thumbnail.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let number = app.staticTexts["pdf-page-number"]
+        let arrived = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@", "\(page) of "), object: number)
+        XCTAssertEqual(XCTWaiter.wait(for: [arrived], timeout: 5), .completed, app.debugDescription)
     }
 
     /// 等格子变成这个值。空格子的 value 可能是 nil，也可能是空字符串。
@@ -455,8 +516,9 @@ final class PDFUITests: XCTestCase {
         return url
     }
 
-    private func pdfData(_ title: String) -> Data {
+    private func pdfData(_ title: String, pages: Int = 1) -> Data {
         UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
+            for _ in 1..<pages { context.beginPage() }
             context.beginPage()
             (title as NSString).draw(at: CGPoint(x: 72, y: 72), withAttributes: [.font: UIFont.systemFont(ofSize: 24)])
         }
