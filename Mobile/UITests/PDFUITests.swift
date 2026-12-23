@@ -13,6 +13,7 @@ final class PDFUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         openPDF(Self.sample, in: app)
+        removeMarkups(in: app)
         addText("Paid in full", in: app)
         let text = app.buttons["pdf-markup-text"]
         XCTAssertEqual(text.label, "Paid in full")
@@ -68,30 +69,71 @@ final class PDFUITests: XCTestCase {
         app.buttons["close-document"].tap()
     }
 
-    /// 字还没点完成就切到别的文件，那几个字也要在。
-    @MainActor func testSwitchingDocumentsKeepsUnfinishedText() throws {
+    /// 在保存面板里把名字改成原文件的、再点替换，原文件也要还是原来的样子（字节由 check-ios.sh 核对）。
+    @MainActor func testExportNeverReplacesOriginal() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        openPDF(Self.sample, in: app)
+        addText("Overwrite attempt", in: app)
+        deselect(in: app)
+        app.buttons["pdf-export"].tap()
+        let confirm = app.buttons["pdf-export-confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 15), app.debugDescription)
+        confirm.tap()
+        _ = saveExport(as: Self.sample, in: app)
+        let refused = app.alerts.staticTexts["Choose a different name. SkyFolio doesn’t replace the original PDF."]
+        XCTAssertTrue(refused.waitForExistence(timeout: 30), app.debugDescription)
+        keep("PDF original kept", app)
+        app.alerts.buttons["OK"].tap()
+        app.terminate()
+        app.launch()
+        openPDF(Self.sample, in: app)
+        let text = markup("Overwrite attempt", in: app)
+        XCTAssertTrue(text.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["pdf-source-changed"].exists, "The original is back, byte for byte")
+        text.tap()
+        app.buttons["pdf-delete"].tap()
+        XCTAssertTrue(text.waitForNonExistence(timeout: 5))
+        app.buttons["close-document"].tap()
+        XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 10))
+    }
+
+    /// 字还没点「Done」就切到别的文件、或者切到后台再被系统结束，那几个字也要在。原文件始终不变。
+    @MainActor func testUnfinishedTextSurvivesSwitchingAndBackground() throws {
         continueAfterFailure = false
         let pdf = try makePDF("Switch Test")
-        let note = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).md")
-        try Data("# Harbor note\n".utf8).write(to: note)
-        defer { for url in [pdf, note] { try? FileManager.default.removeItem(at: url) } }
+        defer { try? FileManager.default.removeItem(at: pdf) }
         let original = try Data(contentsOf: pdf)
         let app = XCUIApplication()
         app.open(pdf)
         XCTAssertTrue(app.buttons["pdf-add-text"].waitForExistence(timeout: 40), app.debugDescription)
-        app.buttons["pdf-add-text"].tap()
-        let editor = app.textViews["pdf-text-editor"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 10))
-        focus(editor)
-        editor.typeText("Half typed")
-        keep("PDF typing", app)
-        app.open(note)
-        XCTAssertTrue(app.webViews.firstMatch.staticTexts["Harbor note"].firstMatch.waitForExistence(timeout: 25), app.debugDescription)
-        // 从顶上的标签切回来。
-        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", pdf.lastPathComponent)).firstMatch.tap()
-        let text = app.buttons["pdf-markup-text"]
-        XCTAssertTrue(text.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertEqual(text.label, "Half typed")
+        app.buttons["close-document"].tap()
+        // 再开一份 Markdown，顶上就有两个标签可以来回切。
+        XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 10))
+        app.buttons["Markdown"].tap()
+        app.buttons["file-Preview.md"].tap()
+        let heading = app.webViews.firstMatch.staticTexts["Harbor Ledger"].firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 25), app.debugDescription)
+        let pdfTab = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", pdf.lastPathComponent)).firstMatch
+        pdfTab.tap()
+        XCTAssertTrue(app.buttons["pdf-add-text"].waitForExistence(timeout: 15), app.debugDescription)
+
+        startText("Half typed", in: app)
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Preview.md")).firstMatch.tap()
+        XCTAssertTrue(heading.waitForExistence(timeout: 25), app.debugDescription)
+        pdfTab.tap()
+        XCTAssertTrue(markup("Half typed", in: app).waitForExistence(timeout: 15), app.debugDescription)
+
+        deselect(in: app)
+        startText("Left in background", in: app)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+        Thread.sleep(forTimeInterval: 2)
+        app.terminate()
+        app.open(pdf)
+        XCTAssertTrue(markup("Left in background", in: app).waitForExistence(timeout: 40), app.debugDescription)
+        XCTAssertTrue(markup("Half typed", in: app).exists)
         app.buttons["close-document"].tap()
         XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 10))
         XCTAssertEqual(try Data(contentsOf: pdf), original, "The original PDF is never written")
@@ -171,6 +213,32 @@ final class PDFUITests: XCTestCase {
         XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
     }
 
+    /// 上一次没跑完会留下草稿，清掉了重跑才不会接着上次的。
+    @MainActor private func removeMarkups(in app: XCUIApplication) {
+        let markups = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["pdf-markup-text", "pdf-markup-image"]))
+        while markups.firstMatch.exists {
+            let count = markups.count
+            markups.firstMatch.tap()
+            app.buttons["pdf-delete"].tap()
+            let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count < %d", count), object: markups)
+            XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 5), .completed, app.debugDescription)
+        }
+    }
+
+    /// 打几个字，不点「Done」。
+    @MainActor private func startText(_ string: String, in app: XCUIApplication) {
+        app.buttons["pdf-add-text"].tap()
+        let editor = app.textViews["pdf-text-editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10), app.debugDescription)
+        focus(editor)
+        editor.typeText(string)
+        keep("PDF typing \(string)", app)
+    }
+
+    @MainActor private func markup(_ string: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "pdf-markup-text", string)).firstMatch
+    }
+
     @MainActor private func focus(_ editor: XCUIElement) {
         let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: editor)
         XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 10), .completed, "The text box takes the keyboard on its own")
@@ -214,21 +282,33 @@ final class PDFUITests: XCTestCase {
         // 选择器记得上次的位置，每走一步重新看停在哪里。
         for _ in 0..<8 {
             if file.wait(for: \.isHittable, toEqual: true, timeout: 5) { break }
-            if folder.isHittable { folder.tap() } else if local.isHittable { local.tap() } else if browse.isHittable { browse.tap() }
+            // 点文件夹的图标：格子正中压着名字，点上去进不了文件夹。
+            if folder.isHittable { folder.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap() } else if local.isHittable { local.tap() } else if browse.isHittable { browse.tap() }
         }
         XCTAssertTrue(file.wait(for: \.isHittable, toEqual: true, timeout: 20), app.debugDescription)
         file.tap()
     }
 
-    /// 保存面板一开始就停在 SkyFolio 自己的文件夹。返回面板给出的默认名。
-    @MainActor private func saveExport(in app: XCUIApplication) -> String {
+    /// 保存面板一开始就停在 SkyFolio 自己的文件夹。返回面板给出的默认名；给了名字就先改成它，同名的就替换。
+    @MainActor private func saveExport(as name: String? = nil, in app: XCUIApplication) -> String {
         let save = app.buttons["DOCPicker.actionButton"]
         XCTAssertTrue(save.waitForExistence(timeout: 60), app.debugDescription)
         XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 20))
-        let name = app.textFields["DOCPicker.filenameTextField"].value as? String ?? ""
-        keep("PDF save panel", app)
+        let field = app.textFields["DOCPicker.filenameTextField"]
+        let suggested = field.value as? String ?? ""
+        if let name {
+            field.tap()
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: suggested.count) + name)
+            XCTAssertEqual(field.value as? String, name)
+        }
+        keep("PDF save panel \(name ?? "")", app)
         save.tap()
-        return name
+        let replace = app.buttons["Replace"]
+        if replace.waitForExistence(timeout: name == nil ? 3 : 15) {
+            keep("PDF save panel conflict", app)
+            replace.tap()
+        }
+        return suggested
     }
 
     // MARK: - 核对

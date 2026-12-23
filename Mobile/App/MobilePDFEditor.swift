@@ -70,7 +70,8 @@ struct MobilePDFEditor: View {
             })
         }
         .fileExporter(isPresented: Binding(get: { saving != nil }, set: { if !$0 { saving = nil } }), document: saving,
-                      contentType: .pdf, defaultFilename: pdf.exportName, onCompletion: exportSaved)
+                      contentTypes: [.pdf], defaultFilename: pdf.exportName, onCompletion: exportSaved,
+                      onCancellation: { Task { await pdf.saveFinished() } })
         .alert(String(localized: "PDF"), isPresented: Binding(get: { pdf.problem != nil }, set: { if !$0 { pdf.problem = nil } })) {
             Button(String(localized: "OK")) {}
         } message: { Text(pdf.problem ?? "") }
@@ -179,13 +180,13 @@ struct MobilePDFEditor: View {
     }
 
     private func exportSaved(_ result: Result<URL, Error>) {
-        switch result {
-        case .success(let url):
-            exportedName = url.lastPathComponent
-            // 用户可能在面板里选了替换原文件，马上核对，不等文件通知。
-            Task { await pdf.diskChanged() }
-        case .failure(let error) where (error as? CocoaError)?.code == .userCancelled: break
-        case .failure(let error): pdf.problem = error.localizedDescription
+        Task {
+            let kept = await pdf.saveFinished()
+            switch result {
+            case .success(let url): if kept { exportedName = url.lastPathComponent }
+            case .failure(let error) where (error as? CocoaError)?.code == .userCancelled: break
+            case .failure(let error): pdf.problem = error.localizedDescription
+            }
         }
     }
 

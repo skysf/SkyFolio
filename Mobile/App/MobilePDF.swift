@@ -29,7 +29,9 @@ final class MobilePDF {
     /// 正在打字时原文件变了，等打完再换，不打断输入。
     @ObservationIgnored private var changedWhileTyping = false
     @ObservationIgnored private var writing: Task<Void, Never>?
-    @ObservationIgnored private var exportDigest: SHA256.Digest?
+    /// 保存面板开着时，刚导出那份的摘要。只有这段时间里原文件变成它，才是面板盖掉的；
+    /// 用户后来自己在别处拿导出的文件替换原文件，那是他要的，当成普通的外部修改。
+    @ObservationIgnored private var savingDigest: SHA256.Digest?
     @ObservationIgnored private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private let presenter: DocumentFilePresenter
 
@@ -184,7 +186,7 @@ final class MobilePDF {
     func diskChanged() async {
         reloadGeneration += 1
         let generation = reloadGeneration
-        let access = access, current = source, exported = exportDigest
+        let access = access, current = source, exported = savingDigest
         do {
             let (next, isExport) = try await Task.detached(priority: .userInitiated) { () -> (Loaded?, Bool) in
                 let bytes = try Self.read(access)
@@ -193,7 +195,8 @@ final class MobilePDF {
                 return (Loaded(bytes: bytes, document: try PDFEditSession.prepare(bytes)), false)
             }.value
             guard generation == reloadGeneration else { return }
-            if isExport { return await putBackOriginal() }
+            // 等面板交回结果再放回去（saveFinished），现在写会和它抢。
+            if isExport { return }
             changedWhileTyping = next != nil && session.isEditingText
             guard let next, !changedWhileTyping else { return }
             // 撤销记录是照旧版 PDF 记的，换了原文件就从头记。
@@ -233,7 +236,21 @@ final class MobilePDF {
             return (try ExportedPDF(data, name: name), SHA256.hash(data: data))
         }.value
         exported = file
-        exportDigest = digest
+        savingDigest = digest
+    }
+
+    /// 保存面板关掉以后调用，不管存没存。返回 false 表示存的位置正是原文件，已经放回原样，等于没导出。
+    @discardableResult func saveFinished() async -> Bool {
+        guard let digest = savingDigest else { return true }
+        let access = access, current = source
+        let replaced = await Task.detached(priority: .userInitiated) {
+            guard let bytes = try? Self.read(access), bytes != current else { return false }
+            return SHA256.hash(data: bytes) == digest
+        }.value
+        if replaced { await putBackOriginal() }
+        savingDigest = nil
+        await diskChanged()
+        return !replaced
     }
 
     /// 系统的保存面板允许用户改成原文件的名字再点「替换」，事前拦不住。发现原文件成了刚导出的那份，就放回原样；
