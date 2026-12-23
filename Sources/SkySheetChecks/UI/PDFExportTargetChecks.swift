@@ -237,7 +237,7 @@ private final class Scene: @unchecked Sendable {
             }
         }
         if meddling.isEmpty, !mayLeaveOwnFiles, found.map(\.path) != ["Report.pdf", "Source.pdf"] || error != nil {
-            wrongs.append("an undisturbed export: \(found.map(\.path)), \(told)")
+            wrongs.append("an undisturbed export: \(found.map(\.path)), \(told), on disk \(String(describing: PDFFileStamp(target)))")
         }
         return wrongs.map { "\($0) [\(found.map(\.path).joined(separator: ", "))]" }
     }

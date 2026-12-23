@@ -40,24 +40,43 @@ struct PDFExportDisk: Sendable {
         return renamex_np(from.path, to.path, UInt32(flags)) == 0 ? 0 : errno
     }
 
-    /// 新建一个文件写进去，那里有东西就是 EEXIST。`unfinished` 是写了一半、还留在那里的那份，由调用的人收走。
-    /// 别的程序可能在中途换掉它，或者直接往里写：大小和自己写进去的对不上，就是人家的了，不接着写，也不算自己的。
-    func write(_ data: Data, toNew url: URL) -> (code: Int32, unfinished: PDFFileStamp?) {
+    /// 新建一个文件写进去，那里有东西就是 EEXIST。写了一半、还留在那里的，`unfinished` 是写进去了多少，
+    /// 由调用的人收走。别的程序可能在中途换掉它，或者直接往里写：那就是人家的了，不接着写，也不算自己的。
+    func write(_ data: Data, toNew url: URL) -> (code: Int32, unfinished: Int?) {
         var code = before(.create)
         guard code == 0 else { return (code, nil) }
         let file = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o666)
         guard file >= 0 else { return (errno, nil) }
         code = before(.write)
-        guard PDFFileStamp(open: file)?.size == 0 else { close(file); return (EEXIST, nil) }
+        guard lseek(file, 0, SEEK_END) == 0 else { close(file); return (EEXIST, nil) }
         var written = 0
         if code == 0 { (code, written) = Self.fill(file, with: data) }
         // 网络盘、U 盘常常到这一步才说写不进去。有的磁盘没有这一步，那不算错。
         if code == 0, fsync(file) != 0, !Self.isUnsupported(errno) { code = errno }
-        let made = PDFFileStamp(open: file)
         if close(file) != 0, code == 0 { code = errno }
-        guard let there = PDFFileStamp(url) else { return (code, nil) }
-        guard there.isSameFile(as: made), there.size == Int64(written) else { return (code == 0 ? EEXIST : code, nil) }
-        return (code, code == 0 ? nil : there)
+        guard access(url.path, F_OK) == 0 else { return (code, nil) }
+        guard Self.holds(data, count: written, at: url) else { return (code == 0 ? EEXIST : code, nil) }
+        return (code, code == 0 ? nil : written)
+    }
+
+    /// 那里的文件是不是正好装着 `data` 的前 `count` 个字节。认自己写的那份只看内容，不看文件编号：
+    /// macOS 15 上 FAT 磁盘里，同一个文件打开着问和按名字问，编号不一样（2026-12-24 CI）。内容一样的，删了也不丢东西。
+    static func holds(_ data: Data, count: Int, at url: URL) -> Bool {
+        let file = open(url.path, O_RDONLY | O_CLOEXEC)
+        guard file >= 0 else { return false }
+        defer { close(file) }
+        guard lseek(file, 0, SEEK_END) == off_t(count), lseek(file, 0, SEEK_SET) == 0 else { return false }
+        var chunk = [UInt8](repeating: 0, count: 1 << 20)
+        return data.withUnsafeBytes { bytes in
+            var done = 0
+            while done < count {
+                let got = read(file, &chunk, min(chunk.count, count - done))
+                if got < 0, errno == EINTR { continue }
+                guard got > 0, memcmp(chunk, bytes.baseAddress! + done, got) == 0 else { return false }
+                done += got
+            }
+            return true
+        }
     }
 
     private static func fill(_ file: Int32, with data: Data) -> (code: Int32, written: Int) {

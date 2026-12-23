@@ -10,17 +10,6 @@ struct PDFFileStamp: Equatable, Sendable {
     init?(_ url: URL) {
         var info = stat()
         guard stat(url.path, &info) == 0 else { return nil }
-        self.init(info)
-    }
-
-    /// 打开着的那个文件，不管它现在叫什么、还在不在原处。
-    init?(open file: Int32) {
-        var info = stat()
-        guard fstat(file, &info) == 0 else { return nil }
-        self.init(info)
-    }
-
-    private init(_ info: stat) {
         device = info.st_dev
         number = UInt64(info.st_ino)
         size = Int64(info.st_size)
@@ -109,13 +98,14 @@ struct PDFExportTarget: Sendable {
         }
         // 空的才删得掉：里面要是还留着别人的文件，这一步什么都不做。
         defer { rmdir(folder.path) }
-        var ours: PDFFileStamp?
-        func discardOurs() { if ours != nil, PDFFileStamp(fresh) == ours { _ = disk.remove(fresh) } }
+        func isOurs(_ url: URL, count: Int = data.count) -> Bool { PDFExportDisk.holds(data, count: count, at: url) }
+        var isReady = false
+        func discardOurs() { if isReady, isOurs(fresh) { _ = disk.remove(fresh) } }
         func putBack(_ file: URL) { if disk.moveIfFree(file, to: target) != 0 { kept.append(keep(file, from: target)) } }
 
         /// 那里没有文件：只新建，已经有了就不写。
         func add() throws {
-            var code = ours == nil ? ENOTSUP : disk.moveIfFree(fresh, to: target)
+            var code = isReady ? disk.moveIfFree(fresh, to: target) : ENOTSUP
             if PDFExportDisk.isUnsupported(code) {
                 // 直接在那里新建。临时的那份先删，免得同时占两份地方。
                 discardOurs()
@@ -124,7 +114,7 @@ struct PDFExportTarget: Sendable {
                 if let unfinished = written.unfinished, (try? makeFolder()) != nil {
                     let scrap = folder.appendingPathComponent("Unfinished \(target.lastPathComponent)")
                     if disk.move(target, intoOwnFolder: scrap) == 0 {
-                        if PDFFileStamp(scrap) == unfinished { _ = disk.remove(scrap) } else { putBack(scrap) }
+                        if isOurs(scrap, count: unfinished) { _ = disk.remove(scrap) } else { putBack(scrap) }
                     }
                 }
             }
@@ -139,7 +129,7 @@ struct PDFExportTarget: Sendable {
         let written = disk.write(data, toNew: fresh)
         if written.unfinished != nil { _ = disk.remove(fresh) }
         try expect(written.code)
-        ours = PDFFileStamp(fresh)
+        isReady = true
         defer { discardOurs() }
         if isNew { return try add() }
 
@@ -150,7 +140,7 @@ struct PDFExportTarget: Sendable {
             let reason = refusal(fresh)
             if disk.swap(fresh, target) == 0 {
                 // 换回来的该是自己写的那份。不是，就是刚才又有程序往那里存了一份。
-                if PDFFileStamp(fresh) != ours { kept.append(keep(fresh, from: target)) }
+                if !isOurs(fresh) { kept.append(keep(fresh, from: target)) }
             } else {
                 // 自己写的那份被别的程序挪走了，那里空着：直接放回去。
                 putBack(fresh)
