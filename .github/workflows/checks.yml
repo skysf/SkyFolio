@@ -1,51 +1,90 @@
-# 两台 macOS 同时跑 Mac 自检和移动端 UI。check-all 是 main 保护规则要求的汇总项。
-# 只改 Mac 或文档时跳过模拟器那两步（scripts/ci-scope.sh，作者 2026-12-13 定）：跳的是步骤不是 job，
-# verify 照样 success，check-all 照样绿，不会因为「被跳过」卡住合并。
+# Mac 自检和 iPhone / iPad 模拟器。用法和规矩见 docs/development.md「CI 怎么跑」。
+# plan 在 ubuntu 上排好要跑哪几份、占几台 macOS（scripts/ci_plan.py）；check-all 是 main 保护规则要求的汇总项。
 name: checks
 
 on:
   pull_request:
+    # 只管合向 main 的：合向别的分支的 PR 按那个分支比，少跑了也会在同一个提交上报出 check-all。
+    # 后来才改成合向 main 的，关掉再打开一次就会跑。
+    branches: [main]
+    # 草稿 PR 只跑 Mac 自检，转成正式的时候（ready_for_review）跑全套。
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Run only this part
+        type: choice
+        options: [iphone, ipad, mobile, ui]
+        default: iphone
 
 concurrency:
-  group: checks-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: checks-${{ github.event.pull_request.number || github.sha }}-${{ inputs.only }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
   contents: read
 
 jobs:
-  verify:
-    name: ${{ matrix.suite }}
-    runs-on: ${{ matrix.host }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - suite: core
-            host: macos-26
-            cache: .build
-            family: iPad
-            runtime: "26.5"
-          - suite: ui
-            host: macos-15
-            cache: .build/ui-checks
-            family: iPhone
-            runtime: "18.6"
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+      check: ${{ steps.plan.outputs.check }}
     steps:
-      # 深度 2：PR 的合并提交和 main 推上来的合并提交，第一个父提交就是改动前的 main，ci-scope.sh 拿它比。
+      # 要完整历史：合进 main 以后，得看 PR 的分支包不包含合并前的 main。
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
-      - name: Decide whether mobile checks are needed
+      # 作者的真实表格只在本机（设计第 19 条）。只改文档时不跑 Mac 自检，所以这里也查一次。
+      - name: Keep SampleData out of the repository
+        run: test -z "$(git ls-files SampleData)"
+
+      - name: See what the change can affect
         id: scope
         env:
           # 基准只经 env 传进脚本，不直接拼进 run:。PR 比合并提交的第一个父提交；push 比推之前的 main。
           BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
         run: scripts/ci-scope.sh "$BASE"
+
+      - name: Plan the jobs
+        id: plan
+        env:
+          SCOPE: ${{ steps.scope.outputs.scope }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          ONLY: ${{ inputs.only }}
+          BEFORE: ${{ github.event.before }}
+          SLOTS: ${{ vars.MACOS_SLOTS }}
+          # 只有合进 main 以后要查 PR 测没测过。
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: |
+          python3 -m doctest scripts/ci_plan.py scripts/ci.py
+          python3 scripts/ci_plan.py >> "$GITHUB_OUTPUT"
+
+  verify:
+    name: ${{ matrix.name }}
+    needs: plan
+    if: needs.plan.outputs.jobs != '[]'
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 45
+    # 同一个编号全仓库同时只跑一份，别的排队：几轮一起跑，占的机器也不超过编号的个数。
+    # 重跑的都排到 0 号：只重跑没过的几份时，plan 不会再跑一遍，编号还是上次按多台排的。
+    concurrency:
+      group: macos-${{ github.run_attempt > 1 && '0' || matrix.slot }}
+      queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v7
 
       - name: Select Xcode for iOS 18.6
         if: matrix.host == 'macos-15'
@@ -58,26 +97,30 @@ jobs:
           xcodebuild -version
 
       - name: Cache SwiftPM build products
+        if: matrix.mac
         uses: actions/cache@v6
         with:
           path: ${{ matrix.cache }}
           # 键里带仓库名：检出路径是 work/<仓库名>/<仓库名>，编译产物记着绝对路径，仓库改名后旧缓存一用就编不过（2026-12-14，PR #37）。
-          key: swiftpm-${{ github.event.repository.name }}-${{ matrix.suite }}-${{ matrix.host }}-${{ hashFiles('Package.swift') }}
-          restore-keys: swiftpm-${{ github.event.repository.name }}-${{ matrix.suite }}-${{ matrix.host }}-
+          key: swiftpm-${{ github.event.repository.name }}-${{ matrix.mac }}-${{ matrix.host }}-${{ hashFiles('Package.swift') }}
+          restore-keys: swiftpm-${{ github.event.repository.name }}-${{ matrix.mac }}-${{ matrix.host }}-
 
       - name: Run Mac checks
-        run: scripts/check-all.sh "${{ matrix.suite }}"
+        if: matrix.mac
+        run: scripts/check-all.sh "${{ matrix.mac }}"
 
+      # Mac 自检没过也照跑：一轮就看全两边的失败，不用修好一边再等一轮。
       - name: Build SkyFolio and verify Files, autosave and version history
-        if: steps.scope.outputs.mobile == 'true'
+        if: ${{ !cancelled() && matrix.family }}
         env:
           SKYFOLIO_SIM_FAMILY: ${{ matrix.family }}
           SKYFOLIO_SIM_RUNTIME: ${{ matrix.runtime }}
+          SKYFOLIO_DEVICE_BUILD: ${{ matrix.device_build && '1' || '0' }}
           SKYFOLIO_RESULTS: ${{ runner.temp }}/SkyFolio-Mobile
         run: scripts/check-ios.sh
 
       - name: Upload simulator app and test screenshots
-        if: ${{ !cancelled() && steps.scope.outputs.mobile == 'true' }}
+        if: ${{ !cancelled() && matrix.family }}
         uses: actions/upload-artifact@v7
         with:
           name: SkyFolio-Mobile-${{ matrix.family }}
@@ -85,15 +128,20 @@ jobs:
           if-no-files-found: ignore
 
   check-all:
-    name: check-all
-    needs: verify
+    # 草稿和点名跑的那几轮叫 partial checks：没跑全套，不能顶替合并要求的 check-all。
+    name: ${{ needs.plan.outputs.check || 'partial checks' }}
+    needs: [plan, verify]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require both Mac and mobile configurations to succeed
+      - name: Require every planned job to succeed
         env:
+          PLAN: ${{ needs.plan.result }}
+          JOBS: ${{ needs.plan.outputs.jobs }}
           RESULT: ${{ needs.verify.result }}
         run: |
-          echo "Mac and mobile checks finished with $RESULT"
-          test "$RESULT" = success
+          echo "plan: $PLAN, checks: $RESULT"
+          test "$PLAN" = success
+          # 没排任务（只改文档、合并前已经原样测过）时 verify 是 skipped；别的情况 skipped 都不算过。
+          test "$RESULT" = success || { test "$JOBS" = '[]' && test "$RESULT" = skipped; }

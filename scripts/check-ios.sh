@@ -6,8 +6,12 @@ work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/skyfolio-mobile.XXXXXX")"
 results="${SKYFOLIO_RESULTS:-$work/results}"
 mkdir -p "$results"
 settings=(-project Mobile/SkyFolio.xcodeproj -scheme SkyFolio -configuration Debug -derivedDataPath "$work/build" -jobs 4)
-xcodebuild "${settings[@]}" -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+# 编真机版只看编不编得过。CI 上一轮只有一份任务编它（scripts/ci_plan.py 的 device_build）。
+if [[ "${SKYFOLIO_DEVICE_BUILD:-1}" == 1 ]]; then
+  xcodebuild "${settings[@]}" -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+fi
 xcodebuild "${settings[@]}" -destination 'generic/platform=iOS Simulator' build-for-testing
+# 模拟器等编完再开，不要同时做：CI 的机器只有 3 个核、7 GB 内存，开着模拟器编译从 80 秒变成 5 分半（2026-12-24 试过）。
 app="$work/build/Build/Products/Debug-iphonesimulator/SkyFolio.app"
 ditto -c -k --keepParent "$app" "$results/SkyFolio-Simulator.zip"
 
