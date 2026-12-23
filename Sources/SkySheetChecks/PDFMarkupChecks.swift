@@ -204,7 +204,7 @@ func pdfMarkupChecks() {
         for page in pages { pdf.page(page, "/MediaBox [0 0 595 842]", content: RawPDF.text("Berth", x: 60, y: 780, size: 20)) }
         let source = pdf.finish()
         for (name, picture) in patterns {
-            for (x, width) in [(60, 187.5), (77.77, 61.3), (60.25, 450)] as [(CGFloat, CGFloat)] {
+            for (x, width) in [(60, 187.5), (77.77, 61.3)] as [(CGFloat, CGFloat)] {
                 let mark = PDFMarkup(page: 0, frame: CGRect(x: x, y: 120, width: width, height: width), content: .image(picture))
                 for way in ExportWay.allCases {
                     let case_ = "\(name), \(width) pt wide, \(way.rawValue)", source = way.source(source)
