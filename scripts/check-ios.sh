@@ -39,7 +39,12 @@ PY
 device=""
 warming=""
 cleanup_device() {
-  if [[ -n "$warming" ]]; then kill "$warming" 2>/dev/null || true; fi
+  # 编译失败时后台可能还在开机：连它的子进程一起停掉、等它退出，再删设备。
+  if [[ -n "$warming" ]]; then
+    pkill -P "$warming" || true
+    kill "$warming" 2>/dev/null || true
+    wait "$warming" 2>/dev/null || true
+  fi
   if [[ -n "$device" ]]; then xcrun simctl delete "$device"; fi
 }
 trap cleanup_device EXIT
