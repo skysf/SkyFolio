@@ -28,7 +28,7 @@
   不带参数就是全部 Mac 自检，重，默认交给 CI。
   移动端失败的用例会在同一台模拟器上自动再跑一次，重跑才过的在 PR 上标黄色警告。模拟器的「文件」服务自己交不出所选文件时
   （系统日志里 FP -1005），选文件那条只记警告、不判失败；怎么认定写在 `scripts/check-ios.sh`。
-  后台 UI 自检用 `nice -n 10 scripts/check-ui.sh [editing|copy-limit|theme|format|appearance|locale|drawing|ai|reader|workspace]`，不给套件就全跑。
+  后台 UI 自检用 `nice -n 10 scripts/check-ui.sh [editing|copy-limit|theme|format|appearance|locale|drawing|ai|reader|pdf|workspace]`，不给套件就全跑。
   在 `Sources/SkySheetChecks/UI/` 加断言，再到唯一套件入口 `UI/main.swift` 注册；SPM 换入口编译同一份 App 源文件，
   不启动文档恢复或 MCP、不接系统剪贴板。
 - 公式支持情况查询：编译后运行 `nice -n 10 .build/arm64-apple-macosx/debug/SkySheetChecks --formula-support`，覆盖函数目录、兼容性诊断、共享公式和 MCP 协议；App 的分派、查询和跳转随 `nice -n 10 scripts/check-ui.sh ai` 检查。
