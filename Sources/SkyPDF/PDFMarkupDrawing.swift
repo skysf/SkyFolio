@@ -1,0 +1,84 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+
+/// 用户加的图片，按 EXIF 方向摆正。像素不重画，方向只放进坐标变换里：JPEG 进 PDF 时还是原来那份压缩数据。
+public struct PDFMarkupImage {
+    private let image: CGImage
+    private let orientation: CGImagePropertyOrientation
+    /// 摆正以后的像素尺寸，算宽高比用它。
+    public let size: CGSize
+
+    public init?(_ data: Data) {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0 else { return nil }
+        let index = CGImageSourceGetPrimaryImageIndex(source)
+        guard let image = CGImageSourceCreateImageAtIndex(source, index, nil) else { return nil }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+        let raw = properties?[kCGImagePropertyOrientation] as? UInt32
+        self.image = image
+        orientation = raw.flatMap(CGImagePropertyOrientation.init(rawValue:)) ?? .up
+        let sideways: Set<CGImagePropertyOrientation> = [.left, .leftMirrored, .right, .rightMirrored]
+        size = sideways.contains(orientation) ? CGSize(width: image.height, height: image.width)
+            : CGSize(width: image.width, height: image.height)
+    }
+
+    /// 在左上角原点、y 向下的坐标里画，铺满 frame。
+    public func draw(in frame: CGRect, context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        // 先换成左下角原点的单位方格，再按 EXIF 方向转或翻。
+        context.translateBy(x: frame.minX, y: frame.maxY)
+        context.scaleBy(x: frame.width, y: -frame.height)
+        context.concatenate(turn)
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    }
+
+    /// PDF 里没有 HEIC 这种压缩，系统会改成无损存：一张 3.6 MB 的照片让文件大 18 MB（2026-12-24 实测）。
+    /// 导出前换成高质量 JPEG，方向照写进去。别的格式，还有带透明的，原样返回。
+    static func forExport(_ data: Data) -> Data {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), let type = CGImageSourceGetType(source) as String?,
+              ["public.heic", "public.heif", "public.heics", "public.avif"].contains(type), let photo = PDFMarkupImage(data),
+              [.none, .noneSkipFirst, .noneSkipLast].contains(photo.image.alphaInfo) else { return data }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, "public.jpeg" as CFString, 1, nil) else { return data }
+        CGImageDestinationAddImage(destination, photo.image, [
+            kCGImagePropertyOrientation: photo.orientation.rawValue, kCGImageDestinationLossyCompressionQuality: 0.9
+        ] as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? output as Data : data
+    }
+
+    /// 单位方格里，存着的图转到该有的样子。
+    private var turn: CGAffineTransform {
+        switch orientation {
+        case .up: .identity
+        case .upMirrored: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 1, ty: 0)
+        case .down: CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: 1, ty: 1)
+        case .downMirrored: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 1)
+        case .leftMirrored: CGAffineTransform(a: 0, b: -1, c: -1, d: 0, tx: 1, ty: 1)
+        case .right: CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: 1)
+        case .rightMirrored: CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0)
+        case .left: CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 1, ty: 0)
+        }
+    }
+}
+
+extension PDFMarkup {
+    /// 在用户看到的页面坐标里（左上角原点、y 向下、单位是点）画这一项，屏幕和导出同一段代码。图片解不开时返回 false。
+    @discardableResult
+    public func draw(in context: CGContext) -> Bool {
+        switch content {
+        case .text(let text): PDFTextLayout.draw(text, in: frame, context: context)
+        case .image(let data):
+            guard let image = PDFMarkupImage(data) else { return false }
+            image.draw(in: frame, context: context)
+        }
+        return true
+    }
+
+    /// 空文字框画不出东西，导出时当它不存在，那一页就能原样保留。
+    var isVisible: Bool {
+        guard case .text(let text) = content else { return true }
+        return !text.string.allSatisfy(\.isWhitespace)
+    }
+}

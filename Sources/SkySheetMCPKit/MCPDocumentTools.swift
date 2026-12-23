@@ -11,7 +11,10 @@ enum MCPDocumentTools {
                 .describeDocument, title: "Describe document",
                 description: """
                     Gives the title, heading hierarchy with block ids and source lines, table dimensions, annotation \
-                    counts, and unreadable content types in an open document. Use it before reading a long document.
+                    counts, and unreadable content types in an open document. Use it before reading a long document. \
+                    In a PDF every page is a heading: Page 1, Page 2 and so on, counted from the start of the file. Pages without \
+                    a text layer, such as scans, are listed in unreadable_types. They are not blank: tell the user \
+                    SkyFolio can't read them.
                     """,
                 input: MCPSchema.object(["document": document]), readOnly: true)
         case .readDocument:
@@ -19,10 +22,13 @@ enum MCPDocumentTools {
                 .readDocument, title: "Read document",
                 description: """
                     Reads document text with stable block ids for the open version. Use section to include its \
-                    subsections, from/to for an inclusive block range, or table to get the cells and merges. Every page \
-                    has about 20,000 characters. Pass the returned next with the same selection and include options \
+                    subsections, from/to for an inclusive block range, or table to get the cells and merges. Each call \
+                    returns about 20,000 characters. Pass the returned next with the same selection and include options \
                     to continue; for tables pass next_row as start_row. Use a table's block id with from/to to read \
-                    its text if any cells were truncated. Markdown includes edit fingerprints. Merged coordinates and start_row are zero-based.
+                    its text if any cells were truncated. Read a PDF by page, e.g. section="Page 3"; its filled-in form \
+                    fields are at the end of the page and its notes come with include=["comments"]. A PDF stores \
+                    lines, not tables, so columns may arrive out of order. Markdown includes edit \
+                    fingerprints. Merged coordinates and start_row are zero-based.
                     """,
                 input: MCPSchema.object([
                     "document": document,
@@ -40,7 +46,8 @@ enum MCPDocumentTools {
                 .findInDocument, title: "Find in document",
                 description: """
                     Finds text in an open document or across all open documents if document is omitted. Returns \
-                    up to 100 excerpts with file paths and block ids. Matching is case-insensitive by default.
+                    up to 100 excerpts with file paths and block ids. Matching is case-insensitive by default. PDF pages \
+                    without a text layer, such as scans, cannot be searched, so no match there proves nothing.
                     """,
                 input: MCPSchema.object([
                     "document": document,
@@ -56,7 +63,7 @@ enum MCPDocumentTools {
                     same pre-edit version. Every expect must be the exact block text or fingerprint from read_document; \
                     append uses document_fingerprint or the full source. A mismatch or overlapping edit rejects the \
                     entire call. Text, including line endings, is inserted literally. Save uses local version history \
-                    and never overwrites an external change without the user. Word is read-only.
+                    and never overwrites an external change without the user. Word and PDF are read-only.
                     """,
                 input: MCPSchema.object([
                     "document": document,
