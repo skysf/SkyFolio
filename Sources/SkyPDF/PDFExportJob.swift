@@ -103,7 +103,9 @@ struct PDFExportJob {
             CGPDFDictionaryGetBoolean(form, "NeedAppearances", &redrawsAll)
         }
         // 原来的登记没看完，就没法保证补得全。
-        guard !self.form.isTruncated, let registered = PDFFormRepair.register(result, original: self.form, names: fieldNames, needsAppearances: redrawsAll != 0),
+        guard !self.form.isTruncated, let reader = PDFObjectReader(result) else { return nil }
+        var update = PDFUpdate(reader)
+        guard PDFFormRepair.register(in: &update, original: self.form, names: fieldNames, needsAppearances: redrawsAll != 0), let registered = update.written(),
               let reopened = try? PDFSource.open(registered), try expected.matches(reopened) else { return nil }
         let fields = PDFFormTree(reopened).fields
         return fieldNames.allSatisfy { fields[$0].map(PDFExportCheck.plain) == self.form.fields[$0].map(PDFExportCheck.plain) } ? registered : nil

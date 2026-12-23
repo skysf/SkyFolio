@@ -10,6 +10,7 @@ import SkySheetMCPKit
 /// 画出导出的页，不用 SkyPDF 的换算，两边算错了同一处也看得出来。
 @MainActor
 func pdfChecks() {
+    pdfFileChecks()
     pdfExportChecks()
     pdfMarkupChecks()
     pdfFormChecks()
