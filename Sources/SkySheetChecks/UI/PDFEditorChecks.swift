@@ -273,10 +273,12 @@ private func pdfCanvasChecks() async {
         // 手机横过来打字：键盘上面只剩一百来点高，还是要看得到正在改的那一行，也不能把外面撑高。
         stage.window.setContentSize(NSSize(width: 667, height: 118))
         await stage.settle()
-        session.setEditingText("One line")
-        session.finishEditing()
         session.beginEditing(low.id)
         await stage.settle(600)
+        let tall = session.displayed(session.markups[0]).frame, strip = stage.canvas.visibleArea(of: 0) ?? .zero
+        check(tall.height > strip.height && abs(strip.maxY - tall.maxY) < 14, "text taller than the view shows its end (\(tall) in \(strip))")
+        session.setEditingText("One line")
+        await stage.settle()
         check(stage.window.contentView.map { $0.bounds.height == 118 } == true, "typing does not push the editor out of its place")
         check(stage.canvas.visible.height > 50, "some of the page is left to see (\(stage.canvas.visible.height))")
         shown("typing in landscape")
