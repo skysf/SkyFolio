@@ -15,17 +15,12 @@ struct MobilePDFEditor: View {
     @State private var choosingPhoto = false
     @State private var choosingFile = false
     @State private var photo: PhotosPickerItem?
-    @State private var options: ExportOptions?
+    @State private var choosingPages = false
     @State private var request: ExportRequest?
     @State private var saving: ExportFile?
     @State private var exportedName: String?
     @State private var working: String?
     @State private var showClose = false
-
-    private struct ExportOptions: Identifiable {
-        let id = UUID()
-        let losses: [PDFExportLoss]
-    }
 
     private struct ExportRequest { let pages: [Int]? }
 
@@ -63,10 +58,11 @@ struct MobilePDFEditor: View {
         }
         .onChange(of: photo) { _, item in if let item { addPhoto(item) } }
         // 等选项页收起来再导出：它还没收完时弹保存面板，系统会直接丢掉。
-        .sheet(item: $options, onDismiss: startExport) { options in
-            PDFExportOptionsView(pageCount: pdf.session.pageSizes.count, losses: options.losses, cancel: { self.options = nil }, export: { pages in
+        .sheet(isPresented: $choosingPages, onDismiss: startExport) {
+            PDFExportOptionsView(source: pdf.source, markups: pdf.session.markups, pageCount: pdf.session.pageSizes.count,
+                                 cancel: { choosingPages = false }, export: { pages in
                 request = ExportRequest(pages: pages)
-                self.options = nil
+                choosingPages = false
             })
         }
         .fileExporter(isPresented: Binding(get: { saving != nil }, set: { if !$0 { saving = nil } }), document: saving,
@@ -167,7 +163,8 @@ struct MobilePDFEditor: View {
 
     private func chooseExport() {
         exportedName = nil
-        run(String(localized: "Preparing…")) { options = ExportOptions(losses: try await pdf.exportLosses()) }
+        pdf.session.finishEditing()
+        choosingPages = true
     }
 
     private func startExport() {

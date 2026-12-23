@@ -22,7 +22,7 @@ final class MobilePDF {
     var problem: String?
 
     /// 内存里的原文件。导出、草稿都以这一份为准，导出途中原文件被换掉也不会混进别的内容。
-    private var source: Data
+    private(set) var source: Data
     private var revision = 0
     private var savedRevision = 0
     private var reloadGeneration = 0
@@ -219,14 +219,6 @@ final class MobilePDF {
     var exportName: String {
         let stem = access.url.deletingPathExtension().lastPathComponent
         return String(localized: "\(stem) (Annotated).pdf")
-    }
-
-    func exportLosses() async throws -> [PDFExportLoss] {
-        session.finishEditing()
-        let bytes = source, markups = session.markups
-        return try await Task.detached(priority: .userInitiated) {
-            try PDFExporter.losses(exporting: bytes, markups: markups)
-        }.value
     }
 
     func export(pages: [Int]?) async throws {

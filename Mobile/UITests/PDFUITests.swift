@@ -52,8 +52,9 @@ final class PDFUITests: XCTestCase {
         XCTAssertTrue(pages.waitForExistence(timeout: 15), app.debugDescription)
         pages.tap()
         pages.typeText("1")
+        XCTAssertTrue(app.staticTexts["pdf-export-hint"].wait(for: \.label, toEqual: "1 page will be exported.", timeout: 5))
         keep("PDF export options", app)
-        app.buttons["pdf-export-confirm"].tap()
+        confirmExport(in: app)
         let name = saveExport(in: app)
         XCTAssertEqual(name, "\(Self.sample) (Annotated)")
         let exported = app.staticTexts["pdf-exported"]
@@ -78,9 +79,7 @@ final class PDFUITests: XCTestCase {
         addText("Overwrite attempt", in: app)
         deselect(in: app)
         app.buttons["pdf-export"].tap()
-        let confirm = app.buttons["pdf-export-confirm"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 15), app.debugDescription)
-        confirm.tap()
+        confirmExport(in: app)
         _ = saveExport(as: Self.sample, in: app)
         let refused = app.alerts.staticTexts["Choose a different name. SkyFolio doesn’t replace the original PDF."]
         XCTAssertTrue(refused.waitForExistence(timeout: 30), app.debugDescription)
@@ -139,11 +138,12 @@ final class PDFUITests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: pdf), original, "The original PDF is never written")
     }
 
-    /// 别的 App 改了原文件：标注留着，提示核对位置；确认过就不再提示。
+    /// 别的 App 改了原文件：标注留着，提示核对位置；确认过就不再提示。文件改了名，标注也跟着走。
     @MainActor func testChangedOriginalKeepsMarkups() throws {
         continueAfterFailure = false
         let pdf = try makePDF("First edition")
-        defer { try? FileManager.default.removeItem(at: pdf) }
+        let renamed = pdf.deletingLastPathComponent().appendingPathComponent("Renamed \(pdf.lastPathComponent)")
+        defer { for url in [pdf, renamed] { try? FileManager.default.removeItem(at: url) } }
         let app = XCUIApplication()
         app.open(pdf)
         XCTAssertTrue(app.buttons["pdf-add-text"].waitForExistence(timeout: 40), app.debugDescription)
@@ -164,6 +164,12 @@ final class PDFUITests: XCTestCase {
         XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 10))
         app.open(pdf)
         XCTAssertTrue(app.buttons["pdf-markup-text"].waitForExistence(timeout: 20))
+        XCTAssertFalse(notice.exists)
+        app.buttons["close-document"].tap()
+        XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 10))
+        try FileManager.default.moveItem(at: pdf, to: renamed)
+        app.open(renamed)
+        XCTAssertTrue(markup("Check me", in: app).waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertFalse(notice.exists)
         app.buttons["close-document"].tap()
     }
@@ -287,6 +293,14 @@ final class PDFUITests: XCTestCase {
         }
         XCTAssertTrue(file.wait(for: \.isHittable, toEqual: true, timeout: 20), app.debugDescription)
         file.tap()
+    }
+
+    /// 导出会丢什么要在后台查，查完按钮才能点。
+    @MainActor private func confirmExport(in app: XCUIApplication) {
+        let confirm = app.buttons["pdf-export-confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(confirm.wait(for: \.isEnabled, toEqual: true, timeout: 20), app.debugDescription)
+        confirm.tap()
     }
 
     /// 保存面板一开始就停在 SkyFolio 自己的文件夹。返回面板给出的默认名；给了名字就先改成它，同名的就替换。
