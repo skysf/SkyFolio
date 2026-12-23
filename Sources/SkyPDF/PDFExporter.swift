@@ -114,12 +114,6 @@ private struct Job {
                     annotation.action = nil
                 }
             }
-            if let replacement = redrawn[number] {
-                for annotation in page.annotations where covering[number]?.replaces(annotation) != true {
-                    page.removeAnnotation(annotation)
-                    replacement.addAnnotation(annotation)
-                }
-            }
         }
         if let root = document.outlineRoot {
             retarget(root) { destination in
@@ -132,8 +126,15 @@ private struct Job {
         for number in originals.indices.reversed() {
             guard newNumbers[number] != nil else { document.removePage(at: number); continue }
             guard let replacement = redrawn[number] else { continue }
+            let page = originals[number]
             document.removePage(at: number)
             document.insert(replacement, at: number)
+            // 换好页才搬注释。旧页还在文档里就摘表单栏的话，PDFKit 会把它从文件的表单登记（AcroForm）里划掉，
+            // 再加到新页上也补不回来：栏还看得见，别的阅读器却不当它是表单（2026-12-24 实测）。
+            for annotation in page.annotations where covering[number]?.replaces(annotation) != true {
+                page.removeAnnotation(annotation)
+                replacement.addAnnotation(annotation)
+            }
         }
         let expected = PDFExportCheck.structure(document)
         guard let result = document.dataRepresentation() else { throw PDFExportError.writeFailed }
