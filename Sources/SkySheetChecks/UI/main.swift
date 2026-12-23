@@ -28,7 +28,6 @@ Task { @MainActor in
             await formulaSupportUIChecks()
         case "reader": await readerChecks(); await markdownEditorChecks(); await markdownMCPChecks()
         case "pdf": await pdfEditorChecks(); await pdfDocumentChecks(); await pdfAIChecks()
-        case "pdf-ai": await pdfAIChecks()
         case "workspace": await workspaceUIChecks(); await workspaceSnapshotChecks()
         case "drawing":
             mergedPaneBorderChecks()
