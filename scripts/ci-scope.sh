@@ -33,12 +33,13 @@ if ! changed="$(git -c core.quotepath=false diff --no-renames --name-only "$base
   exit 0
 fi
 
-documents='^(docs/|[^/]+\.md$|LICENSE$|\.gitignore$)'
+# scripts/ci.py 只在本机用，CI 上除了排任务时跑一遍它自带的例子，没有别的可测。
+documents='^(docs/|[^/]+\.md$|LICENSE$|\.gitignore$|scripts/ci\.py$)'
 # 只影响 Mac 的路径。Sources/ 下只列 Mac App、Mac 自检和 MCP 这几个目标：移动端链接的三个产品
 # （SkyFolioWorkbook、SkyFolioTheme、SkyFolioDocuments）和它们依赖的库都不在这里，新加的目标默认也不在。
 mac_only='^(Sources/(SkySheet|SkySheetChecks|SkySheetMCP|SkySheetMCPKit)/|packaging/|scripts/|\.github/workflows/build-app\.yml$)'
 # 上面放行的目录里这几个例外：模拟器自检、决定跑什么的两个脚本，还有移动工程直接引用的图标素材（Mobile/SkyFolio.xcodeproj）。
-mobile_exceptions='^(scripts/(check-ios\.sh|ci-scope\.sh|ci\.py)$|packaging/Assets\.xcassets/)'
+mobile_exceptions='^(scripts/(check-ios\.sh|ci-scope\.sh|ci_plan\.py)$|packaging/Assets\.xcassets/)'
 
 # grep 没找到是 1，出错是 2：出错不能当成「没有」，那样会少跑。让脚本失败，这一轮就是红的。
 pick() { grep "$@" || [[ $? == 1 ]]; }

@@ -82,7 +82,7 @@ start_device() { # 机型系列 硬件 系统
 read -r family hardware runtime < "$work/selected"
 start_device "$family" "$hardware" "$runtime"
 
-# 编真机版只看编不编得过。CI 上只有一份任务编它（scripts/ci.py 的 device_build）。
+# 编真机版只看编不编得过。CI 上只有一份任务编它（scripts/ci_plan.py 的 device_build）。
 if [[ "${SKYFOLIO_DEVICE_BUILD:-1}" == 1 ]]; then
   xcodebuild "${settings[@]}" -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 fi
