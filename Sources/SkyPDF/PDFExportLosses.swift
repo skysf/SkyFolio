@@ -51,8 +51,8 @@ enum PDFExportLosses {
             let page = map.originals[number], new = exported.page(at: index)
             // 页码就是第几页的不算自定义：只导出几页，它本来就会变。
             if let label = page.label, label != "\(number + 1)", label != new?.label { return true }
-            var left = actions(new?.pageRef)
-            for action in actions(page.pageRef) {
+            var left = try actions(new?.pageRef)
+            for action in try actions(page.pageRef) {
                 guard let place = left.firstIndex(of: action) else { return true }
                 left.remove(at: place)
             }
@@ -68,15 +68,16 @@ enum PDFExportLosses {
     }
 
     /// 页上的链接和按钮要做的事，跳到这份文件里别处的除外：那种单独核对，指到没导出的页的本来就要去掉。
-    private static func actions(_ page: CGPDFPage?) -> [String] {
+    private static func actions(_ page: CGPDFPage?) throws -> [String] {
         var annotations: CGPDFArrayRef?
         guard let dictionary = page?.dictionary, CGPDFDictionaryGetArray(dictionary, "Annots", &annotations), let annotations else { return [] }
-        return (0..<CGPDFArrayGetCount(annotations)).flatMap { index -> [String] in
+        return try (0..<CGPDFArrayGetCount(annotations)).flatMap { index -> [String] in
+            if index % 256 == 0 { try Task.checkCancellation() }
             var annotation: CGPDFDictionaryRef?, action: CGPDFDictionaryRef?
             guard CGPDFArrayGetDictionary(annotations, index, &annotation), let annotation, CGPDFDictionaryGetDictionary(annotation, "A", &action) else { return [] }
-            var names: [String] = [], next = action
-            // 一个动作后面可以再接一个，写成一串或者一列。接几十个的没见过，不跟到底。
-            while let current = next, names.count < 32 {
+            var names: [String] = [], next = action, seen: Set<CGPDFDictionaryRef> = []
+            // 一个动作后面可以再接一个，写成一串或者一列。接几十个的没见过，不跟到底；坏文件里会接回自己。
+            while let current = next, seen.count < 32, seen.insert(current).inserted {
                 var kind: UnsafePointer<CChar>?, list: CGPDFArrayRef?, following: CGPDFDictionaryRef?
                 if CGPDFDictionaryGetName(current, "S", &kind), let kind { names.append(String(cString: kind)) }
                 if CGPDFDictionaryGetArray(current, "Next", &list), let list { CGPDFArrayGetDictionary(list, 0, &following) } else {

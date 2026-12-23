@@ -15,8 +15,9 @@ func pdfFormChecks() {
     let isClassic = systemWritesClassicLayout()
     if !isClassic { print("NOTE: this system writes PDFs in a layout the regular expressions here can't read; those checks are left to Core Graphics") }
     /// 导出一次，核对表单登记，返回导出的文件。登记不成要老实提示；没有提示，就一定要登记得对，不管系统怎么写 PDF。
-    func registered(_ source: Data, _ markups: [PDFMarkup], _ pages: [Int]? = nil, expected: [String: [String]], _ name: String) throws -> Data {
-        let losses = try PDFExporter.losses(exporting: source, markups: markups, pages: pages)
+    /// mayWarn 是加上去的字可能搜不准，那是另一回事，提示了就行。
+    func registered(_ source: Data, _ markups: [PDFMarkup], _ pages: [Int]? = nil, expected: [String: [String]], mayWarn: Bool = false, _ name: String) throws -> Data {
+        let losses = try PDFExporter.losses(exporting: source, markups: markups, pages: pages).filter { !(mayWarn && $0 == .text) }
         let result = try PDFExporter.export(source, markups: markups, pages: pages), written = WrittenPDF(result)
         // 全部导出是在原文件后面追加，和系统怎么写 PDF 无关；只导出部分页时补的是系统写的那份，它换了写法，这里的正则就读不了。
         guard isClassic || pages == nil else {
@@ -121,8 +122,10 @@ func pdfFormChecks() {
         // 只试一种文字，在一台机器上过了，在另一台上还会不过（2026-12-24 就是这样漏掉的）。
         let guide = try Data(contentsOf: fixtureURL("Documents/HarborGuide.pdf"))
         for text in ["Harbor", "港口", "港のひらがな", "항구", "ท่าเรือ", "ميناء", "⚓️🚢", "Harbor 港口 항구 ท่าเรือ ميناء 🚢 ∑ 𝒜 བོད"] {
+            // 阿拉伯文要从右往左连着写，系统写进去的字形认不全。
+            let mayWarn = text.contains("ميناء")
             let marks = (0..<4).map { PDFMarkup(page: $0, frame: CGRect(x: 150, y: 298, width: 160, height: 20), content: .text(PDFMarkupText(string: text, fontSize: 14))) }
-            _ = try registered(guide, marks, expected: ["vessel": ["MV Lantern"]], text)
+            check(try registered(guide, marks, expected: ["vessel": ["MV Lantern"]], mayWarn: mayWarn, text).starts(with: guide), "\(text): appended")
         }
     }
 

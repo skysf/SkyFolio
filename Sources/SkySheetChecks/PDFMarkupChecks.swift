@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import ImageIO
 import PDFKit
@@ -182,6 +183,72 @@ func pdfMarkupChecks() {
         }
     }
 
+    group("pdf: finely patterned pictures survive being scaled down, and a picture that is gone is still noticed") {
+        // 3000 像素见方，一个像素黑一个像素白，缩到几十个点：缩小的办法不一样，出来的可能是均匀的灰，也可能是乱跳的黑白点。
+        let patterns: [(String, Data)] = [
+            ("checkerboard", finePicture(3_000, 3_000) { row, column in (row + column) % 2 == 0 ? 0 : 255 }), ("thin lines", finePicture(3_000, 3_000) { _, column in column % 2 == 0 ? 0 : 255 }),
+            ("thin rows", finePicture(3_000, 3_000) { row, _ in row % 3 == 0 ? 0 : 255 }), ("a screenshot full of small print", smallPrint())
+        ]
+        var pdf = RawPDF()
+        let pages = pdf.reservePages(2)
+        for page in pages { pdf.page(page, "/MediaBox [0 0 595 842]", content: RawPDF.text("Berth", x: 60, y: 780, size: 20)) }
+        let source = pdf.finish()
+        for (name, picture) in patterns {
+            for (x, width) in [(60, 187.5), (77.77, 61.3), (60.25, 450)] as [(CGFloat, CGFloat)] {
+                let mark = PDFMarkup(page: 0, frame: CGRect(x: x, y: 120, width: width, height: width), content: .image(picture))
+                for chosen in [nil, [0]] as [[Int]?] {
+                    let case_ = "\(name), \(width) pt wide, \(chosen == nil ? "whole" : "one page")"
+                    do {
+                        checkEqual(try PDFExporter.losses(exporting: source, markups: [mark], pages: chosen), [], case_)
+                        let result = try PDFExporter.export(source, markups: [mark], pages: chosen)
+                        checkEqual(result.starts(with: source), chosen == nil, "\(case_): route")
+                        guard let page = try PDFSource.open(result).page(at: 0), let bare = try PDFSource.open(source).page(at: 0) else { fail(case_); continue }
+                        check(PDFFinalPicture.shows([mark], on: page, original: bare), "\(case_): the picture is seen")
+                        check(!PDFFinalPicture.shows([mark], on: bare, original: bare), "\(case_): and missed when it is gone")
+                    } catch { fail("\(case_): \(error)") }
+                }
+            }
+        }
+
+        // 原来的页面上就有这种图：没加标注的页、加了标注的页，都要导得出来；图没了也看得出来。
+        for (name, body) in [("checkerboard", { (row: Int, column: Int) -> UInt8 in (row + column) % 2 == 0 ? 0 : 255 }), ("thin lines", { _, column in column % 2 == 0 ? 0 : 255 })] as [(String, (Int, Int) -> UInt8)] {
+            var pdf = RawPDF()
+            let pages = pdf.reservePages(3), scan = pdf.stream(finePixels(3_000, 3_000, body), "/Type /XObject /Subtype /Image /Width 3000 /Height 3000 /ColorSpace /DeviceGray /BitsPerComponent 8")
+            for page in pages { pdf.page(page, "/MediaBox [0 0 400 400]", content: page == pages[2] ? "" : "q 361.7 0 0 361.7 20 20 cm /P Do Q", resources: "/XObject << /P \(scan) 0 R >>") }
+            let source = pdf.finish(), mark = textMarkup(0, "Ink", x: 100, y: 100, width: 90, size: 40)
+            for chosen in [nil, [0, 1]] as [[Int]?] {
+                do {
+                    checkEqual(try PDFExporter.losses(exporting: source, markups: [mark], pages: chosen), [], "\(name) under the markup, \(chosen == nil ? "whole" : "some pages")")
+                    checkEqual(try PDFExporter.export(source, markups: [mark], pages: chosen).starts(with: source), chosen == nil, "\(name): route")
+                } catch { fail("\(name) under the markup, \(chosen == nil ? "whole" : "some pages"): \(error)") }
+            }
+            let document = try PDFSource.open(source)
+            guard let page = document.page(at: 0), let blank = document.page(at: 2) else { fail("no page"); continue }
+            check(!PDFExportCheck.keepsPicture(blank, original: page) && !PDFExportCheck.keepsPicture(page, original: blank), "\(name): a page that lost it is noticed")
+        }
+    }
+
+    group("pdf: whether markup is hidden does not depend on its colour") {
+        // 灰方框上的灰字：对比很弱，屏幕上还是看得清。字的颜色和拿来比的底色正好一样时，也不能当成没有笔画。
+        func gray(_ level: Double) -> PDFMarkupColor { PDFMarkupColor(red: level, green: level, blue: level) }
+        for level in [0.6, 0.55, 0.45, 0.4, 1, 0] {
+            var pdf = RawPDF()
+            let pages = pdf.reservePages(2), box = pdf.add("<< /Type /Annot /F 4 /Subtype /Square /IC [0.502 0.502 0.502] /C [0.502 0.502 0.502] /Rect [40 40 160 160] >>")
+            pdf.page(pages[0], "/MediaBox [0 0 200 200]", content: "", annotations: [box])
+            pdf.page(pages[1], "/MediaBox [0 0 200 200]", content: "")
+            let source = pdf.finish(), text = PDFMarkupText(string: "Ink", fontSize: 40, color: gray(level))
+            let mark = PDFMarkup(page: 0, frame: CGRect(x: 55, y: 70, width: 90, height: 50), content: .text(text)), wanted = Int((level * 255).rounded())
+            for chosen in [nil, [0]] as [[Int]?] {
+                let case_ = "gray \(level), \(chosen == nil ? "whole" : "one page")"
+                checkEqual(try PDFExporter.losses(exporting: source, markups: [mark], pages: chosen), chosen == nil ? [] : [.annotations], "\(case_): what the user is told")
+                guard let page = try PDFSource.open(PDFExporter.export(source, markups: [mark], pages: chosen)).page(at: 0), let bare = try PDFSource.open(source).page(at: 0), let shown = seen(page) else { fail(case_); continue }
+                let ink = shown.count(in: mark.frame) { red, green, blue in [red, green, blue].allSatisfy { abs($0 - wanted) <= 4 } }
+                check(ink > 200, "\(case_): \(ink) pixels of the text show")
+                check(!PDFFinalPicture.shows([mark], on: bare, original: bare), "\(case_): missed when it is gone")
+            }
+        }
+    }
+
     group("pdf: markup over a form field stays visible, and the field stays a field") {
         for (rotation, box, origin, chosen) in [(0, "[0 0 300 300]", 0, nil), (90, "[0 0 300 300]", 0, nil), (270, "[40 40 340 340]", 40, nil),
                                                 (0, "[0 0 300 300]", 0, [0]), (270, "[40 40 340 340]", 40, [0])] as [(Int, String, Int, [Int]?)] {
@@ -247,4 +314,42 @@ func pdfMarkupChecks() {
             }
         }
     }
+}
+
+/// 一个像素一个像素给出来的灰度图。先算出一小块再接着铺，九百万个像素一个一个算太慢。
+private func finePixels(_ width: Int, _ height: Int, _ body: (Int, Int) -> UInt8) -> Data {
+    let rows = (0..<6).map { row -> Data in
+        let part = Data((0..<6).map { body(row, $0) })
+        return (0..<(width / 6)).reduce(into: Data()) { line, _ in line += part }
+    }
+    return (0..<height).reduce(into: Data(capacity: width * height)) { $0 += rows[$1 % 6] }
+}
+
+private func finePicture(_ width: Int, _ height: Int, _ body: (Int, Int) -> UInt8) -> Data {
+    let pixels = finePixels(width, height, body)
+    let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: [],
+                        provider: CGDataProvider(data: pixels as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    return png(image)
+}
+
+/// 整屏的小字：11 点的等宽字，一行挨着一行。
+private func smallPrint() -> Data {
+    let width = 2_880, height = 2_880
+    let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+    context.setFillColor(gray: 1, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    let font = CTFontCreateWithName("Menlo" as CFString, 11, nil), words = String(repeating: "let berth = harbor.pilot(at: 7) // 港口 ", count: 14)
+    let line = CTLineCreateWithAttributedString(NSAttributedString(string: words, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]))
+    for y in stride(from: 8, to: height, by: 13) {
+        context.textPosition = CGPoint(x: 4, y: CGFloat(y))
+        CTLineDraw(line, context)
+    }
+    return png(context.makeImage()!)
+}
+
+private func png(_ image: CGImage) -> Data {
+    let output = NSMutableData(), destination = CGImageDestinationCreateWithData(output, "public.png" as CFString, 1, nil)!
+    CGImageDestinationAddImage(destination, image, nil)
+    CGImageDestinationFinalize(destination)
+    return output as Data
 }

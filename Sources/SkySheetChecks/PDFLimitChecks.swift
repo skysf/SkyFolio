@@ -5,7 +5,39 @@ import SkyPDF
 /// 坏文件能让读的人花多少时间和内存，和点了取消以后多久停下。几 KB 的文件，每一处都没超过那一处的上限，加起来也可能没完没了。
 @MainActor
 func pdfLimitChecks() {
-    for name in ["pdfDeepStreams", "pdfRepeatedSections", "pdfRepeatedPages", "pdfRepeatedSpace"] { boundedCheck(name) }
+    for name in ["pdfDeepStreams", "pdfRepeatedSections", "pdfRepeatedPages", "pdfRepeatedSpace", "pdfLoopingActions"] { boundedCheck(name) }
+
+    group("pdf limits: long lists are refused before they fill the memory") {
+        // 六十 MB 的页树，把同一页列一千万次；和一千万个各不相同、都不存在的页。逐项读成一个列表就要一个多 GB。
+        for (name, kids) in [("the same page ten million times", Data(repeating: "5 0 R ", count: 10_000_000)), ("a long list of empty lists", Data(repeating: "[ ] ", count: 10_000_000))] {
+            var pdf = RawPDF()
+            let node = pdf.reservePages(1)[0]
+            pdf.set(node, Data("<< /Type /Pages /Count 1 /Kids [".utf8) + kids + Data("] >>".utf8))
+            let data = pdf.finish(), before = memory(), start = Date()
+            let (isRead, most) = watchingMemory { PDFObjectReader(data)?.pages() != nil }, seconds = Date().timeIntervalSince(start)
+            check(!isRead, "\(name): refused")
+            check(most - before < 250_000_000, "\(name): took \((most - before) / 1_000_000) MB")
+            check(seconds < 25, "\(name): took \(seconds) s")
+        }
+        // 字典也一样：几百万个键。
+        var pdf = RawPDF()
+        let page = pdf.reservePages(1)[0]
+        var keys = Data("<< /Type /Page /MediaBox [0 0 9 9] ".utf8)
+        for index in 0..<3_000_000 { keys += Data("/k\(index) 0 ".utf8) }
+        pdf.set(page, keys + Data(">>".utf8))
+        let data = pdf.finish(), before = memory(), (isRead, most) = watchingMemory { PDFObjectReader(data)?.pages() != nil }
+        check(!isRead && most - before < 500_000_000, "three million keys: took \((most - before) / 1_000_000) MB")
+    }
+
+    group("pdf limits: one stream shared by hundreds of marked pages is only paid for once") {
+        var pdf = RawPDF()
+        let pages = pdf.reservePages(600), shared = pdf.stream(Data(repeating: UInt8(ascii: " "), count: 1 << 20))
+        for page in pages { pdf.set(page, "<< /Type /Page /Parent \(pdf.pageTree) 0 R /MediaBox [0 0 99 99] /Contents \(shared) 0 R >>") }
+        guard let reader = PDFObjectReader(pdf.finish()), let found = reader.pages() else { return fail("test setup") }
+        checkEqual(found.count { PDFSyntax.Reference($0.dictionary["Contents"]).map(reader.isStream) == true }, 600, "every page's content is accepted")
+        check(!reader.isStream(found[0].reference), "a page is not a stream")
+        check(reader.dictionary(of: found[599].reference) != nil, "and there is budget left for the rest")
+    }
 
     group("pdf limits: thousands of large xref sections are given up on") {
         // 每一段登记一百万个空号，压缩后只有 1 KB 多；两百段加起来是两亿条。
@@ -125,6 +157,26 @@ func pdfRepeatedSpaceChecks() {
     check(PDFObjectReader(file.output) == nil, "refused")
 }
 
+/// 链接的动作后面接着一个没写种类、又指回自己的动作；还有两个互相指着的。都要很快停下，照样导得出来。
+/// 接成一列（/Next [ ]）又绕回来的不在这里：PDFKit 一读那一页的注释就会崩，打开时就轮不到导出了（2026-12-24 实测）。
+@MainActor
+func pdfLoopingActionsChecks() {
+    for (name, first, second) in [("pointing at itself", "/A << /S /URI /URI (https://example.com) /Next SELF >>", "<< /Next SELF >>"), ("two in a ring", "/A OTHER", "<< /Next SELF >>"),
+                                  ("one that does something, pointing back", "/A SELF", "<< /S /Named /N /NextPage /Next SELF >>")] {
+        var pdf = RawPDF()
+        let pages = pdf.reservePages(2), own = pdf.add(), other = pdf.add("<< /Next \(own) 0 R >>")
+        func filled(_ text: String) -> String { text.replacingOccurrences(of: "SELF", with: "\(own) 0 R").replacingOccurrences(of: "OTHER", with: "\(other) 0 R") }
+        pdf.set(own, name == "two in a ring" ? "<< /Next \(other) 0 R >>" : filled(second))
+        let link = pdf.add("<< /Type /Annot /Subtype /Link /Rect [10 10 60 30] /Border [0 0 0] \(filled(first)) >>")
+        pdf.page(pages[0], "/MediaBox [0 0 300 300]", content: "", annotations: [link])
+        pdf.page(pages[1], "/MediaBox [0 0 300 300]", content: "")
+        let source = pdf.finish()
+        for marks in [[], [textMarkup(0, "Ink", x: 20, y: 20, width: 60)]] {
+            do { checkEqual(try PDFSource.open(PDFExporter.export(source, markups: marks, pages: [0])).pageCount, 1, "\(name), \(marks.count) marked") } catch { fail("\(name): \(error)") }
+        }
+    }
+}
+
 /// 在后台线程上跑完，返回结果。
 @MainActor
 private func cancelledNever<T: Sendable>(_ job: @escaping @Sendable () -> T) -> T {
@@ -157,4 +209,13 @@ private func chainedStreams(_ count: Int) -> Data {
     }
     file.stream(places, number: 40_000, "/Root 1 0 R")
     return file.output
+}
+
+private extension Data {
+    /// 同一段字节重复很多遍。先攒一大块再接，快得多。
+    init(repeating text: String, count: Int) {
+        let block = Data(String(repeating: text, count: 1_000).utf8)
+        self.init(capacity: text.utf8.count * count)
+        for _ in 0..<(count / 1_000) { self += block }
+    }
 }

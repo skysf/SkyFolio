@@ -137,8 +137,9 @@ package enum PDFExportCheck {
             height = other?.height ?? max(1, Int(geometry.size.height * scale))
             guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
                                           space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
-            // 写明怎么缩小图片。不写就听图自己的，PDFKit 重写时会给每张图加上「要平滑」，颗粒多的照片缩小以后就和原来差很多。
-            context.interpolationQuality = .low
+            // 写明怎么缩小图片，和直接画标注时一样（PDFMarkupImage）。不写就听图自己的，PDFKit 重写时会给每张图加上「要平滑」。
+            // 要用 .high：它取一片的平均；.low 只挑几个点，一黑一白的细纹缩小以后全是乱跳的黑白点（2026-12-24 实测）。
+            context.interpolationQuality = .high
             context.setFillColor(gray: 1, alpha: 1)
             context.fill(CGRect(x: 0, y: 0, width: width, height: height))
             // 换成用户看到的坐标：左上角原点、y 向下。
@@ -161,6 +162,19 @@ package enum PDFExportCheck {
             pixels = Array(UnsafeRawBufferPointer(start: data, count: width * height))
         }
 
+        /// 两边以这个点为中心的 5 × 5 一片，平均差多少。细密的花纹缩小以后，一个一个点看可能全不一样，一片一片看是一样的；
+        /// 真的少了东西，平均也会变。
+        private func localDifference(_ mine: UnsafeBufferPointer<UInt8>, _ theirs: UnsafeBufferPointer<UInt8>, _ x: Int, _ y: Int) -> Int {
+            var difference = 0, count = 0
+            for row in max(0, y - 2)...min(height - 1, y + 2) {
+                for index in (row * width + max(0, x - 2))...(row * width + min(width - 1, x + 2)) {
+                    difference += Int(mine[index]) - Int(theirs[index])
+                    count += 1
+                }
+            }
+            return abs(difference) / count
+        }
+
         /// 分成 40 像素见方的小块，每一块单独看：整页一起算的话，满页的字里少一个小徽标看不出来。
         func keeps(_ other: Picture) -> Bool {
             guard width == other.width, height == other.height else { return false }
@@ -173,6 +187,7 @@ package enum PDFExportCheck {
                         ink += 255 - value
                         var least = abs(value - Int(theirs[y * width + x]))
                         guard least > 2 else { continue }
+                        least = min(least, localDifference(mine, theirs, x, y))
                         for row in max(0, y - 1)...min(height - 1, y + 1) {
                             for column in max(0, x - 1)...min(width - 1, x + 1) { least = min(least, abs(value - Int(theirs[row * width + column]))) }
                         }
@@ -215,7 +230,8 @@ package enum PDFExportCheck {
                             if one == two || (one > two ? one - two : two - one) <= 64 { continue }
                             // 小字直接画和存进 PDF 再画，边缘会差半个像素：旁边一个像素以内有相近的就算对上。
                             let x = index - y * width
-                            if !(-1...1).contains(where: { dy in (-1...1).contains { dx in close(index, x + dx, y + dy) } }) { different += 1 }
+                            let isNear = (-1...1).contains { dy in (-1...1).contains { dx in close(index, x + dx, y + dy) } }
+                            if !isNear, localDifference(mine, theirs, x, y) > 24 { different += 1 }
                         }
                     }
                 }

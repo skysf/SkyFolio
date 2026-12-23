@@ -72,8 +72,8 @@ struct PDFPageAppender {
         let marked = Dictionary(uniqueKeysWithValues: plans.map { plan in
             (plan.number, PDFAppendCheck.Marked(markups: markups[plan.number] ?? [], raised: Set(plan.raised.map(\.id)), covering: plan.covering))
         })
-        guard let result = try update.written(), try PDFAppendCheck.accepts(result, source: source, original: document, pages: pages, marked: marked) else { return nil }
-        return (result, !importer.hasUnfixableText)
+        guard let result = try update.written(), let isSearchable = try PDFAppendCheck.accepts(result, source: source, original: document, pages: pages, marked: marked) else { return nil }
+        return (result, isSearchable && !importer.hasUnfixableText)
     }
 
     /// 改写过的页面对象。原来的内容流一个不动，前后各接一小段：前面存一份图形状态，后面收好、还原，再画标注。
@@ -97,8 +97,8 @@ struct PDFPageAppender {
 
         var contents: [Data] = []
         if let value = page.dictionary["Contents"] {
-            if let resolved = reader.resolved(value), let items = PDFSyntax.items(resolved) { contents = items } else {
-                guard let reference = PDFSyntax.Reference(value), reader.stream(of: reference) != nil else { return nil }
+            if let items = reader.items(value) { contents = items } else {
+                guard let reference = PDFSyntax.Reference(value), reader.isStream(reference) else { return nil }
                 contents = [value]
             }
             guard contents.allSatisfy({ PDFSyntax.Reference($0) != nil }) else { return nil }
@@ -111,7 +111,7 @@ struct PDFPageAppender {
         if !notes.isEmpty {
             var annotations: [Data] = []
             if let value = page.dictionary["Annots"] {
-                guard let items = PDFSyntax.items(reader.resolved(value)) else { return nil }
+                guard let items = reader.items(value) else { return nil }
                 annotations = items
             }
             dictionary["Annots"] = PDFSyntax.list(annotations + notes)
@@ -136,7 +136,7 @@ struct PDFPageAppender {
     /// 只换外观。新外观由 PDFKit 在一张白纸上画出来，搬过来用。
     private func clear(_ fields: [PDFAnnotation], on number: Int, _ page: PDFObjectReader.Page, in update: inout PDFUpdate) throws -> Bool {
         let reader = update.reader
-        guard let items = PDFSyntax.items(reader.resolved(page.dictionary["Annots"])), let copy = PDFDocument(data: source)?.page(at: number) else { return false }
+        guard let items = reader.items(page.dictionary["Annots"]), let copy = PDFDocument(data: source)?.page(at: number) else { return false }
         let places = fields.compactMap { field in pages[number].annotations.firstIndex { $0 === field } }, copies = copy.annotations
         guard places.count == fields.count, places.allSatisfy(copies.indices.contains) else { return false }
         let blank = PDFPage(), paper = PDFDocument()
@@ -149,7 +149,7 @@ struct PDFPageAppender {
             blank.addAnnotation(field)
         }
         guard let drawn = paper.dataRepresentation().flatMap({ PDFObjectReader($0, trusted: true) }), let sheet = drawn.pages()?.first,
-              let looks = PDFSyntax.items(drawn.resolved(sheet.value("Annots"))),
+              let looks = drawn.items(sheet.value("Annots")),
               looks.count == fields.count else { return false }
         var importer = PDFObjectImporter(drawn, pages: [sheet]), changed: Set<PDFSyntax.Reference> = []
         for (field, look) in zip(fields, looks) {

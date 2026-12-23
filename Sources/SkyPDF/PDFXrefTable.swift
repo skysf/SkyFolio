@@ -2,7 +2,7 @@ import Foundation
 
 /// 一份 PDF 的全部 xref，从最后一段顺着 Prev 往回合成一张。新的盖旧的。
 struct PDFXrefTable {
-    enum Entry {
+    enum Entry: Equatable {
         case free
         case offset(Int, generation: Int)
         case packed(stream: Int, index: Int)
@@ -14,6 +14,11 @@ struct PDFXrefTable {
 
     /// 下标是对象号，nil 是哪一段都没提到。
     private(set) var entries: [Entry?] = []
+    /// 每一条是从第几段读来的，下标和上面一样。
+    private var sections: [UInt16] = []
+    private var section: UInt16 = 0
+    /// 正在读的是补充的那一段，和它同一版的表里已经有了不一样的登记。
+    private var isExtra = false, isContradicted = false
     private(set) var trailer = PDFSyntax.Dictionary()
     private(set) var style = PDFObjectReader.Style.table
     private let data: Data
@@ -31,6 +36,7 @@ struct PDFXrefTable {
             var scanner = PDFSyntax.Scanner(data, at: position, budget: budget)
             let isTable = scanner.take("xref")
             var freed: [Int] = []
+            section = UInt16(seen.count)
             guard let section = isTable ? readTable(&scanner, &freed) : readStream(at: position) else { return nil }
             if seen.count == 1 {
                 trailer = section
@@ -40,7 +46,12 @@ struct PDFXrefTable {
             // 要等看过那一段才算数。几版都指着同一段的，读一次就够。
             if isTable, let extra = section["XRefStm"] {
                 guard let position = PDFSyntax.integer(extra), position > 0, position < data.count else { return nil }
-                if extras.insert(position).inserted { guard readStream(at: position) != nil else { return nil } }
+                if extras.insert(position).inserted {
+                    isExtra = true
+                    // 表里说在用、补充的也说在用，指的却不是同一个：规范听表的，不照规范来的阅读器会取另一个，改哪个都可能改错。
+                    guard readStream(at: position) != nil, !isContradicted else { return nil }
+                    isExtra = false
+                }
             }
             for number in freed { record(number, .free) }
             guard let previous = section["Prev"] else { break }
@@ -51,8 +62,16 @@ struct PDFXrefTable {
 
     /// 号码第一次出现才记：从新往旧读，先读到的就是最新的。
     private mutating func record(_ number: Int, _ entry: Entry) {
-        if number >= entries.count { entries += Array(repeating: nil, count: number + 1 - entries.count) }
-        if entries[number] == nil { entries[number] = entry }
+        if number >= entries.count {
+            sections += Array(repeating: 0, count: number + 1 - entries.count)
+            entries += Array(repeating: nil, count: number + 1 - entries.count)
+        }
+        guard let known = entries[number] else {
+            entries[number] = entry
+            sections[number] = section
+            return
+        }
+        if isExtra, sections[number] == section, entry != .free, known != entry { isContradicted = true }
     }
 
     /// freed 是表里写着空的那些号码。
@@ -95,11 +114,11 @@ struct PDFXrefTable {
               let (dictionary, raw) = PDFObjectReader.stream(&scanner, in: data, budget: budget, length: { PDFSyntax.integer($0) }),
               PDFSyntax.name(dictionary["Type"]) == "XRef",
               let content = PDFStreamDecoder.decode(raw, dictionary, budget: budget, resolve: { PDFSyntax.Reference($0) == nil ? $0 : nil }),
-              let widths = PDFSyntax.items(dictionary["W"])?.compactMap({ PDFSyntax.integer($0) }), widths.count == 3, widths.allSatisfy({ $0 <= 8 }),
+              let widths = PDFSyntax.items(dictionary["W"], budget: budget)?.compactMap({ PDFSyntax.integer($0) }), widths.count == 3, widths.allSatisfy({ $0 <= 8 }),
               let size = PDFSyntax.integer(dictionary["Size"]), size <= Self.maximumObjects else { return nil }
         let ranges: [Int]
         if let index = dictionary["Index"] {
-            guard let numbers = PDFSyntax.items(index)?.compactMap({ PDFSyntax.integer($0) }), numbers.count % 2 == 0 else { return nil }
+            guard let numbers = PDFSyntax.items(index, budget: budget)?.compactMap({ PDFSyntax.integer($0) }), numbers.count % 2 == 0 else { return nil }
             ranges = numbers
         } else { ranges = [0, size] }
         let bytes = [UInt8](content), width = widths.reduce(0, +)

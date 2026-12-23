@@ -30,6 +30,7 @@ func boundedCheckCase(_ name: String) {
     case "pdfRepeatedSections": pdfRepeatedSectionsChecks()
     case "pdfRepeatedPages": pdfRepeatedPagesChecks()
     case "pdfRepeatedSpace": pdfRepeatedSpaceChecks()
+    case "pdfLoopingActions": pdfLoopingActionsChecks()
     default: fail("unknown bounded check \(name)")
     }
 }

@@ -29,9 +29,10 @@ package final class PDFObjectReader {
     private var unpackedSize = 0
     /// 正在解的对象流，一层套一层：解这一个要用到的长度，可能压在另一个里。
     private var unpacking: Set<Int> = []
+    private var checkedStreams: [PDFSyntax.Reference: Bool] = [:]
     /// 规范不许对象流的长度放在对象流里，正常文件一层都没有。不设限的话，几千层能把线程的栈用光。
     private static let maximumNesting = 8
-    /// 正常的文件几千页就算很厚了。
+    /// 页树上最多多少个对象。正常的文件几千页就算很厚了。
     private static let maximumPages = 100_000
 
     /// 一个对象流解开以后的内容，和里面第几个是几号对象、占哪一段。
@@ -83,7 +84,7 @@ package final class PDFObjectReader {
         while let reference = pending.popLast() {
             if numbers.contains(reference.number) { return true }
             guard let value = value(of: reference) else { continue }
-            guard let next = PDFSyntax.references(in: value) else { return true }
+            guard let next = PDFSyntax.references(in: value, budget: budget) else { return true }
             for reference in next where seen.insert(reference.number).inserted { pending.append(reference) }
         }
         // 没走完的不能说没用到。
@@ -139,9 +140,12 @@ package final class PDFObjectReader {
 
     package func dictionary(_ value: Data?) -> PDFSyntax.Dictionary? {
         guard let value = resolved(value) else { return nil }
-        var scanner = PDFSyntax.Scanner(value)
+        var scanner = PDFSyntax.Scanner(value, at: 0, budget: budget)
         return scanner.dictionary()
     }
+
+    /// 列表里的各项；是引用就先取出它指的那个列表。
+    func items(_ value: Data?) -> [Data]? { PDFSyntax.items(resolved(value), budget: budget) }
 
     package func dictionary(of reference: PDFSyntax.Reference) -> PDFSyntax.Dictionary? { dictionary(value(of: reference)) }
 
@@ -150,6 +154,14 @@ package final class PDFObjectReader {
         guard entries.indices.contains(reference.number), case .offset(let offset, let generation) = entries[reference.number],
               generation == reference.generation, var scanner = Self.body(reference.number, generation, at: offset, in: data, budget) else { return nil }
         return Self.stream(&scanner, in: data, budget: budget) { PDFSyntax.integer(self.resolved($0)) }
+    }
+
+    /// 是不是一个完整的数据流。问过的记下来：几百页可以共用同一段内容，每一页都重新读一遍的话，小文件也会把力气用完。
+    package func isStream(_ reference: PDFSyntax.Reference) -> Bool {
+        if let known = checkedStreams[reference] { return known }
+        let isStream = stream(of: reference) != nil
+        checkedStreams[reference] = isStream
+        return isStream
     }
 
     package func decoded(_ reference: PDFSyntax.Reference) -> Data? {
@@ -212,22 +224,23 @@ package final class PDFObjectReader {
     /// 按先后排好的所有页。页树有一处读不通，或者同一个对象出现两次（改一页另一页跟着变，也可能是绕回了自己），就返回 nil。
     package func pages() -> [Page]? {
         guard let catalog = dictionary(of: root), let top = PDFSyntax.Reference(catalog["Pages"]) else { return nil }
-        var pages: [Page] = [], pending: [(reference: PDFSyntax.Reference, inherited: [String: Data])] = [(top, [:])], seen: Set<Int> = []
+        var pages: [Page] = [], pending: [(reference: PDFSyntax.Reference, inherited: [String: Data])] = [(top, [:])], listed = [top.number] as Set
         while let (reference, inherited) = pending.popLast() {
-            // 重复的一遇到就停，不要攒完再查：几十 KB 的文件能把一大页列上几万次。
-            guard seen.insert(reference.number).inserted, pages.count < Self.maximumPages, let node = dictionary(of: reference) else { return nil }
+            guard let node = dictionary(of: reference) else { return nil }
             guard node["Kids"] != nil else {
                 guard PDFSyntax.name(resolved(node["Type"])) != "Pages" else { return nil }
                 pages.append(Page(reference: reference, dictionary: node, inherited: inherited))
                 continue
             }
-            guard let kids = PDFSyntax.items(resolved(node["Kids"])) else { return nil }
-            var passed = inherited
+            guard let kids = items(node["Kids"]) else { return nil }
+            var passed = inherited, own: [PDFSyntax.Reference] = []
             for key in ["Resources", "MediaBox", "CropBox", "Rotate"] { if let value = node[key] { passed[key] = value } }
-            for kid in kids.reversed() {
-                guard let reference = PDFSyntax.Reference(kid) else { return nil }
-                pending.append((reference, passed))
+            for kid in kids {
+                // 重复的一列出来就停，不要攒完再查：几十 KB 的文件能把一大页列上几万次。
+                guard let reference = PDFSyntax.Reference(kid), listed.insert(reference.number).inserted, listed.count <= Self.maximumPages else { return nil }
+                own.append(reference)
             }
+            for reference in own.reversed() { pending.append((reference, passed)) }
         }
         return pages
     }

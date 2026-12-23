@@ -67,6 +67,47 @@ func pdfFallbackChecks() {
         }
     }
 
+    group("pdf rewrite: a scan shown in pieces is still reported when the page left out shows another piece") {
+        var scan = Data()
+        for _ in 0..<60 { for shade in stride(from: 5, through: 245, by: 4) { scan.append(UInt8(shade)) } }
+        /// 每一页从这张 600 点宽的图上露出哪几段：把图挪到那里去画，别的部分都在页面外面。
+        func sample(_ pages: [[(from: Double, width: Double)]]) -> Data {
+            var pdf = RawPDF()
+            let numbers = pdf.reservePages(pages.count), image = pdf.stream(scan, "/Type /XObject /Subtype /Image /Width 61 /Height 60 /ColorSpace /DeviceGray /BitsPerComponent 8")
+            for (number, pieces) in zip(numbers, pages) {
+                // 露在页面左边的要露出图的右头，露在右边的露出左头；中间那段就把整个页面当窗口。
+                let draws = pieces.map { piece in "q 600 0 0 300 \(piece.from == 0 ? 300 - piece.width : -piece.from) 0 cm /P Do Q" }.joined(separator: " ")
+                pdf.page(number, "/MediaBox [0 0 300 300]", content: draws, resources: "/XObject << /P \(image) 0 R >>")
+            }
+            return pdf.finish()
+        }
+        let ends = [(from: 0.0, width: 50.0), (from: 550.0, width: 50.0)], middle = [(from: 150.0, width: 300.0)], leftHalf = [(from: 0.0, width: 300.0)], rightHalf = [(from: 300.0, width: 300.0)]
+        let cases: [(String, [[(from: Double, width: Double)]], [Int], [PDFExportLoss])] = [
+            ("both ends kept, the middle left out", [ends, middle], [0], [.leftOutContent]), ("the middle kept, both ends left out", [middle, ends], [0], [.leftOutContent]),
+            ("two halves kept, the middle left out", [leftHalf, rightHalf, middle], [0, 1], []), ("the same ends", [ends, ends], [0], []), ("one half kept, one end left out", [leftHalf, [(from: 0.0, width: 50.0)]], [0], [])
+        ]
+        for (name, pages, kept, expected) in cases { checkEqual(try PDFExporter.losses(exporting: sample(pages), markups: [], pages: kept), expected, name) }
+    }
+
+    group("pdf rewrite: text added to a page without text of its own is searchable, or the user is told") {
+        // 扫描页没有文字层，原来的字一个没少，也说明不了加上去的字搜不搜得到。
+        var pdf = RawPDF()
+        let pages = pdf.reservePages(2), scan = pdf.stream(Data((0..<3_600).map { UInt8(180 + $0 % 60) }), "/Type /XObject /Subtype /Image /Width 60 /Height 60 /ColorSpace /DeviceGray /BitsPerComponent 8")
+        for page in pages { pdf.page(page, "/MediaBox [0 0 400 400]", content: "q 400 0 0 400 0 0 cm /P Do Q", resources: "/XObject << /P \(scan) 0 R >>") }
+        let source = pdf.finish(), odd = Data("junk\n".utf8) + source
+        for (name, words) in [("English", ["Approved", "harbor"]), ("Chinese", ["港口", "已确认", "入口：东门"]), ("Thai", ["ท่าเรือ", "อนุมัติ", "น้ำขึ้น"]), ("Hindi", ["बंदरगाह", "स्वीकृत"]), ("Korean", ["항구", "승인"]), ("Arabic", ["ميناء", "موافق"])] {
+            let mark = textMarkup(0, words.joined(separator: " "), x: 40, y: 80, width: 320, size: 24)
+            for (route, file, chosen) in [("one page", source, [0]), ("a damaged file", odd, nil)] as [(String, Data, [Int]?)] {
+                let losses = try PDFExporter.losses(exporting: file, markups: [mark], pages: chosen), result = try PDFExporter.export(file, markups: [mark], pages: chosen)
+                check(!result.starts(with: file), "\(name), \(route): written again")
+                let exported = try PDFSource.open(result), isFound = words.allSatisfy { !exported.findString($0, withOptions: []).isEmpty }
+                check(losses == [.text] || (isFound && losses == []), "\(name), \(route): found \(isFound), the user is told \(losses)")
+                // 有的文字换一台机器就换一种字体，搜不搜得准不好说；英文总是准的。
+                if name == "English" { checkEqual(losses, [], "\(name), \(route)") }
+            }
+        }
+    }
+
     group("pdf rewrite: pages without markup are compared with the original, faint scans included") {
         // 没找到 PDFKit 真会写坏的文件，所以直接试核对的眼力：同一页，换掉或拿掉一样东西。
         func page(_ picture: String, text: Bool = false, box: String = "/MediaBox [0 0 400 600]") throws -> PDFDocument {

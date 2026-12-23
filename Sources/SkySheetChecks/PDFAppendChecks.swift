@@ -256,7 +256,7 @@ private func radicalMaps(_ pdf: Data) -> Int {
 }
 
 /// 跑的过程里最多占了多少内存。每 2 毫秒看一次：只比前后的话，中间占过又还掉的看不见。
-private func watchingMemory<T>(_ body: () throws -> T) rethrows -> (T, Int) {
+func watchingMemory<T>(_ body: () throws -> T) rethrows -> (T, Int) {
     let watcher = MemoryWatcher()
     watcher.start()
     defer { watcher.stop() }
@@ -279,7 +279,7 @@ private final class MemoryWatcher: @unchecked Sendable {
 }
 
 /// 进程现在占多少内存，字节。
-private func memory() -> Int {
+func memory() -> Int {
     var info = task_vm_info_data_t(), count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
     let status = withUnsafeMutablePointer(to: &info) { pointer in
         pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }

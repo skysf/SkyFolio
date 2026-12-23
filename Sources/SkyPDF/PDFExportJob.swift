@@ -220,15 +220,18 @@ struct PDFExportJob {
         return (data, losses)
     }
 
-    /// 导出的每一页，原来的字都还搜得到，也没有多出部首来。
+    /// 导出的每一页，原来的字都还搜得到，加上去的也搜得到，也没有多出部首来。扫描的页原来没有字，加上去的更要看。
     private func keepsText(_ data: Data, texts: [String], fixed: Bool) throws -> Bool {
         guard let exported = try? PDFSource.open(data) else { return false }
-        for (index, text) in texts.enumerated() where !text.isEmpty {
+        for (index, text) in texts.enumerated() {
             try Task.checkCancellation()
+            let added = markups[map.kept[index]] ?? []
+            guard !text.isEmpty || !added.isEmpty else { continue }
             let isWhole = autoreleasepool { () -> Bool in
-                let after = exported.page(at: index)?.string ?? "", before = PDFTextLayer.counts(text), total = before.values.reduce(0, +)
-                if fixed, after.unicodeScalars.contains(where: { 0x2E80...0x2FDF ~= $0.value }) { return false }
-                return total == 0 || PDFTextLayer.missing(before, in: PDFTextLayer.counts(after)) <= max(2, total / 100)
+                let string = exported.page(at: index)?.string ?? "", after = PDFTextLayer.counts(string), before = PDFTextLayer.counts(text), total = before.values.reduce(0, +)
+                if fixed, string.unicodeScalars.contains(where: { 0x2E80...0x2FDF ~= $0.value }) { return false }
+                guard total == 0 || PDFTextLayer.missing(before, in: after) <= max(2, total / 100) else { return false }
+                return PDFTextLayer.isSearchable(added, in: string, before: text, size: PDFPageGeometry(map.originals[map.kept[index]]).size)
             }
             guard isWhole else { return false }
         }

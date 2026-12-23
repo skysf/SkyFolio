@@ -4,7 +4,7 @@ import Foundation
 /// /Span << /ActualText (口) >> BDC … EMC。注明的是对的，可是中间夹着坐标变换，Poppler 一类的阅读器会把这些字的位置算错，
 /// 「口门」拆到两行，就搜不到了（2026-12-24 实测）。
 ///
-/// 所以把注明的字写进字体的对照表，再去掉这些标记。同一个字形注明过两个不同的字，或者对照表改不了的，那几处照旧留着：
+/// 所以把注明的字写进字体的对照表，再去掉这些标记。同一个字形注明过两个不同的字、别处不注明也在用，或者对照表改不了的，那几处照旧留着：
 /// 去掉了标记、对照表又没补上，字看着还在，搜索和复制却全错了。
 package struct PDFActualText {
     package typealias Letters = [[UInt8]: String]
@@ -24,15 +24,18 @@ package struct PDFActualText {
 
     init(_ file: PDFObjectReader, pages: [PDFObjectReader.Page]) {
         self.file = file
+        var unmarked: [PDFSyntax.Reference: Set<[UInt8]>] = [:]
         for page in pages {
             guard let content = PDFSyntax.Reference(page.value("Contents")).flatMap(file.decoded) else { continue }
-            for span in spans(content, fonts(page)) ?? [] {
+            for span in spans(content, fonts(page), unmarked: &unmarked) ?? [] {
                 for (font, code, text) in pairs(span) ?? [] {
                     if let known = letters[font]?[code], known != text { ambiguous[font, default: []].insert(code) }
                     letters[font, default: [:]][code] = text
                 }
             }
         }
+        // 别处不加标记也在用的字形，对照表里本来就是对的：泰文的「น้ำ」要注明，里面那个「า」在「ท่า」里不用。照着注明的改，「ท่า」就错了。
+        for (font, codes) in unmarked { ambiguous[font, default: []].formUnion(codes.intersection((letters[font] ?? [:]).keys)) }
     }
 
     /// 要写进这个字体对照表的：字形号 → 字。
@@ -42,7 +45,8 @@ package struct PDFActualText {
 
     /// 去掉标记的内容流；没有可去的返回 nil。
     package func cleaned(_ page: PDFObjectReader.Page) -> Data? {
-        guard let content = PDFSyntax.Reference(page.value("Contents")).flatMap(file.decoded), let spans = spans(content, fonts(page)) else { return nil }
+        var unmarked: [PDFSyntax.Reference: Set<[UInt8]>] = [:]
+        guard let content = PDFSyntax.Reference(page.value("Contents")).flatMap(file.decoded), let spans = spans(content, fonts(page), unmarked: &unmarked) else { return nil }
         var output = Data(), copied = 0
         let removable = spans.filter { span in
             span.closing != nil && (pairs(span)?.allSatisfy { !unfixable.contains($0.font) && ambiguous[$0.font]?.contains($0.code) != true } ?? false)
@@ -68,8 +72,8 @@ package struct PDFActualText {
         return zip(codes, scalars).map { ($0.0, $0.1, $1) }
     }
 
-    /// 内容流里所有的标记，和各自画了哪些字形。读不通返回 nil。
-    private func spans(_ content: Data, _ fonts: [String: PDFSyntax.Reference]) -> [Span]? {
+    /// 内容流里所有的标记，和各自画了哪些字形；没有标记的字形记在 unmarked 里。读不通返回 nil。
+    private func spans(_ content: Data, _ fonts: [String: PDFSyntax.Reference], unmarked: inout [PDFSyntax.Reference: Set<[UInt8]>]) -> [Span]? {
         var scanner = PDFSyntax.Scanner(content), spans: [Span] = [], open: [Int?] = [], font: PDFSyntax.Reference?
         var names: [String] = [], strings: [[UInt8]] = []
         while !scanner.isAtEnd {
@@ -95,10 +99,10 @@ package struct PDFActualText {
             switch String(data: word, encoding: .isoLatin1) ?? "" {
             case "Tf": font = names.last.flatMap { fonts[$0] }
             case "Tj", "TJ", "'", "\"":
-                if let index = open.last ?? nil, let font {
+                if let font {
                     let width = PDFSyntax.name(file.dictionary(of: font)?["Subtype"]) == "Type0" ? 2 : 1
                     let codes = strings.flatMap { bytes in stride(from: 0, to: bytes.count - bytes.count % width, by: width).map { Array(bytes[$0..<($0 + width)]) } }
-                    spans[index].shows.append((font, codes))
+                    if let index = open.last ?? nil { spans[index].shows.append((font, codes)) } else { unmarked[font, default: []].formUnion(codes) }
                 }
             case "BDC", "BMC": open.append(nil)
             case "EMC": if let index = open.popLast() ?? nil { spans[index].closing = range }

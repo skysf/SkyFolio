@@ -63,12 +63,14 @@ package enum PDFSyntax {
     }
 
     /// 列表里的各项，字节原样。
-    package static func items(_ value: Data?) -> [Data]? {
+    package static func items(_ value: Data?) -> [Data]? { items(value, budget: nil) }
+
+    static func items(_ value: Data?, budget: PDFReadBudget?) -> [Data]? {
         guard let value else { return nil }
-        var scanner = Scanner(value), items: [Data] = []
+        var scanner = Scanner(value, at: 0, budget: budget), items: [Data] = []
         guard scanner.take("[") else { return nil }
         while !scanner.take("]") {
-            guard let item = scanner.value() else { return nil }
+            guard let item = scanner.value(), scanner.isAffordable(items.count) else { return nil }
             items.append(item)
         }
         return items
@@ -101,11 +103,15 @@ package enum PDFSyntax {
     }
 
     /// 一段值里提到的全部引用。读不通返回 nil。
-    package static func references(in value: Data) -> [Reference]? {
-        var scanner = Scanner(value), found: [Reference] = []
+    package static func references(in value: Data) -> [Reference]? { references(in: value, budget: nil) }
+
+    static func references(in value: Data, budget: PDFReadBudget?) -> [Reference]? {
+        var scanner = Scanner(value, at: 0, budget: budget), found: [Reference] = []
         while !scanner.isAtEnd {
             guard let (_, reference) = scanner.nextToken() else { return nil }
-            if let reference { found.append(reference) }
+            guard let reference else { continue }
+            guard scanner.isAffordable(found.count) else { return nil }
+            found.append(reference)
         }
         return found
     }
@@ -199,6 +205,10 @@ package enum PDFSyntax {
             return steps & 4_095 == 0 && Task.isCancelled
         }
 
+        /// 列表的第几项、字典的第几个键还读不读得起。几十 MB 就能写一千万项，每一项读进来都要占几十个字节；前几十项不算，
+        /// 正常文件里到处是短的。
+        func isAffordable(_ index: Int) -> Bool { index < 64 || budget?.spend(256) ?? true }
+
         /// 读过一个值，原样给出它的字节。
         package mutating func value() -> Data? {
             skipSpace()
@@ -213,7 +223,11 @@ package enum PDFSyntax {
             switch first {
             case UInt8(ascii: "["):
                 position += 1
-                while !take("]") { guard skip(depth: depth + 1) else { return false } }
+                var count = 0
+                while !take("]") {
+                    guard isAffordable(count), skip(depth: depth + 1) else { return false }
+                    count += 1
+                }
                 return true
             case UInt8(ascii: "<"):
                 guard position + 1 < data.count else { return false }
@@ -240,7 +254,7 @@ package enum PDFSyntax {
             var seen: Set<String> = []
             while !take(">>") {
                 // 同一个键写了两遍，以哪个为准各家不一样：当作读不懂。
-                guard let key = name(), seen.insert(key.text).inserted else { return false }
+                guard isAffordable(seen.count), let key = name(), seen.insert(key.text).inserted else { return false }
                 skipSpace()
                 let begin = position
                 guard skip(depth: depth + 1) else { return false }
