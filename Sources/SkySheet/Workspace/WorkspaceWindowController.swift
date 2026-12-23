@@ -126,6 +126,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSM
     static let shared = WorkspaceWindowController()
 
     /// 后台 UI 自检和截图/测速模式不启动交互窗口，继续沿用各自独立文档窗口路径。
+    /// 这时一个窗口都不许放上屏幕：作者正在用这台 Mac。凡是要把窗口摆出来的地方都先问它。
     static var usesUnifiedWindow: Bool { NSApp.activationPolicy() != .prohibited }
 
     /// 真窗口建出来过没有。它的 init 读写窗口位置（UserDefaults 的 SkyFolioWorkspace），整窗截图用自己的离屏窗口，
@@ -306,7 +307,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSM
         if !alreadyVisible, !rootController.hasActiveCellDraft {
             selectTab(key, commitPendingEdits: false)
         }
-        window?.orderFrontRegardless()
+        presentWindow(activating: false)
         return true
     }
 

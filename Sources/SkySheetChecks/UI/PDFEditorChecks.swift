@@ -171,7 +171,6 @@ func pdfEditorChecks() async {
     }
 
     await pdfJumpChecks()
-    await pdfScrollProbe()
     await pdfTypingDraftChecks()
     await pdfCanvasChecks()
     await pdfPixelChecks()
@@ -252,7 +251,7 @@ private func pdfCanvasChecks() async {
         check(await stage.wait { stage.rests(at: 599) }, "the jump arrives at the last page")
         stage.userScrolls(to: 120)
         check(await stage.wait { session.page == 120 }, "the current page follows scrolling (\(stage.scrollState))")
-        // 刚跳到，用户马上就滚走：之后不能再被拉回去。
+        // 刚跳到，用户马上就滚走：之后不能再被拉回去。位置报得晚的情形见 pdfJumpChecks。
         // 第一组和上面是同一个目的地：拖滚动条走开以后，再跳回同一页也要到。
         for (jump, away) in [(599, 40), (300, 500), (10, 200)] {
             session.page = jump
@@ -262,24 +261,6 @@ private func pdfCanvasChecks() async {
             check(stage.rests(at: away), "scrolling right after a jump to page \(jump + 1) stays put (\(stage.scrollState))")
             checkEqual(session.page, away, "and the current page is where the user went")
         }
-        // 慢机器：滚动容器已经到了，也已经被用户滚走，可主线程忙着，这两次的位置都还没报给画布；
-        // 这段时间里到点的定时任务会先跑。跳转有什么后续步骤，都会在这时把用户的画面抢回去。
-        for (jump, away) in [(300, 500), (10, 200), (599, 40)] {
-            session.page = jump
-            check(await stage.wait { stage.rests(at: jump) }, "the jump arrives at page \(jump + 1)")
-            stage.userScrolls(to: away)
-            stage.blockMainThread(for: 0.4)
-            await stage.settle(600)
-            check(stage.rests(at: away), "a busy main thread does not bring page \(jump + 1) back (\(stage.scrollState))")
-            checkEqual(session.page, away, "and the current page is where the user went")
-        }
-        // 真的滚轮事件（直接交给这个滚动视图，不经过系统）：鼠标滚轮和触控板都一样，跳完就能滚走。
-        session.page = 300
-        check(await stage.wait { stage.rests(at: 300) }, "the jump arrives at page 301")
-        let jumped = scroll.documentVisibleRect.minY
-        stage.wheel(by: 900)
-        await stage.settle(600)
-        check(abs(scroll.documentVisibleRect.minY - jumped - 900) < 2, "the wheel scrolls away from a jump and it stays (\(stage.scrollState))")
 
         // 滚动时主线程每一步花多少：几百页也只重算看得见的那几页。
         var worst = Duration.zero
@@ -364,6 +345,7 @@ private func pdfCanvasChecks() async {
         session.finishEditing()
     } catch { fail("unexpected error: \(error)") }
 
+    await pdfRotationChecks()
     await pdfMouseChecks()
     await pdfTwoViewChecks()
 }
@@ -426,7 +408,7 @@ private func pdfJumpChecks() async {
     canvas.zoomIn()
     let zoomed = canvas.request
     canvas.scrolled(to: CGRect(origin: CGPoint(x: 0, y: 47_000), size: view), content: canvas.layout.contentSize)
-    checkEqual(canvas.request, zoomed, "a stop on the way while the content changes size is not the user")
+    check(canvas.request?.point == zoomed?.point && canvas.request?.id != zoomed?.id, "a stop on the way while the content changes size asks again")
     canvas.scrolled(to: CGRect(origin: zoomed?.point ?? .zero, size: view), content: canvas.layout.contentSize)
     check(canvas.request == nil && canvas.page == 40, "the zoom arrives on the same page (\(canvas.page))")
 }

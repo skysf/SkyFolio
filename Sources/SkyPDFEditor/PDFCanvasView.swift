@@ -24,13 +24,21 @@ struct PDFCanvasView: View {
                         .offset(x: frame.minX, y: frame.minY)
                 }
             }
+            #if os(macOS)
+            .background(PDFFloatingScrollBars())
+            #endif
         }
         .scrollPosition($position)
         .onChange(of: canvas.request, initial: true) { _, request in
             // 到了就松手，不留着目标（见 PDFCanvasModel.request）。
-            if let request { position.scrollTo(point: request.point) } else { position = ScrollPosition() }
+            if let request {
+                // 和上次一模一样的目标，滚动容器当作没变，不会再滚：差开百分之一个点，看不出来，但算新的一次。
+                var point = request.point
+                if position.point == point { point.y += point.y >= 0.01 ? -0.01 : 0.01 }
+                position.scrollTo(point: point)
+            } else { position = ScrollPosition() }
         }
-        .onScrollGeometryChange(for: Report.self) { Report(visible: $0.visibleRect, content: $0.contentSize) } action: { _, report in
+        .onScrollGeometryChange(for: Report.self) { Report($0) } action: { _, report in
             canvas.scrolled(to: report.visible, content: report.content)
         }
         .onScrollPhaseChange { _, phase in
@@ -43,7 +51,17 @@ struct PDFCanvasView: View {
         .onChange(of: displayScale) { canvas.displayScale = displayScale }
     }
 
-    private struct Report: Equatable { let visible: CGRect, content: CGSize }
+    private struct Report: Equatable {
+        let visible: CGRect, content: CGSize
+
+        init(_ geometry: ScrollGeometry) {
+            // visibleRect 连伸进安全区（底部横条）的那一截也算在里面，那里看不见。
+            let rect = geometry.visibleRect, insets = geometry.contentInsets
+            visible = CGRect(x: rect.minX + insets.leading, y: rect.minY + insets.top,
+                             width: rect.width - insets.leading - insets.trailing, height: rect.height - insets.top - insets.bottom)
+            content = geometry.contentSize
+        }
+    }
 
     private var magnify: some Gesture {
         MagnifyGesture()
@@ -121,3 +139,30 @@ private struct PDFTileView: View {
         .task { if renderer.cached(tile) == nil { image = await renderer.image(tile) } }
     }
 }
+
+#if os(macOS)
+/// 让画布的滚动条浮在内容上面，不占地方，就算系统里选了「始终显示」或者插着鼠标。
+/// 会占地方的那种，SwiftUI 不知道它占了（2026-12-24 在 macOS 15 和 26 上量过）：报来的大小把它也算进去，跳转到不了最边上那一条，
+/// 刚好放得下的页面还会被挪偏、多出一条横的滚动条。这些都发生在 SwiftUI 里面，外面补不回来。
+private struct PDFFloatingScrollBars: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Finder() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class Finder: NSView {
+        private var watch: NSKeyValueObservation?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            watch = nil
+            guard let scroll = enclosingScrollView else { return }
+            scroll.scrollerStyle = .overlay
+            // 插上、拔掉鼠标时，系统会把每个滚动视图都改一遍。
+            watch = scroll.observe(\.scrollerStyle) { scroll, _ in
+                MainActor.assumeIsolated { if scroll.scrollerStyle != .overlay { scroll.scrollerStyle = .overlay } }
+            }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+#endif

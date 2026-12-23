@@ -148,7 +148,7 @@ enum AIWorkbookTools {
     static func bringForward(_ document: NSDocument) -> Bool {
         let workspace = WorkspaceWindowController.shared
         guard workspace.focusTab(for: document) else {
-            document.windowControllers.first?.window?.orderFrontRegardless()
+            if WorkspaceWindowController.usesUnifiedWindow { document.windowControllers.first?.window?.orderFrontRegardless() }
             return true
         }
         let id = ObjectIdentifier(document), state = workspace.tabState
