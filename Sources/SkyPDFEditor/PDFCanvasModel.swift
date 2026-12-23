@@ -90,14 +90,6 @@ public final class PDFCanvasModel {
     @ObservationIgnored private var reported = CGRect.zero
     @ObservationIgnored private var reportedContent = CGSize.zero
     @ObservationIgnored private var resizing = false
-    /// 滚动容器报来的原样，滚动条还没去掉。
-    @ObservationIgnored private var container = CGRect.zero
-    /// 一直显示的滚动条有多宽；浮在内容上面的不占地方，是 0。插上鼠标时会从 0 变过来。
-    @ObservationIgnored var barWidth: CGFloat = 0 {
-        didSet { if barWidth != oldValue, container != .zero { scrolled(to: container, content: reportedContent) } }
-    }
-    /// 「适合宽度」是按多宽算的。
-    @ObservationIgnored private var fittedWidth: CGFloat = 0
     /// nil 是「适合宽度」：窗口变宽变窄，页面跟着变。
     public private(set) var manualZoom: CGFloat?
     /// 屏幕上看得见的那块画布。
@@ -135,9 +127,7 @@ public final class PDFCanvasModel {
     }
 
     /// 滚动容器报来新的位置、大小，或者内容的大小。
-    func scrolled(to frame: CGRect, content: CGSize) {
-        container = frame
-        let rect = uncovered(frame, content: content)
+    func scrolled(to rect: CGRect, content: CGSize) {
         guard rect.width > 1, rect.height > 1 else { return }
         let before = reported.origin, contentChanged = content != reportedContent
         reported = rect
@@ -184,17 +174,6 @@ public final class PDFCanvasModel {
         userTurnedPage?()
     }
 
-    /// 去掉一直显示的滚动条占的地方。SwiftUI 报来的大小连它们也算在里面（2026-12-24 在 macOS 15 和 26 上量过）：
-    /// 不去掉的话，页面按宽了的地方排，平白多出一条横的滚动条，正在改的字也会压在它底下。
-    private func uncovered(_ frame: CGRect, content: CGSize) -> CGRect {
-        guard barWidth > 0 else { return frame }
-        var right = content.height > frame.height + 0.5
-        let below = content.width > frame.width - (right ? barWidth : 0) + 0.5
-        // 横的那条占掉一截高度，原来刚好放得下的就放不下了。
-        if below, content.height > frame.height - barWidth + 0.5 { right = true }
-        return CGRect(x: frame.minX, y: frame.minY, width: frame.width - (right ? barWidth : 0), height: frame.height - (below ? barWidth : 0))
-    }
-
     /// 用户开始用手指、触控板或滚轮滚了：没到位的那次作废，不能再把画面拉回去。
     func userScrolls() {
         guard request != nil else { return }
@@ -235,10 +214,6 @@ public final class PDFCanvasModel {
     }
 
     private var fitZoom: CGFloat {
-        // 一直显示滚动条的 Mac 上，页面刚好占满高度时会绕圈：放大，冒出滚动条，变窄，缩小，滚动条没了，又放大。
-        // 只宽出一条滚动条的距离就不放大。
-        if manualZoom == nil, fittedWidth > 0, visible.width > fittedWidth, visible.width - fittedWidth <= 20 { return zoom }
-        fittedWidth = visible.width
         let widest = pageSizes.reduce(1) { max($0, $1.width) }
         // 宽屏上不把一张小票放大到满屏。
         return min(max((visible.width - PDFCanvasLayout.spacing * 2) / widest, Self.zooms.lowerBound), 1.5)
@@ -256,7 +231,6 @@ public final class PDFCanvasModel {
     /// 屏幕上 `unit`（0 到 1）那一点对着的内容不动，别的往两边放大缩小。
     func setZoom(_ next: CGFloat?, at unit: CGPoint) {
         manualZoom = next.map { min(max($0, Self.zooms.lowerBound), Self.zooms.upperBound) }
-        fittedWidth = 0
         guard visible != .zero else { return }
         apply(zoom: manualZoom ?? fitZoom, keeping: anchor(at: unit), at: unit)
     }

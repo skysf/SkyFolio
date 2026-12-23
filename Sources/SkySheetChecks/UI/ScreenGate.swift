@@ -6,7 +6,8 @@ private func swiftDemangle(_ name: UnsafePointer<CChar>?, _ length: UInt, _ outp
                            _ outputLength: UnsafeMutablePointer<UInt>?, _ flags: UInt32) -> UnsafeMutablePointer<CChar>?
 
 /// 自检的总闸：这个进程里谁想把窗口放上屏幕都放不上去，并记一条失败，写明哪一组、从哪里调的。
-/// 作者正在用这台 Mac；`.prohibited` 只管不进 Dock、不抢焦点，挡不住 orderFront（2026-12-24 发现 show 和 open_file 一直在这样做）。
+/// 作者正在用这台 Mac；`.prohibited` 只管不进 Dock、不抢焦点，挡不住 orderFront：
+/// 这样的进程摆出来的窗口，窗口服务器说真的在屏幕上（2026-12-24 在 CI 上试过；那时 show 和 open_file 一直在这样做）。
 /// sheet、NSAlert、保存面板不走 orderFront，所以连它们的入口和 AppKit 最后汇到的那个私有方法一起挡。
 /// 只在自检里换这些方法，正式的 App 里没有。
 @MainActor
@@ -83,25 +84,6 @@ enum ScreenGate {
     static var onScreen: [String] {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
         return list.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == getpid() }.map { "\($0[kCGWindowBounds as String] ?? "?")" }
-    }
-
-    /// 临时对照，只在 CI 的机器上：没有总闸时，.prohibited 的进程能不能把窗口真的放上屏幕。问清楚就删。
-    static func controlOnCI() {
-        guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] != nil else { return }
-        setvbuf(stdout, nil, _IOLBF, 0)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 120, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.orderFrontRegardless()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
-        print("control: ordered front without the gate, visible \(window.isVisible), on screen \(onScreen)")
-        window.orderOut(nil)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-        print("control: after ordering out, on screen \(onScreen)")
-        var count: UInt32 = 0
-        let list = class_copyMethodList(NSWindow.self, &count)
-        let names = UnsafeBufferPointer(start: list, count: Int(count)).map { NSStringFromSelector(method_getName($0)) }
-            .filter { $0.contains("rderWindow") || $0.contains("rderFront") }
-        print("control: \(names.sorted())")
     }
 
     /// 总闸自己要先过：每条路都真的走一遍，一个窗口也不许出来。

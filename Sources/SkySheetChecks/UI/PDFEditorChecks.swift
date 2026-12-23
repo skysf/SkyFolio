@@ -345,7 +345,7 @@ private func pdfCanvasChecks() async {
         session.finishEditing()
     } catch { fail("unexpected error: \(error)") }
 
-    await pdfCanvasSizeChecks()
+    await pdfRotationChecks()
     await pdfMouseChecks()
     await pdfTwoViewChecks()
 }

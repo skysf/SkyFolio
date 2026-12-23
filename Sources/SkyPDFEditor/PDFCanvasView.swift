@@ -24,6 +24,9 @@ struct PDFCanvasView: View {
                         .offset(x: frame.minX, y: frame.minY)
                 }
             }
+            #if os(macOS)
+            .background(PDFFloatingScrollBars())
+            #endif
         }
         .scrollPosition($position)
         .onChange(of: canvas.request, initial: true) { _, request in
@@ -45,20 +48,8 @@ struct PDFCanvasView: View {
         .background(FolioTheme.header.color)
         .accessibilityIdentifier("pdf-canvas")
         .onAppear { canvas.displayScale = displayScale }
-        #if os(macOS)
-        .onAppear { canvas.barWidth = Self.barWidth }
-        .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
-            canvas.barWidth = Self.barWidth
-        }
-        #endif
         .onChange(of: displayScale) { canvas.displayScale = displayScale }
     }
-
-    #if os(macOS)
-    private static var barWidth: CGFloat {
-        NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
-    }
-    #endif
 
     private struct Report: Equatable {
         let visible: CGRect, content: CGSize
@@ -148,3 +139,30 @@ private struct PDFTileView: View {
         .task { if renderer.cached(tile) == nil { image = await renderer.image(tile) } }
     }
 }
+
+#if os(macOS)
+/// 让画布的滚动条浮在内容上面，不占地方，就算系统里选了「始终显示」或者插着鼠标。
+/// 会占地方的那种，SwiftUI 不知道它占了（2026-12-24 在 macOS 15 和 26 上量过）：报来的大小把它也算进去，跳转到不了最边上那一条，
+/// 刚好放得下的页面还会被挪偏、多出一条横的滚动条。这些都发生在 SwiftUI 里面，外面补不回来。
+private struct PDFFloatingScrollBars: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Finder() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class Finder: NSView {
+        private var watch: NSKeyValueObservation?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            watch = nil
+            guard let scroll = enclosingScrollView else { return }
+            scroll.scrollerStyle = .overlay
+            // 插上、拔掉鼠标时，系统会把每个滚动视图都改一遍。
+            watch = scroll.observe(\.scrollerStyle) { scroll, _ in
+                MainActor.assumeIsolated { if scroll.scrollerStyle != .overlay { scroll.scrollerStyle = .overlay } }
+            }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+#endif

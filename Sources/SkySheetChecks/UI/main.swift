@@ -8,7 +8,6 @@ import SkyZip
 let application = NSApplication.shared
 application.setActivationPolicy(.prohibited)
 application.appearance = NSAppearance(named: .aqua)
-ScreenGate.controlOnCI() // 临时
 ScreenGate.install()
 // 和正式 App 一样在任何文档之前建好，让子类成为 shared（NSDocument 的 init 会先建出一个普通的）。ui-29 用它。
 _ = WorkbookDocumentController()
