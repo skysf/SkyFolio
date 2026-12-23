@@ -158,8 +158,7 @@ public struct PDFExportOptionsView: View {
                 .accessibilityIdentifier("pdf-export-cancel")
             Button(String(localized: "Export…")) { export(allPages ? nil : pages) }
                 .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .tint(FolioTheme.accent.color)
+                .modifier(PDFProminentButton())
                 .disabled(choice == .invalid || checking)
                 .accessibilityIdentifier("pdf-export-confirm")
         }

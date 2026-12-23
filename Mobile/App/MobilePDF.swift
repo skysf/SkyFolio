@@ -125,10 +125,11 @@ final class MobilePDF {
             defer { writing = nil; saving = false }
             while hasUnsavedMarkups {
                 let version = revision
-                let markups = session.markups, bytes = source, url = access.url
+                // 原文件变了、用户还没核对位置：草稿照旧记着原来那一版（传 nil），再打开还会提示。
+                let markups = session.draftMarkups, confirmed = sourceChanged ? nil : source, url = access.url
                 do {
                     try await Task.detached(priority: .userInitiated) {
-                        try Self.drafts.save(markups, for: url, source: bytes)
+                        try Self.drafts.save(markups, for: url, source: confirmed)
                     }.value
                     savedRevision = version
                     draftProblem = nil
@@ -153,6 +154,7 @@ final class MobilePDF {
 
     /// 用户核对过位置：草稿改记现在这版原文件，下次打开不再提示。
     func acceptChangedSource() {
+        session.confirmPositions()
         sourceChanged = false
         revision += 1
         save()
@@ -198,8 +200,8 @@ final class MobilePDF {
             guard generation == reloadGeneration else { return }
             changedWhileTyping = next != nil && session.isEditingText
             guard let next, !changedWhileTyping else { return }
-            // 撤销记录是照旧版 PDF 记的，换了原文件就从头记。
-            let replacement = PDFEditSession(document: next.document, markups: session.markups, undoManager: Self.makeUndoManager())
+            // 撤销记录是照旧版 PDF 记的，换了原文件就从头记。标注带着原来的页码和位置过去，用户核对以前不丢。
+            let replacement = PDFEditSession(document: next.document, markups: session.draftMarkups, undoManager: Self.makeUndoManager())
             replacement.page = min(session.page, replacement.pageSizes.count - 1)
             session.didChange = nil
             session.editingChanged = nil
@@ -221,10 +223,10 @@ final class MobilePDF {
     }
 
     /// 结果交给发起导出的那个窗口，不放在这里：同一份 PDF 可以开在两个窗口，各导各的。
-    func export(pages: [Int]?) async throws -> ExportedPDF {
-        let bytes = source, markups = session.markups, name = exportName
+    func export(_ request: PDFExportRequest, pages: [Int]?) async throws -> ExportedPDF {
+        let name = exportName
         return try await Task.detached(priority: .userInitiated) {
-            try ExportedPDF(PDFExporter.export(bytes, markups: markups, pages: pages), name: name)
+            try ExportedPDF(request.export(pages: pages), name: name)
         }.value
     }
 }
