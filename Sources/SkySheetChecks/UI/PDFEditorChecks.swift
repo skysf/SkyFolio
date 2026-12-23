@@ -130,6 +130,32 @@ func pdfEditorChecks() async {
         check(session.markups.isEmpty && !session.canUndo, "a session without an undo manager still edits")
     }
 
+    group("pdf: positions from an older version of the file") {
+        let far = PDFMarkupGeometry.fitted(PDFMarkup(page: 8, frame: CGRect(x: 380, y: 700, width: 120, height: 0),
+                                                     content: .text(PDFMarkupText(string: "chapter nine"))))
+        let near = PDFMarkup(page: 0, frame: CGRect(x: 20, y: 30, width: 60, height: 40), content: .image(try PDFSamples.image(width: 60, height: 40)))
+        let small = try PDFSamples.plain(pages: 2, size: CGSize(width: 300, height: 400))
+        let session = try PDFEditSession(bytes: small, markups: [far, near], undoManager: UndoManager())
+        var drafted: [PDFMarkup] = []
+        session.didChange = { drafted = $0 }
+        checkEqual(session.markups[0].page, 1, "shown on the last page")
+        checkEqual(session.draftMarkups, [far, near], "the draft keeps the original page and position")
+        session.addText()
+        session.finishEditing()
+        checkEqual(Array(drafted.prefix(2)), [far, near], "an ordinary edit does not rewrite them")
+        session.undo()
+        checkEqual(drafted, [far, near], "nor does undo")
+        let back = try PDFEditSession(bytes: try PDFSamples.plain(pages: 10), markups: drafted, undoManager: nil)
+        checkEqual(back.markups, [far, near], "with the original file back, everything is where it was")
+        session.move(far.id, by: CGSize(width: -30, height: -50))
+        checkEqual(session.draftMarkups[0], session.markups[0], "a markup the user moved stays where the user put it")
+        session.undo()
+        checkEqual(session.draftMarkups[0], far, "undoing that move brings the original back")
+        session.confirmPositions()
+        checkEqual(session.draftMarkups, session.markups, "after the user confirms, the shown positions are the real ones")
+    }
+
+    await pdfTypingDraftChecks()
     await pdfCanvasChecks()
     await pdfPixelChecks()
     await pdfPictures()
@@ -305,6 +331,54 @@ private func pdfCanvasChecks() async {
 
     await pdfMouseChecks()
     await pdfTwoViewChecks()
+}
+
+/// 打字途中崩溃也不丢字：隔一会儿把打到一半的字交出去存，但不算改动、不多出撤销步骤。
+@MainActor
+private func pdfTypingDraftChecks() async {
+    Checks.currentGroup = "pdf: text being typed reaches the draft"
+    do {
+        let session = try PDFEditSession(bytes: try PDFSamples.plain(pages: 1), undoManager: UndoManager())
+        session.addText()
+        var drafts: [[PDFMarkup]] = []
+        session.didChange = { drafts.append($0) }
+        func text(_ markups: [PDFMarkup]?) -> String? { if case .text(let text) = markups?.first?.content { text.string } else { nil } }
+        func wait(_ ready: () -> Bool) async -> Bool {
+            let end = ContinuousClock.now + .seconds(8)
+            while !ready(), ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(20)) }
+            return ready()
+        }
+        // 一直不停地打，也要存得进去，不是等停下来才存。
+        let began = ContinuousClock.now
+        var typed = ""
+        while drafts.isEmpty, began.duration(to: .now) < .seconds(8) {
+            typed += "a"
+            session.setEditingText(typed)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let first = began.duration(to: .now)
+        check(first < .seconds(4), "typing without a pause is drafted within a few seconds (\(first))")
+        check(text(drafts.last)?.hasPrefix("aaaaa") == true, "with the letters typed so far (\(text(drafts.last) ?? "nothing"))")
+        checkEqual(text(session.markups), "Text", "the markups themselves have not changed")
+        session.setEditingText("Text")
+        session.finishEditing()
+        checkEqual(text(drafts.last), "Text", "changing it back is drafted as well")
+        session.undo()
+        check(session.markups.isEmpty && !session.canUndo, "typing left no extra undo step")
+
+        session.redo()
+        session.beginEditing(session.markups[0].id)
+        drafts = []
+        session.setEditingText("")
+        check(await wait { !drafts.isEmpty }, "clearing the text is drafted too")
+        checkEqual(text(drafts.last), "Text", "but the box is not dropped before the user is done")
+        session.setEditingText("Final words")
+        session.finishEditing()
+        let count = drafts.count
+        checkEqual(text(drafts.last), "Final words")
+        try await Task.sleep(for: .milliseconds(2300))
+        checkEqual(drafts.count, count, "nothing is drafted after typing ended")
+    } catch { fail("unexpected error: \(error)") }
 }
 
 /// 同一份 PDF 开在两个窗口里（iPad 上会这样）：内容是同一份，怎么看各归各的，而且都能静下来。
