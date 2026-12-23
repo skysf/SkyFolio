@@ -24,8 +24,8 @@ public enum PDFExportError: Error, LocalizedError, Equatable {
     }
 }
 
-/// 把标注画进一份新 PDF。没加标注的页原样保留；加了标注的页重画页面内容，再把链接、表单、旋转和目录指向搬过去
-/// （做法和实测见 docs/plans/2026-12-23-pdf.md 第三节）。
+/// 把标注画进一份新 PDF。没加标注的页由 PDFKit 照搬；加了标注的页重画页面内容，再把链接、表单、旋转和目录指向搬过去
+/// （做法和实测见 docs/plans/2026-12-23-pdf.md 第三节）。放在后台调；外面的 Task 取消时抛 CancellationError。
 public enum PDFExporter {
     /// pages 是从 0 开始的页码，nil 表示全部；导出的页总是按原来的先后排。返回的是读回来核对过的 PDF 字节。
     /// 指到没导出的页的链接和目录项会去掉，不留点了没反应、或者跳错页的。

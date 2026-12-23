@@ -214,6 +214,41 @@ func pdfExportChecks() {
         }
     }
 
+    group("pdf: unusual links and form fields still export, whole or in part") {
+        var pdf = RawPDF()
+        let pages = pdf.reservePages(3)
+        let actions = [
+            "/A << /S /URI /URI (www.example.com/no scheme) >>", "/A << /S /URI /URI (mailto:pilot@example.com?subject=Tide \\(high\\)) >>",
+            "/A << /S /URI /URI (https://example.com/\\346\\270\\257?q=a%20b#c) >>", "/A << /S /URI /URI () >>", "/Dest (missing)", "/Dest /Gone", "",
+            "/A << /S /GoToR /F (other.pdf) /D [0 /Fit] >>", "/A << /S /Launch /F (tool) >>", "/A << /S /Named /N /NextPage >>",
+            "/A << /S /JavaScript /JS (app.beep\\(\\)) >>", "/Dest [\(pages[1]) 0 R /FitR 10 10 90 90]", "/Dest [\(pages[2]) 0 R /FitH null]", "/Dest [1 /Fit]"
+        ]
+        let linked = actions.enumerated().map { index, action in
+            pdf.add("<< /Type /Annot /Subtype /Link /Rect [10.25 \(10 + index * 12).5 60.75 \(20 + index * 12).005] /Border [0 0 0] \(action) >>")
+        }
+        let fields = [
+            "/FT /Ch /Ff 131072 /T (berth) /Opt [(North) (East)] /V (East)", "/FT /Ch /Ff 2097152 /T (days) /Opt [(Mon) (Tue) (Wed)] /V [(Mon) (Wed)]",
+            "/FT /Tx /Ff 4096 /T (notes) /V (First line\\nSecond line)", "/FT /Tx /T (<FEFF6E2F53E3>) /V <FEFF5F1582EA>", "/FT /Tx /Ff 16777216 /MaxLen 6 /T (code) /V (A1B2)",
+            "/FT /Btn /T (bare) /V /Yes /AS /Yes", "/FT /Btn /Ff 65536 /T (send) /MK << /CA (Send) >>", "/FT /Sig /T (sign)", "/FT /Tx /T (none)", "/FT /Tx /T (none) /V (twin)",
+            "/FT /Tx /Ff 4096 /T (lines) /V (One\\rTwo\\r\\nThree  )", "/FT /Btn /Ff 49152 /T (tide) /V /High /AS /High"
+        ].enumerated().map { index, field in
+            pdf.add("<< /Type /Annot /Subtype /Widget /F 4 /DA (/F1 10 Tf 0 g) /Rect [120 \(10 + index * 24) 260 \(30 + index * 24)] \(field) >>")
+        }
+        pdf.page(pages[0], "/MediaBox [0 0 300 300.125]", content: "", annotations: linked + fields)
+        pdf.page(pages[1], "/MediaBox [0 0 595.276 841.89]", content: "")
+        pdf.page(pages[2], "/MediaBox [0.5 0.5 595.75 842.35]", content: "")
+        let source = pdf.finish(catalog: "/AcroForm << /Fields [\(fields.map { "\($0) 0 R" }.joined(separator: " "))] /DR << \(pdf.fonts) >> /DA (/F1 0 Tf 0 g) >>")
+        for (name, marks, kept) in [("marked", [textMarkup(0, "Over a field", x: 110, y: 40)], nil), ("other page marked", [textMarkup(1, "Aside")], nil),
+                                    ("some pages", [textMarkup(0, "Over a field", x: 110, y: 40)], [0, 2])] as [(String, [PDFMarkup], [Int]?)] {
+            do {
+                let exported = try PDFSource.open(PDFExporter.export(source, markups: marks, pages: kept))
+                let widgets = exported.page(at: 0)?.annotations.filter { $0.type == "Widget" } ?? []
+                checkEqual(widgets.count, fields.count, "\(name): fields")
+                checkEqual(widgets.first { $0.fieldName == "berth" }?.widgetStringValue, "East", "\(name): choice")
+            } catch { fail("\(name): \(error)") }
+        }
+    }
+
     group("pdf: small and dense markup passes the export's own check") {
         var pdf = RawPDF()
         let pages = pdf.reservePages(1)

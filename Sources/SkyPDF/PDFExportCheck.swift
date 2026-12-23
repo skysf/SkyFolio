@@ -44,8 +44,9 @@ enum PDFExportCheck {
                     let destination = annotation.destination ?? (annotation.action as? PDFActionGoTo)?.destination
                     return Fact(label: "link \(annotation.url?.absoluteString ?? "") \(target(destination))", numbers: place + point(destination))
                 case "Widget":
-                    let value = annotation.widgetStringValue ?? ""
-                    return Fact(label: "field \(annotation.fieldName ?? "") \(value) \(annotation.buttonWidgetState.rawValue)", numbers: place)
+                    // 按钮看勾没勾，不看值：只能点的按钮本来没有值，PDFKit 写一遍就变成 Off，没有丢东西。
+                    let value = annotation.widgetFieldType == .button ? "\(annotation.buttonWidgetState.rawValue)" : annotation.widgetStringValue ?? ""
+                    return Fact(label: "field \(annotation.fieldName ?? "") \(value)", numbers: place)
                 default: return nil
                 }
             }
