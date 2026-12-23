@@ -116,19 +116,12 @@ PY
   # 先放一份和导出的默认名同名的文件，最后核对它没被盖掉。
   container="$(xcrun simctl get_app_container "$device" ai.skylu.skyfolio data)"
   cp Fixtures/Documents/HarborGuide.pdf "$container/Documents/HarborGuide (Annotated).pdf"
-  for appearance in light dark; do
-    xcrun simctl ui "$device" appearance "$appearance"
-    # 浅色跑整组；深色只再看一遍画面。TEST_RUNNER_ 开头的环境变量会去掉前缀交给测试进程。
-    suite=SkyFolioUITests/PDFUITests
-    if [[ $appearance == dark ]]; then suite+=/testRotationAndThumbnails; fi
-    if ! TEST_RUNNER_SKYFOLIO_APPEARANCE="$appearance" xcodebuild "${settings[@]}" -destination "id=$device" \
-      -parallel-testing-enabled NO -only-testing:"$suite" -retry-tests-on-failure -test-iterations 2 \
-      -collect-test-diagnostics never -resultBundlePath "$work/$family-pdf-$appearance.xcresult" \
-      test-without-building 2>&1 | tee -a "$tests"; then
-      failed=1
-    fi
-    xcrun xcresulttool export attachments --path "$work/$family-pdf-$appearance.xcresult" --output-path "$results/$family-pdf-$appearance"
-  done
+  if ! xcodebuild "${settings[@]}" -destination "id=$device" -parallel-testing-enabled NO \
+    -only-testing:SkyFolioUITests/PDFUITests -retry-tests-on-failure -test-iterations 2 \
+    -collect-test-diagnostics never -resultBundlePath "$work/$family-pdf.xcresult" test-without-building 2>&1 | tee -a "$tests"; then
+    failed=1
+  fi
+  xcrun xcresulttool export attachments --path "$work/$family-pdf.xcresult" --output-path "$results/$family-pdf"
   # 0：全过，重跑才过的标警告；3：只是模拟器「文件」交不出所选文件，记警告；其余都算失败。
   verdict=0
   python3 - "$family" "$status" "$tests" "$results/$family-files.log" <<'PY' || verdict=$?
@@ -180,8 +173,9 @@ PY
       intact=0
     fi
   done
-  if ! cmp Fixtures/Documents/HarborGuide.pdf "$container/Documents/HarborGuide (Annotated).pdf"; then
-    echo "::error title=$family export replaced an existing file::HarborGuide (Annotated).pdf"
+  if ! cmp Fixtures/Documents/HarborGuide.pdf "$container/Documents/HarborGuide (Annotated).pdf" \
+    || ! test -f "$container/Documents/HarborGuide (Annotated) (2).pdf"; then
+    echo "::error title=$family export did not get its own name::HarborGuide (Annotated).pdf"
     intact=0
   fi
   if [[ $intact == 1 ]]; then
