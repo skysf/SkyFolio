@@ -206,10 +206,19 @@ private func pdfCanvasChecks() async {
         await stage.settle()
         checkEqual(session.page, 599, "the last page stays current even if it cannot reach the top")
         guard let scroll = stage.canvasScrollView else { fail("no scroll view behind the canvas"); return }
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: canvas.layout.frame(of: 120).minY - 4))
-        scroll.reflectScrolledClipView(scroll.contentView)
-        await stage.settle()
-        checkEqual(session.page, 120, "the current page follows scrolling")
+        check(await stage.wait { stage.rests(at: 599) }, "the jump arrives at the last page")
+        stage.userScrolls(to: 120)
+        check(await stage.wait { session.page == 120 }, "the current page follows scrolling (\(session.page))")
+        // 刚跳到，用户马上就滚走：之后不能再被拉回去。
+        // 第一组和上面是同一个目的地：拖滚动条走开以后，再跳回同一页也要到。
+        for (jump, away) in [(599, 40), (300, 500), (10, 200)] {
+            session.page = jump
+            check(await stage.wait { stage.rests(at: jump) }, "the jump arrives at page \(jump + 1)")
+            stage.userScrolls(to: away)
+            await stage.settle(600)
+            check(stage.rests(at: away), "scrolling right after a jump to page \(jump + 1) stays put (\(scroll.documentVisibleRect.minY))")
+            checkEqual(session.page, away, "and the current page is where the user went")
+        }
 
         // 滚动时主线程每一步花多少：几百页也只重算看得见的那几页。
         var worst = Duration.zero

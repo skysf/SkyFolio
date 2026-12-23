@@ -120,6 +120,8 @@ public final class PDFEditSession {
     /// 等看得见的页面都画清晰。离屏截图用，平常不用等。
     public func waitUntilDrawn() async {
         for canvas in canvases.compactMap(\.model) {
+            // 先等画布停稳，不然等的是马上要换掉的那些图。隐藏着的视图不会停稳，等两秒就算了。
+            for _ in 0..<200 where !canvas.isAtRest { try? await Task.sleep(for: .milliseconds(10)) }
             for tile in canvas.tiles { _ = await renderer.image(tile) }
             for page in canvas.visiblePages { _ = await renderer.page(page) }
         }
