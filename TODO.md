@@ -17,6 +17,7 @@
 
 1. **M11 PDF**（方案见 `docs/plans/2026-12-23-pdf.md`）：三端打开、标注、导出 PDF，AI 能读文字。
    - 实现在 PR #58。真机检查清单是 `docs/testing/m11-pdf.md`。
+   - 移动端送审前，在本机用 iOS 27 的模拟器跑一遍 `scripts/check-ios.sh`：CI 还没有 iOS 27，PDF 的最终代码没在 27 上跑过。
    - Mac 版测过没问题以后，旧的 Mac 小工具 PDFMark 下线：官网撤掉它、SkyFolio 介绍里加上 PDF，再删它的仓库、源码和本机安装。
 2. **Excel 公式兼容性**（作者报告 FUN-004 后续，2026-11-28 确认兼容目标）。
    - PR 3 的动态数组（`FILTER`、`UNIQUE`、`SORT`）和表格结构化引用求值待实现。动手前先写方案，用 Excel 保存的结果对照重算。
