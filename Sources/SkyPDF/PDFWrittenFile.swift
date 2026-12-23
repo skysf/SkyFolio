@@ -2,7 +2,7 @@ import Foundation
 
 /// 系统刚写出来的 PDF，按字节看里面的对象，再在末尾补几个。PDFKit 和 Core Graphics 都不告诉对象号，只能自己看。
 ///
-/// 只认系统写出来的那一种格式：一段传统的 xref、没有压缩的对象、没有加密、没有追加过。别的一律返回 nil，由调用方放弃补写，
+/// 只认系统现在写的那一种格式：传统的 xref、没有压缩的对象、没有加密、没有追加过。别的一律返回 nil，由调用方放弃补写，
 /// 不猜。所以这里不是通用的 PDF 解析器，别拿它去读用户的原文件。
 struct PDFWrittenFile {
     struct Dictionary {
@@ -38,24 +38,29 @@ struct PDFWrittenFile {
         var scanner = Scanner(data: pdf, position: marker.upperBound)
         guard let start = scanner.integer() else { return nil }
         scanner = Scanner(data: pdf, position: start)
-        guard scanner.take("xref"), scanner.integer() == 0, let count = scanner.integer(), count > 0 else { return nil }
-        scanner.skipSpace()
-        // 每一条固定 20 字节：偏移、代数、在用还是空着。
-        let table = scanner.position
-        guard count <= (pdf.count - table) / 20 else { return nil }
+        guard scanner.take("xref") else { return nil }
         var offsets: [Int] = []
-        for index in 0..<count {
-            var entry = Scanner(data: pdf, position: table + index * 20)
-            guard let offset = entry.integer(), let generation = entry.integer() else { return nil }
-            // 偏移是 0 的也当空着：系统偶尔占了号却没写这个对象（带中文字体时就有，2026-12-24 实测）。
-            if entry.take("f") || offset == 0 { offsets.append(-1); continue }
-            guard generation == 0, entry.take("n") else { return nil }
-            var object = Scanner(data: pdf, position: offset)
-            guard object.integer() == index, object.integer() == 0, object.take("obj") else { return nil }
-            offsets.append(offset)
+        // 一般只有一段，从 0 到最后；分成几段写也认。
+        while !scanner.take("trailer") {
+            guard let first = scanner.integer(), let count = scanner.integer(), first + count <= pdf.count else { return nil }
+            scanner.skipSpace()
+            // 每一条固定 20 字节：偏移、代数、在用还是空着。
+            let table = scanner.position
+            guard count <= (pdf.count - table) / 20 else { return nil }
+            if offsets.count < first + count { offsets += Array(repeating: -1, count: first + count - offsets.count) }
+            for index in 0..<count {
+                var entry = Scanner(data: pdf, position: table + index * 20)
+                guard let offset = entry.integer(), let generation = entry.integer() else { return nil }
+                // 指不到对象的号当它空着，不因为一个就放弃整份：系统给字体占了号，发现装不下它的字形又另起一个，
+                // 原来那个就只剩偏移 0（2026-12-24 实测；哪些字体会这样，要看机器上装了什么，本机和 CI 就不一样）。
+                // 用得到的对象读不出来时，value(of:) 给 nil，补登记照样会放弃。
+                var object = Scanner(data: pdf, position: offset)
+                let isWritten = entry.take("n") && generation == 0 && object.integer() == first + index && object.integer() == 0 && object.take("obj")
+                if isWritten { offsets[first + index] = offset }
+            }
+            scanner.position = table + count * 20
         }
-        scanner = Scanner(data: pdf, position: table + count * 20)
-        guard scanner.take("trailer"), let trailer = scanner.dictionary(), trailer["Prev"] == nil, trailer["Encrypt"] == nil, trailer["XRefStm"] == nil,
+        guard let trailer = scanner.dictionary(), trailer["Prev"] == nil, trailer["Encrypt"] == nil, trailer["XRefStm"] == nil,
               let root = trailer["Root"].flatMap(Self.reference) else { return nil }
         self.offsets = offsets
         self.start = start

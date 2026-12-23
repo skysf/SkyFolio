@@ -27,7 +27,7 @@ Task { @MainActor in
         case "ai": lockedFormulaRoundChecks(); aiSessionChecks(); lockedFormulaAIChecks(); saveCopyReplaceChecks()
             await formulaSupportUIChecks()
         case "reader": await readerChecks(); await markdownEditorChecks(); await markdownMCPChecks()
-        case "pdf": await pdfEditorChecks(); await pdfDocumentChecks()
+        case "pdf": await pdfEditorChecks(); await pdfDocumentChecks(); await pdfAIChecks()
         case "workspace": await workspaceUIChecks(); await workspaceSnapshotChecks()
         case "drawing":
             mergedPaneBorderChecks()

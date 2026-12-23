@@ -1,4 +1,4 @@
-# 两台 macOS 同时跑 Mac 自检和移动端 UI。check-all 是 main 保护规则要求的汇总项。
+# 两份 macOS 任务跑 Mac 自检和移动端 UI，一次只占一台机器（作者 2026-12-24 定：机器优先给别的项目）。check-all 是 main 保护规则要求的汇总项。
 # 只改 Mac 或文档时跳过模拟器那两步（scripts/ci-scope.sh，作者 2026-12-13 定）：跳的是步骤不是 job，
 # verify 照样 success，check-all 照样绿，不会因为「被跳过」卡住合并。
 name: checks
@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include:
           - suite: core

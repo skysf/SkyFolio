@@ -7,7 +7,7 @@ final class PDFUITests: XCTestCase {
 
     // MARK: - 用例
 
-    /// 加文字、改字、加图片、撤销，关掉重开还在，导出，再打开导出的文件；最后在保存面板里故意去盖它，它也要还是原样。
+    /// 加文字、改字、加图片、撤销，关掉重开还在；导出两次，第二次换个名字、不盖第一次的；再打开导出的文件。
     @MainActor func testMarkUpReopenAndExport() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -56,80 +56,104 @@ final class PDFUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["pdf-export-hint"].wait(for: \.label, toEqual: "1 page will be exported.", timeout: 5))
         keep("PDF export options", app)
         confirmExport(in: app)
-        let name = saveExport(in: app)
-        XCTAssertEqual(name.replacingOccurrences(of: ".pdf", with: ""), "\(Self.sample) (Annotated)")
-        XCTAssertTrue(app.staticTexts["pdf-exported"].waitForExistence(timeout: 60), app.debugDescription)
-        keep("PDF exported", app)
+        // 样例所在的文件夹里事先放了一份同名文件，check-ios.sh 最后逐字节核对它和样例都没变。
+        let first = saveExport(in: app)
+        XCTAssertTrue(first.hasPrefix("\(Self.sample) (Annotated)"), first)
+        keep("PDF saved", app)
+        app.buttons["pdf-export"].tap()
+        confirmExport(in: app)
+        let second = saveExport(in: app)
+        XCTAssertNotEqual(second, first, "The second export gets its own name")
         app.buttons["close-document"].tap()
 
-        openExported("\(Self.sample) (Annotated)", in: app)
+        openPDF((first as NSString).deletingPathExtension, in: app)
         XCTAssertFalse(text.exists, "The exported file has the text drawn in, not as a draft")
         XCTAssertTrue(app.staticTexts["pdf-page-number"].wait(for: \.label, toEqual: "1 of 1", timeout: 5), "Only page 1 was exported")
         XCTAssertTrue(shows("Approved by Mia", in: app))
         keep("PDF export reopened", app)
-
-        addText("Overwrite attempt", in: app)
-        deselect(in: app)
-        app.buttons["pdf-export"].tap()
-        confirmExport(in: app)
-        _ = saveExport(as: "\(Self.sample) (Annotated)", in: app)
-        let refused = app.alerts.staticTexts["Choose a different name. SkyFolio doesn’t replace the original PDF."]
-        XCTAssertTrue(refused.waitForExistence(timeout: 60), app.debugDescription)
-        keep("PDF original kept", app)
-        app.alerts.buttons["OK"].tap()
-        // 原文件的字节回来了：标注没有被画进去一遍，也没有「原文件变了」的提示。
-        XCTAssertFalse(app.staticTexts["pdf-source-changed"].waitForExistence(timeout: 3))
-        XCTAssertTrue(markup("Overwrite attempt", in: app).exists)
         app.buttons["close-document"].tap()
         XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 10))
     }
 
-    /// 深色、横屏、竖屏：缩略图能跳页，工具都点得到，打字时文字框露在输入框上面。
-    @MainActor func testDarkModeAndRotation() throws {
+    /// 从 PDF 切回工作簿：还是原来那个实例，活动工作表和撤销都在。
+    @MainActor func testReturningToWorkbookKeepsSheetAndUndo() throws {
         continueAfterFailure = false
-        let device = XCUIDevice.shared
-        defer {
-            device.orientation = .portrait
-            device.appearance = .light
-        }
-        device.appearance = .dark
         let app = XCUIApplication()
         app.launch()
         openPDF(Self.sample, in: app)
+        app.buttons["close-document"].tap()
+        XCTAssertTrue(app.buttons["Sheets"].waitForExistence(timeout: 10), app.debugDescription)
+        app.buttons["Sheets"].tap()
+        app.buttons["file-Arithmetic.xlsx"].tap()
+        let sheets = app.buttons["sheet-picker"]
+        XCTAssertTrue(sheets.waitForExistence(timeout: 20), app.debugDescription)
+        sheets.tap()
+        app.buttons["Sheet2"].tap()
+        XCTAssertTrue(sheets.wait(for: \.label, toEqual: "Sheet2", timeout: 5), sheets.label)
+        let cell = app.buttons["cell-B3"]
+        XCTAssertTrue(cell.waitForExistence(timeout: 5), app.debugDescription)
+        let before = cell.value as? String ?? ""
+        cell.tap()
+        let input = app.textFields["formula-input"]
+        input.tap()
+        input.typeText("731\n")
+        XCTAssertTrue(becomes("731", in: cell), "\(String(describing: cell.value))")
+        XCTAssertTrue(app.staticTexts["save-status"].wait(for: \.label, toEqual: "Saved", timeout: 60), app.debugDescription)
+
+        tab("\(Self.sample).pdf", in: app).tap()
+        XCTAssertTrue(app.buttons["pdf-add-text"].waitForExistence(timeout: 20), app.debugDescription)
+        tab("Arithmetic.xlsx", in: app).tap()
+        XCTAssertTrue(sheets.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertEqual(sheets.label, "Sheet2", "The active sheet is kept")
+        XCTAssertTrue(becomes("731", in: cell), "\(String(describing: cell.value))")
+        app.buttons["workbook-options"].tap()
+        let undo = app.buttons["Undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(undo.isEnabled, "The undo history is kept")
+        undo.tap()
+        XCTAssertTrue(becomes(before, in: cell), "\(String(describing: cell.value))")
+        XCTAssertTrue(app.staticTexts["save-status"].wait(for: \.label, toEqual: "Saved", timeout: 60), app.debugDescription)
+        app.buttons["close-workbook"].tap()
+        XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 10))
+    }
+
+    /// 横屏、竖屏：缩略图能跳页，工具都点得到，打字时文字框露在输入框上面。
+    /// check-ios.sh 用浅色、深色各跑一遍，深浅由模拟器设好，经环境变量告诉这里。
+    @MainActor func testRotationAndThumbnails() throws {
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        let appearance = ProcessInfo.processInfo.environment["SKYFOLIO_APPEARANCE"] ?? "light"
+        let app = XCUIApplication()
+        app.launch()
+        openPDF(Self.sample, in: app)
+        XCTAssertEqual(try isDark(app.buttons["pdf-pages"]), appearance == "dark", "The toolbar follows the \(appearance) appearance")
         removeMarkups(in: app)
-        keep("PDF dark portrait", app)
-        // 宽窗口的缩略图一直在侧边，窄的要点开。
-        let second = app.buttons["pdf-thumbnail-2"]
-        if !second.waitForExistence(timeout: 2) { app.buttons["pdf-pages"].tap() }
-        XCTAssertTrue(second.waitForExistence(timeout: 5), app.debugDescription)
-        keep("PDF dark pages", app)
-        second.tap()
-        XCTAssertTrue(app.staticTexts["pdf-page-number"].wait(for: \.label, toEqual: "2 of 4", timeout: 5), app.debugDescription)
+        keep("PDF \(appearance) portrait", app)
+        goToPage(2, in: app, screenshot: "PDF \(appearance) pages")
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
-            let name = orientation == .portrait ? "portrait" : "landscape"
+            let name = "\(appearance) \(orientation == .portrait ? "portrait" : "landscape")"
             device.orientation = orientation
             checkTools(in: app)
-            keep("PDF dark \(name) tools", app)
+            keep("PDF \(name) tools", app)
             app.buttons["pdf-add-text"].tap()
             type("Note \(name)", in: app, whileTyping: {
                 let editor = app.textViews["pdf-text-editor"].frame
                 let box = markup("Note \(name)", in: app).frame
-                keep("PDF dark \(name) typing", app)
+                keep("PDF \(name) typing", app)
                 // 小手机横过来，键盘和输入框就占满了高度，页面露不出来，只核对能打字。
                 if app.frame.height > 600 { XCTAssertLessThan(box.midY, editor.minY, "The text box stays above the keyboard panel") }
             })
             XCTAssertTrue(app.buttons["pdf-font-size"].isHittable, app.debugDescription)
-            keep("PDF dark \(name) selected", app)
+            keep("PDF \(name) selected", app)
             deselect(in: app)
         }
-        device.appearance = .light
-        keep("PDF light portrait", app)
         removeMarkups(in: app)
         app.buttons["close-document"].tap()
         XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 10))
     }
 
-    /// 字还没点「Done」就切到别的文件、或者切到后台再被系统结束，那几个字也要在。原文件始终不变。
+    /// 字还没点「Done」就切到别的文件、切到后台、或者 App 当场被结束，那几个字也要在。原文件始终不变。
     @MainActor func testUnfinishedTextSurvivesSwitchingAndBackground() throws {
         continueAfterFailure = false
         let pdf = try makePDF("Switch Test")
@@ -145,12 +169,12 @@ final class PDFUITests: XCTestCase {
         app.buttons["file-Preview.md"].tap()
         let heading = app.webViews.firstMatch.staticTexts["Harbor Ledger"].firstMatch
         XCTAssertTrue(heading.waitForExistence(timeout: 25), app.debugDescription)
-        let pdfTab = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", pdf.lastPathComponent)).firstMatch
+        let pdfTab = tab(pdf.lastPathComponent, in: app)
         pdfTab.tap()
         XCTAssertTrue(app.buttons["pdf-add-text"].waitForExistence(timeout: 15), app.debugDescription)
 
         startText("Half typed", in: app)
-        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Preview.md")).firstMatch.tap()
+        tab("Preview.md", in: app).tap()
         XCTAssertTrue(heading.waitForExistence(timeout: 25), app.debugDescription)
         pdfTab.tap()
         XCTAssertTrue(markup("Half typed", in: app).waitForExistence(timeout: 15), app.debugDescription)
@@ -164,6 +188,13 @@ final class PDFUITests: XCTestCase {
         app.open(pdf)
         XCTAssertTrue(markup("Left in background", in: app).waitForExistence(timeout: 40), app.debugDescription)
         XCTAssertTrue(markup("Half typed", in: app).exists)
+
+        // 打字途中隔两秒存一次草稿。直接结束，不给它收尾的机会，和崩溃一样。
+        startText("Before a crash", in: app)
+        Thread.sleep(forTimeInterval: 5)
+        app.terminate()
+        app.open(pdf)
+        XCTAssertTrue(markup("Before a crash", in: app).waitForExistence(timeout: 40), app.debugDescription)
         app.buttons["close-document"].tap()
         XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 10))
         XCTAssertEqual(try Data(contentsOf: pdf), original, "The original PDF is never written")
@@ -205,6 +236,54 @@ final class PDFUITests: XCTestCase {
         app.buttons["close-document"].tap()
     }
 
+    /// 原文件变短了，用户还没确认位置：标注原来在第几页、什么位置都还记着，原文件换回来就回到原处。
+    @MainActor func testUnconfirmedPositionsAreKept() throws {
+        continueAfterFailure = false
+        let long = pdfData("Two pages", pages: 2)
+        let pdf = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).pdf")
+        try long.write(to: pdf)
+        defer { try? FileManager.default.removeItem(at: pdf) }
+        let app = XCUIApplication()
+        func reopen() {
+            app.open(pdf)
+            XCTAssertTrue(app.buttons["pdf-add-text"].waitForExistence(timeout: 40), app.debugDescription)
+        }
+        func close() {
+            XCTAssertTrue(saved(in: app), app.debugDescription)
+            app.buttons["close-document"].tap()
+            XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 10))
+        }
+        let notice = app.staticTexts["pdf-source-changed"]
+        reopen()
+        goToPage(2, in: app)
+        addText("On page two", in: app)
+        close()
+
+        try pdfData("One page").write(to: pdf)
+        reopen()
+        XCTAssertTrue(notice.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(markup("On page two", in: app).waitForExistence(timeout: 10))
+        // 不点 OK，另加一条，草稿会再存一次。
+        app.buttons["pdf-add-text"].tap()
+        type("Added later", in: app)
+        close()
+        reopen()
+        XCTAssertTrue(notice.waitForExistence(timeout: 10), "The positions are still unconfirmed")
+        app.buttons["close-document"].tap()
+        XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 10))
+
+        try long.write(to: pdf)
+        reopen()
+        XCTAssertFalse(notice.waitForExistence(timeout: 3), "This is the file the markups were placed on")
+        goToPage(2, in: app)
+        let box = markup("On page two", in: app)
+        XCTAssertTrue(box.waitForExistence(timeout: 10), app.debugDescription)
+        let page = app.descendants(matching: .any)["pdf-page-2"].frame
+        XCTAssertTrue(page.contains(CGPoint(x: box.frame.midX, y: box.frame.midY)), "\(box.frame) on page 2 at \(page)")
+        keep("PDF positions restored", app)
+        app.buttons["close-document"].tap()
+    }
+
     /// 打不开要说原因，不能停在空白页。
     @MainActor func testUnreadablePDFExplainsWhy() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).pdf")
@@ -229,6 +308,34 @@ final class PDFUITests: XCTestCase {
         XCTAssertTrue(entry.wait(for: \.isHittable, toEqual: true, timeout: 15), app.debugDescription)
         entry.tap()
         XCTAssertTrue(app.buttons["pdf-add-text"].waitForExistence(timeout: 25), app.debugDescription)
+    }
+
+    /// 顶上的文件标签。
+    @MainActor private func tab(_ file: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", file)).firstMatch
+    }
+
+    @MainActor private func goToPage(_ page: Int, in app: XCUIApplication, screenshot: String? = nil) {
+        // 宽窗口的缩略图一直在侧边，窄的要点开。
+        let thumbnail = app.buttons["pdf-thumbnail-\(page)"]
+        if !thumbnail.waitForExistence(timeout: 2) { app.buttons["pdf-pages"].tap() }
+        XCTAssertTrue(thumbnail.waitForExistence(timeout: 5), app.debugDescription)
+        if let screenshot { keep(screenshot, app) }
+        // 按位置点：iPad 侧边栏里的缩略图，XCTest 说它点不到（2026-12-24，iPadOS 26.5），真点下去有没有反应由页码来核对。
+        thumbnail.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let number = app.staticTexts["pdf-page-number"]
+        let arrived = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@", "\(page) of "), object: number)
+        XCTAssertEqual(XCTWaiter.wait(for: [arrived], timeout: 5), .completed, app.debugDescription)
+    }
+
+    /// 等格子变成这个值。空格子的 value 可能是 nil，也可能是空字符串。
+    @MainActor private func becomes(_ value: String, in cell: XCUIElement) -> Bool {
+        let deadline = Date().addingTimeInterval(10)
+        while (cell.value as? String ?? "") != value {
+            guard Date() < deadline else { return false }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        return true
     }
 
     // MARK: - 编辑
@@ -331,50 +438,27 @@ final class PDFUITests: XCTestCase {
         confirm.tap()
     }
 
-    /// 返回保存面板给出的默认名；给了名字就先改成它，同名的就替换。
-    /// 面板一开始停在 SkyFolio 自己的文件夹，模拟器里它常常列不出东西、存了也没结果，所以退到「我的 iPhone / iPad」再存。
-    @MainActor private func saveExport(as name: String? = nil, in app: XCUIApplication) -> String {
-        let save = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "DOCPicker.actionButton", "Save")).firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 60), app.debugDescription)
-        let ownFolder = app.buttons["SkyFolio, Actions Menu"]
-        for _ in 0..<4 {
-            if !ownFolder.waitForExistence(timeout: 3), save.isEnabled { break }
-            stepTowardsLocalFiles(in: app)
-        }
-        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 20), app.debugDescription)
-        let named = app.textFields["DOCPicker.filenameTextField"]
-        let field = named.exists ? named : app.textFields.firstMatch
-        let suggested = field.value as? String ?? ""
-        if let name {
-            field.tap()
-            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: suggested.count) + name)
-        }
-        keep("PDF save panel \(name ?? "")", app)
-        save.tap()
-        let replace = app.buttons["Replace"]
-        if replace.waitForExistence(timeout: name == nil ? 3 : 15) {
-            keep("PDF save panel conflict", app)
-            replace.tap()
-        }
-        return suggested
-    }
-
-    /// 导出的文件是「文件」自己建的，能从「我的 iPhone / iPad」里选到。
-    @MainActor private func openExported(_ name: String, in app: XCUIApplication) {
-        let open = app.buttons["open-workbook"]
-        XCTAssertTrue(open.waitForExistence(timeout: 10), app.debugDescription)
-        open.tap()
-        let picker = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier == %@ OR identifier BEGINSWITH %@", "Browse View (Picker)", "DOC.")).firstMatch
-        XCTAssertTrue(picker.waitForExistence(timeout: 60), app.debugDescription)
-        let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] %@", name)).firstMatch
+    /// 选样例所在的文件夹存进去，返回存成的文件名。文件夹选择器一开始就停在那里。
+    @MainActor private func saveExport(in app: XCUIApplication) -> String {
+        let choose = app.buttons["pdf-choose-folder"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 30), app.debugDescription)
+        keep("PDF ready", app)
+        choose.tap()
+        let open = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "DOCPicker.actionButton", "Open")).firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 60), app.debugDescription)
         for _ in 0..<5 {
-            if file.wait(for: \.isHittable, toEqual: true, timeout: 5) { break }
+            if open.wait(for: \.isEnabled, toEqual: true, timeout: 5) { break }
             stepTowardsLocalFiles(in: app)
         }
-        XCTAssertTrue(file.wait(for: \.isHittable, toEqual: true, timeout: 40), app.debugDescription)
-        file.tap()
-        XCTAssertTrue(app.buttons["pdf-add-text"].waitForExistence(timeout: 40), "The exported PDF did not open\n\(app.debugDescription)")
+        keep("PDF folder picker", app)
+        XCTAssertTrue(open.isEnabled, app.debugDescription)
+        open.tap()
+        let saved = app.staticTexts["pdf-saved"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 60), app.debugDescription)
+        XCTAssertTrue(choose.waitForNonExistence(timeout: 10))
+        let parts = saved.label.components(separatedBy: CharacterSet(charactersIn: "“”"))
+        XCTAssertEqual(parts.count, 3, saved.label)
+        return parts.count == 3 ? parts[1] : ""
     }
 
     /// 「文件」面板记得上次的位置：每次按当前停在哪里走一步，和 WorkbookUITests 的走法一样。
@@ -400,6 +484,17 @@ final class PDFUITests: XCTestCase {
         add(shot)
     }
 
+    /// 工具栏这一块的平均亮度。深色模式没生效时画面照样能过别的检查，所以单独看一眼。
+    @MainActor private func isDark(_ element: XCUIElement) throws -> Bool {
+        let image = try XCTUnwrap(element.screenshot().image.cgImage)
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let context = try XCTUnwrap(CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return pixel[0..<3].reduce(0) { $0 + Int($1) } < 3 * 128
+    }
+
     /// 页面是一张图，读不到里面的字，用文字识别看画出来没有。页面在后台画，多等几次。
     @MainActor private func shows(_ expected: String, in app: XCUIApplication) -> Bool {
         let deadline = Date().addingTimeInterval(20)
@@ -421,8 +516,9 @@ final class PDFUITests: XCTestCase {
         return url
     }
 
-    private func pdfData(_ title: String) -> Data {
+    private func pdfData(_ title: String, pages: Int = 1) -> Data {
         UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
+            for _ in 1..<pages { context.beginPage() }
             context.beginPage()
             (title as NSString).draw(at: CGPoint(x: 72, y: 72), withAttributes: [.font: UIFont.systemFont(ofSize: 24)])
         }
