@@ -165,6 +165,8 @@ public struct PDFExportOptionsView: View {
             String(localized: "Files attached to this PDF aren’t copied to the exported file. They stay in the original.")
         case .missingPages:
             String(localized: "Some additions are on pages this PDF no longer has, so they can’t be exported.")
+        case .forms:
+            String(localized: "Form fields may not be fillable in other apps.")
         }
     }
 
