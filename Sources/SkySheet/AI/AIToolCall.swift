@@ -3,9 +3,8 @@ import Foundation
 /// 一次工具调用：什么时候到的，还占不占着队（AIToolRouter 按到达顺序一个接一个做）。
 @MainActor
 final class AIToolCall {
-    /// PDF 的文字最多等到请求到达后这么久，排队的时间也算在里面。常见的客户端 60 秒就不等了
-    /// （MCP 官方 SDK 的默认值，Claude 桌面版也有人报到是这个数），早一点回一句「还在读」，比让它超时好。
-    /// 读的活不停，再问就有。自检里改短。
+    /// PDF 的文字最多等到请求到达后这么久，排队的时间也算在里面。小程序的 socket 等 120 秒，可用 MCP 的 TypeScript SDK
+    /// 写的客户端默认 60 秒就不等了，早一点回一句「还在读」，比让它超时好。读的活不停，再问就有。自检里改短。
     static var textWait: Duration = .seconds(50)
 
     let arrivedAt: ContinuousClock.Instant
