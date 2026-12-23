@@ -34,7 +34,8 @@ struct RawPDF {
         return objects.count
     }
 
-    mutating func set(_ number: Int, _ body: String) { objects[number - 1] = Data(body.utf8) }
+    mutating func set(_ number: Int, _ body: String) { set(number, Data(body.utf8)) }
+    mutating func set(_ number: Int, _ body: Data) { objects[number - 1] = body }
 
     mutating func stream(_ body: Data, _ dictionary: String = "") -> Int {
         objects.append(Data("<< \(dictionary) /Length \(body.count) >>\nstream\n".utf8) + body + Data("\nendstream".utf8))

@@ -2,7 +2,12 @@ import CoreGraphics
 import Foundation
 import PDFKit
 
-/// 一次导出。能在原文件后面追加就追加（PDFPageAppender），做不了的才让 PDFKit 重写整份文件。
+/// 一次导出，三条路，前一条走不通才走后一条：
+/// 1. 导出全部页：在原文件后面追加标注（PDFPageAppender），原来的内容一个字节不动。
+/// 2. 只导出几页，或者原文件读不懂：先让 PDFKit 去掉没选的页、重写一份，什么都不加，再在它后面追加标注。
+/// 3. 重写的那份也追加不了（加密的）：把加标注的页重画一遍，换进去。
+///
+/// 第 2 条比第 3 条好在：加上去的字不用再让 PDFKit 抄一遍（全角标点、泰文声调会丢），原来的注释也不用压进页面。
 /// PDFDocument 是从原文件的字节新开的，随便改，不碰界面上那一份。
 struct PDFExportJob {
     private let source: Data
@@ -74,7 +79,23 @@ struct PDFExportJob {
             // 签过名的那部分字节还在，但签名管不到后来加的，阅读器会说签名以后又改过。
             return Outcome(data: data, losses: Set((PDFExportLosses.hasSignature(document) ? [.signature] : []) + (isReadable ? [] : [.text])))
         }
-        return try rewrite()
+        return try trimmed() ?? rewrite()
+    }
+
+    /// 先去掉没选的页，再追加标注。没有标注、追加不了，或者 PDFKit 重写的那份核对不上，返回 nil。
+    private func trimmed() throws -> Outcome? {
+        guard !markups.isEmpty else { return nil }
+        let plain: Outcome
+        do { plain = try PDFExportJob(source, markups: [], pages: map.kept).run() } catch PDFExportError.verificationFailed { return nil }
+        let document = try PDFSource.open(plain.data), pages = (0..<document.pageCount).compactMap(document.page(at:))
+        let moved = Dictionary(uniqueKeysWithValues: markups.compactMap { number, items in map.newNumbers[number].map { ($0, items) } })
+        do {
+            guard let (data, isReadable) = try PDFPageAppender(source: plain.data, document: document, pages: pages, markups: moved).run() else { return nil }
+            return Outcome(data: data, losses: plain.losses.union(isReadable ? [] : [.text]))
+        } catch PDFExportError.renderFailed(let page) {
+            // 页码说的是去掉以后的第几页，用户认的是原来的。
+            throw PDFExportError.renderFailed(page: map.kept[page - 1] + 1)
+        }
     }
 
     /// 让 PDFKit 重写整份文件：加标注的页重画内容，再把注释、链接、目录搬过去，最后在它写的文件后面补几处它写不对的。
@@ -220,15 +241,18 @@ struct PDFExportJob {
         return (data, losses)
     }
 
-    /// 导出的每一页，原来的字都还搜得到，也没有多出部首来。
+    /// 导出的每一页，原来的字都还搜得到，加上去的也搜得到，也没有多出部首来。扫描的页原来没有字，加上去的更要看。
     private func keepsText(_ data: Data, texts: [String], fixed: Bool) throws -> Bool {
         guard let exported = try? PDFSource.open(data) else { return false }
-        for (index, text) in texts.enumerated() where !text.isEmpty {
+        for (index, text) in texts.enumerated() {
             try Task.checkCancellation()
+            let added = markups[map.kept[index]] ?? []
+            guard !text.isEmpty || !added.isEmpty else { continue }
             let isWhole = autoreleasepool { () -> Bool in
-                let after = exported.page(at: index)?.string ?? "", before = PDFTextLayer.counts(text), total = before.values.reduce(0, +)
-                if fixed, after.unicodeScalars.contains(where: { 0x2E80...0x2FDF ~= $0.value }) { return false }
-                return total == 0 || PDFTextLayer.missing(before, in: PDFTextLayer.counts(after)) <= max(2, total / 100)
+                let string = exported.page(at: index)?.string ?? "", after = PDFTextLayer.counts(string), before = PDFTextLayer.counts(text), total = before.values.reduce(0, +)
+                if fixed, string.unicodeScalars.contains(where: { 0x2E80...0x2FDF ~= $0.value }) { return false }
+                guard total == 0 || PDFTextLayer.missing(before, in: after) <= max(2, total / 100) else { return false }
+                return PDFTextLayer.isSearchable(added, in: string, before: text, size: PDFPageGeometry(map.originals[map.kept[index]]).size)
             }
             guard isWhole else { return false }
         }

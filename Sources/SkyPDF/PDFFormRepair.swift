@@ -111,7 +111,7 @@ enum PDFFormRepair {
         var found: [(String, Widget)] = [], seen: Set<PDFSyntax.Reference> = []
         for page in pages {
             guard let annotations = page.dictionary["Annots"] else { continue }
-            guard let items = PDFSyntax.items(file.resolved(annotations)) else { return nil }
+            guard let items = file.items(annotations) else { return nil }
             for item in items {
                 guard let reference = PDFSyntax.Reference(item), let annotation = file.dictionary(of: reference) else { return nil }
                 guard PDFSyntax.name(annotation["Subtype"]) == "Widget", seen.insert(reference).inserted else { continue }

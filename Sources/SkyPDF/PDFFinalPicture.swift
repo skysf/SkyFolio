@@ -3,7 +3,7 @@ import PDFKit
 
 /// 导出的页最后看起来的样子：连所有注释一起画。标注单独画对了不算数，几条注释合起来、别的标注挪了先后，都能把它盖住。
 /// 两条路写完都拿它看一遍。
-struct PDFFinalPicture {
+package struct PDFFinalPicture {
     private let scale: CGFloat
     private let width, height: Int
     private var pixels: [UInt8]
@@ -29,8 +29,8 @@ struct PDFFinalPicture {
         return pixels.withUnsafeMutableBytes { bytes in
             guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
-            // 见 PDFExportCheck.Picture：不写明的话，PDFKit 重写过的图缩小以后不一样。
-            context.interpolationQuality = .low
+            // 见 PDFExportCheck.Picture：两边缩小图片的办法要一样。
+            context.interpolationQuality = .high
             context.translateBy(x: 0, y: CGFloat(height))
             context.scaleBy(x: scale, y: -scale)
             body(context)
@@ -39,9 +39,9 @@ struct PDFFinalPicture {
     }
 
     /// 每一项标注都看得见，先后也对。original 是原来的页，result 是导出的页。
-    /// 该是什么样：原来的页连注释一起，上面按先后画标注，就是用户在屏幕上看到的。拿掉一项，变了的那些像素就是这一项露出来的
-    /// 部分；导出的页在这些地方要更像「有它」，而不是「没有它」。
-    static func shows(_ markups: [PDFMarkup], on result: PDFPage, original: PDFPage) -> Bool {
+    /// 该是什么样：原来的页连注释一起，上面按先后画标注，就是用户在屏幕上看到的。拿掉一项，画面变了多少，就是这一项的分量；
+    /// 导出的页里要有其中的大部分。
+    package static func shows(_ markups: [PDFMarkup], on result: PDFPage, original: PDFPage) -> Bool {
         guard let base = PDFFinalPicture(original), let actual = PDFFinalPicture(result, like: base) else { return false }
         var expected = base
         guard expected.draw({ context in for markup in markups { markup.draw(in: context) } }) else { return false }
@@ -56,40 +56,40 @@ struct PDFFinalPicture {
         }
     }
 
+    /// 从「没有它」到「有它」，画面往哪边变、变多少，导出的页走了几成。按 4 × 4 的小块比平均值：小字的边缘差半个像素、
+    /// 细密的花纹缩小以后黑白点挪了位置，平均下来都一样；颜色和底色差得再少，也是同一个比例。
     private func shows(_ expected: PDFFinalPicture, ratherThan without: PDFFinalPicture, in area: CGRect) -> Bool {
-        let paper = CGRect(x: 0, y: 0, width: width, height: height)
-        let region = area.applying(CGAffineTransform(scaleX: scale, y: scale)).integral.intersection(paper)
+        let region = area.applying(CGAffineTransform(scaleX: scale, y: scale)).integral.intersection(CGRect(x: 0, y: 0, width: width, height: height))
         guard !region.isNull, !region.isEmpty else { return true }
-        var ink = 0, missing = 0
-        for y in Int(region.minY)..<Int(region.maxY) {
-            for x in Int(region.minX)..<Int(region.maxX) {
-                let index = (y * width + x) * 4, change = Self.distance(expected.pixels, index, without.pixels, index)
-                guard change > 90 else { continue }
-                ink += 1
-                let off = Self.distance(pixels, index, expected.pixels, index)
-                if off <= Self.distance(pixels, index, without.pixels, index) { continue }
-                // 小字存进 PDF 再画，边缘会差半个像素：旁边有这一项的颜色、而没有它时没有，也算。
-                if !hasNeighbor(x, y, like: expected, index, unlike: without) { missing += 1 }
+        let rows = Int(region.minY)..<Int(region.maxY), columns = Int(region.minX)..<Int(region.maxX)
+        var whole = 0.0, reached = 0.0, change = 0
+        for top in stride(from: rows.lowerBound, to: rows.upperBound, by: 4) {
+            for left in stride(from: columns.lowerBound, to: columns.upperBound, by: 4) {
+                let block = (top..<min(top + 4, rows.upperBound), left..<min(left + 4, columns.upperBound))
+                let before = without.sum(block.0, block.1), after = expected.sum(block.0, block.1), now = sum(block.0, block.1)
+                for color in 0..<3 {
+                    let wanted = after[color] - before[color], got = now[color] - before[color]
+                    whole += Double(wanted * wanted)
+                    reached += Double(wanted * got)
+                    change += abs(wanted)
+                }
             }
         }
-        // 栏里的字和勾画在标注上面，小图标允许盖住一半，都会压住一些。
-        return ink < 12 || Double(missing) <= Double(ink) * 0.7
+        // 变得太少的，屏幕上也看不出来，没法比。栏里的字和勾画在标注上面，小图标允许盖住一半，都会压住一些。
+        return change < 600 || reached >= whole * 0.35
     }
 
-    private func hasNeighbor(_ x: Int, _ y: Int, like expected: PDFFinalPicture, _ index: Int, unlike without: PDFFinalPicture) -> Bool {
-        for dy in -1...1 {
-            for dx in -1...1 {
-                let column = x + dx, row = y + dy
-                guard column >= 0, row >= 0, column < width, row < height else { continue }
-                let there = (row * width + column) * 4
-                if Self.distance(pixels, there, expected.pixels, index) <= 96, Self.distance(without.pixels, there, expected.pixels, index) > 96 { return true }
+    /// 一小块里三种颜色各自加起来。
+    private func sum(_ rows: Range<Int>, _ columns: Range<Int>) -> SIMD4<Int> {
+        var total = SIMD4<Int>(repeating: 0)
+        for y in rows {
+            for x in columns {
+                let index = (y * width + x) * 4
+                total[0] += Int(pixels[index])
+                total[1] += Int(pixels[index + 1])
+                total[2] += Int(pixels[index + 2])
             }
         }
-        return false
-    }
-
-    /// 两个像素差多少，三种颜色加起来。
-    private static func distance(_ one: [UInt8], _ a: Int, _ other: [UInt8], _ b: Int) -> Int {
-        abs(Int(one[a]) - Int(other[b])) + abs(Int(one[a + 1]) - Int(other[b + 1])) + abs(Int(one[a + 2]) - Int(other[b + 2]))
+        return total
     }
 }

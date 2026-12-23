@@ -11,9 +11,9 @@ public enum PDFExportLoss: String, CaseIterable, Sendable {
     case missingPages
     /// 表单没能重新登记好：PDFKit 自己照样能填，别的阅读器可能不当它是表单。
     case forms
-    /// 挡在标注上面的注释（图章、方框、文本注释等）会变成页面的一部分，不再是单独的注释。
+    /// 挡在标注上面的注释（图章、方框、文本注释等）会变成页面的一部分，不再是单独的注释。只有加密的、要重画的才会。
     case annotations
-    /// 原来的文字导出以后搜不到、复制不对。画面没有变化，用户自己发现不了。
+    /// 原来的文字，或者加上去的字，导出以后搜不到、复制不对。画面没有变化，用户自己发现不了。
     case text
     /// 导出的页和没选的页共用一张图或一段内容，导出的页只露出其中一部分：看不见的那部分还在文件里。
     case leftOutContent
@@ -36,7 +36,8 @@ public enum PDFExportError: Error, LocalizedError, Equatable {
 }
 
 /// 把标注画进一份新 PDF。导出全部页时在原文件后面追加，原来的内容一个字节都不动；加密的、读不懂的、只导出部分页的，
-/// 才由 PDFKit 重写整份文件（做法和实测见 docs/plans/2026-12-23-pdf.md 第三节）。放在后台调；外面的 Task 取消时抛 CancellationError。
+/// 要先由 PDFKit 重写整份文件（三条路见 PDFExportJob，做法和实测见 docs/plans/2026-12-23-pdf.md 第三节）。
+/// 放在后台调；外面的 Task 取消时抛 CancellationError。
 public enum PDFExporter {
     /// pages 是从 0 开始的页码，nil 表示全部；导出的页总是按原来的先后排。返回的是读回来核对过的 PDF 字节。
     /// 指到没导出的页的链接和目录项会去掉，不留点了没反应、或者跳错页的。

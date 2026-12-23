@@ -40,7 +40,7 @@ func pdfExportChecks() {
                  PDFMarkup(page: page, frame: CGRect(x: 150, y: 150, width: 80, height: 40), content: .image(image))]
             }
             let result = try PDFExporter.export(source, markups: marks, pages: rewrites ? Array(names.indices) : nil)
-            checkEqual(result.starts(with: source), !rewrites, "route")
+            checkEqual(ExportRoute(result, from: source), rewrites ? .trimmed : .appended, "route")
             checkEqual(source, before, "source bytes")
             let original = try PDFSource.open(source), exported = try PDFSource.open(result)
             checkEqual(exported.pageCount, names.count)
@@ -175,7 +175,8 @@ func pdfExportChecks() {
         for (name, marks, kept) in [("marked", [textMarkup(0, "Over a field", x: 110, y: 40)], nil), ("other page marked", [textMarkup(1, "Aside")], nil),
                                     ("some pages", [textMarkup(0, "Over a field", x: 110, y: 40)], [0, 2])] as [(String, [PDFMarkup], [Int]?)] {
             do {
-                let exported = try PDFSource.open(PDFExporter.export(source, markups: marks, pages: kept))
+                let result = try PDFExporter.export(source, markups: marks, pages: kept), exported = try PDFSource.open(result)
+                checkEqual(ExportRoute(result, from: source), kept == nil ? .appended : .trimmed, "\(name): route")
                 let widgets = exported.page(at: 0)?.annotations.filter { $0.type == "Widget" } ?? []
                 checkEqual(widgets.count, fields.count, "\(name): fields")
                 checkEqual(widgets.first { $0.fieldName == "berth" }?.widgetStringValue, "East", "\(name): choice")
@@ -192,8 +193,10 @@ func pdfExportChecks() {
     group("pdf: exporting some pages never leaves a link or outline entry on the wrong page") {
         let source = try Data(contentsOf: fixtureURL("Documents/HarborGuide.pdf"))
         let marks = [textMarkup(1, "Moved"), textMarkup(3, "Chart")]
-        func export(_ pages: [Int], _ markups: [PDFMarkup]) throws -> PDFDocument {
-            try PDFSource.open(PDFExporter.export(source, markups: markups, pages: pages))
+        @MainActor func export(_ pages: [Int], _ markups: [PDFMarkup]) throws -> PDFDocument {
+            let result = try PDFExporter.export(source, markups: markups, pages: pages)
+            checkEqual(ExportRoute(result, from: source), markups.contains { pages.contains($0.page) } ? .trimmed : .rewritten, "pages \(pages): route")
+            return try PDFSource.open(result)
         }
         for markups in [[], marks] {
             let tail = try export([1, 2, 3], markups)
@@ -242,7 +245,11 @@ func pdfExportChecks() {
         pdf.set(site, "<< /Title (Site) /Parent \(web) 0 R /A << /S /URI /URI (https://example.com) >> >>")
         let source = pdf.finish(catalog: "/Outlines \(root) 0 R")
         for marks in [[], [textMarkup(1, "Ink", x: 5, y: 5, width: 90)]] {
-            func result(_ pages: [Int]) throws -> [String] { outline(try PDFSource.open(PDFExporter.export(source, markups: marks, pages: pages))) }
+            @MainActor func result(_ pages: [Int]) throws -> [String] {
+                let result = try PDFExporter.export(source, markups: marks, pages: pages)
+                checkEqual(ExportRoute(result, from: source), marks.contains { pages.contains($0.page) } ? .trimmed : .rewritten, "pages \(pages): route")
+                return outline(try PDFSource.open(result))
+            }
             checkEqual(try result([1, 2]), ["Chapter>0", " Section>-", "  Steps>0", " Care>1", "Links>-", " Site>-"], "two pages kept")
             checkEqual(try result([2]), ["Chapter>0", " Care>0", "Links>-", " Site>-"], "the empty group goes, its sibling stays")
             checkEqual(try result([0]), ["Chapter>0", "Links>0", " Site>-"], "only the chapter's own page")
@@ -318,11 +325,16 @@ func pdfExportChecks() {
         checkThrows(PDFExportError.renderFailed(page: 2)) {
             try PDFExporter.export(source, markups: [PDFMarkup(page: 1, frame: CGRect(x: 0, y: 0, width: 9, height: 9), content: .image(Data("no".utf8)))])
         }
+        // 只导出后面几页时，说的也是原来的页码。
+        checkThrows(PDFExportError.renderFailed(page: 3)) {
+            try PDFExporter.export(source, markups: [PDFMarkup(page: 2, frame: CGRect(x: 0, y: 0, width: 9, height: 9), content: .image(Data("no".utf8)))], pages: [1, 2])
+        }
         checkThrows(PDFSourceError.unreadable) { try PDFExporter.export(Data("not a pdf".utf8), markups: []) }
         checkThrows(PDFSourceError.passwordProtected) { try PDFSource.open(lockedPDF(user: "tide", owner: "quay")) }
         // 只限制了权限、不要密码就能打开的，照样能加标注。
         let restricted = lockedPDF(user: nil, owner: "quay")
-        let opened = try PDFSource.open(PDFExporter.export(restricted, markups: [textMarkup(0, "Allowed")]))
+        let allowed = try PDFExporter.export(restricted, markups: [textMarkup(0, "Allowed")]), opened = try PDFSource.open(allowed)
+        checkEqual(ExportRoute(allowed, from: restricted), .rewritten, "owner-restricted PDF: route")
         checkEqual(opened.findString("Allowed", withOptions: []).count, 1, "owner-restricted PDF")
     }
 

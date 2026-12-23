@@ -9,7 +9,7 @@ enum PDFStreamDecoder {
     static func decode(_ raw: Data, _ dictionary: PDFSyntax.Dictionary, budget: PDFReadBudget, resolve: (Data) -> Data?) -> Data? {
         func only(_ key: String) -> Data?? {
             guard let value = dictionary[key].flatMap(resolve) else { return .some(nil) }
-            guard let items = PDFSyntax.items(value) else { return .some(value) }
+            guard let items = PDFSyntax.items(value, budget: budget) else { return .some(value) }
             return items.count > 1 ? nil : .some(items.first.flatMap(resolve))
         }
         guard let filter = only("Filter"), let parameters = only("DecodeParms") else { return nil }

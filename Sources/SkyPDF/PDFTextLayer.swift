@@ -20,12 +20,28 @@ enum PDFTextLayer {
         return total == 0 || missing(before, in: counts(exported.string)) <= max(2, total / 100)
     }
 
-    /// 加上去的字搜得到。表情符号没有文字，不算；伸到页面外面的，外面那几个字本来就没有，也不算。
-    static func shows(_ markups: [PDFMarkup], added exported: PDFPage, to original: PDFPage) -> Bool {
-        let paper = CGRect(origin: .zero, size: PDFPageGeometry(original).size), markups = markups.filter { paper.contains($0.frame) }
-        var added = counts(exported.string)
-        for (scalar, count) in counts(original.string) { added[scalar, default: 0] -= count }
-        let wanted = counts(markups.compactMap { if case .text(let text) = $0.content { text.string } else { nil } }.joined(separator: " "))
-        return missing(wanted, in: added) <= max(1, wanted.values.reduce(0, +) / 10)
+    /// 加上去的字，照原样搜得到。比 keeps 严：标点和声调也算，一个都不能少，「：」读成「'」、泰文少一个声调，整句就搜不到了。
+    /// 表情这类符号字体里没有对应的文字，不算；伸到页面外面的，外面那几个字本来就没有，也不算。
+    static func isSearchable(_ markups: [PDFMarkup], in after: String?, before: String?, size: CGSize) -> Bool {
+        let paper = CGRect(origin: .zero, size: size)
+        let words = markups.compactMap { markup -> String? in
+            guard paper.contains(markup.frame), case .text(let text) = markup.content else { return nil }
+            return text.string
+        }
+        guard !words.isEmpty else { return true }
+        let old = characters(before ?? ""), new = characters(after ?? "")
+        return characters(words.joined(separator: " ")).allSatisfy { new[$0.key, default: 0] - old[$0.key, default: 0] >= $0.value }
+    }
+
+    /// 同一个字有几种写法的（全角半角、连着写的 fi、拆开写的声调）先化成一种。
+    private static func characters(_ text: String) -> Counts {
+        text.decomposedStringWithCompatibilityMapping.unicodeScalars.reduce(into: [:]) { counts, scalar in
+            // 表情后面跟着的看不见的选择符也不算。
+            guard !scalar.properties.isDefaultIgnorableCodePoint else { return }
+            switch scalar.properties.generalCategory {
+            case .control, .format, .surrogate, .privateUse, .unassigned, .spaceSeparator, .lineSeparator, .paragraphSeparator, .otherSymbol, .modifierSymbol, .enclosingMark: break
+            default: counts[scalar, default: 0] += 1
+            }
+        }
     }
 }

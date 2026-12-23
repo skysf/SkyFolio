@@ -15,8 +15,9 @@ func pdfFormChecks() {
     let isClassic = systemWritesClassicLayout()
     if !isClassic { print("NOTE: this system writes PDFs in a layout the regular expressions here can't read; those checks are left to Core Graphics") }
     /// 导出一次，核对表单登记，返回导出的文件。登记不成要老实提示；没有提示，就一定要登记得对，不管系统怎么写 PDF。
-    func registered(_ source: Data, _ markups: [PDFMarkup], _ pages: [Int]? = nil, expected: [String: [String]], _ name: String) throws -> Data {
-        let losses = try PDFExporter.losses(exporting: source, markups: markups, pages: pages)
+    /// mayWarn 是加上去的字可能搜不准，那是另一回事，提示了就行。
+    func registered(_ source: Data, _ markups: [PDFMarkup], _ pages: [Int]? = nil, expected: [String: [String]], mayWarn: Bool = false, _ name: String) throws -> Data {
+        let losses = try PDFExporter.losses(exporting: source, markups: markups, pages: pages).filter { !(mayWarn && $0 == .text) }
         let result = try PDFExporter.export(source, markups: markups, pages: pages), written = WrittenPDF(result)
         // 全部导出是在原文件后面追加，和系统怎么写 PDF 无关；只导出部分页时补的是系统写的那份，它换了写法，这里的正则就读不了。
         guard isClassic || pages == nil else {
@@ -31,7 +32,9 @@ func pdfFormChecks() {
         // 两个互不相干的读法都要同意。上面那条路平时走不到，这里顺便保证它用的读法是准的。
         checkEqual(RegisteredForm(result).fields, expected, "\(name): Core Graphics agrees on names and values")
         checkEqual(RegisteredForm(result).problems, [], "\(name): Core Graphics agrees")
-        checkEqual(written.sections, 2, "\(name): the fields were registered again")
+        // 只挑页的：PDFKit 写的一段、补登记的一段；再加标注又是一段。
+        checkEqual(written.sections, pages != nil && !markups.isEmpty ? 3 : 2, "\(name): the fields were registered again")
+        checkEqual(ExportRoute(result, from: source), pages == nil ? .appended : markups.isEmpty ? .rewritten : .trimmed, "\(name): route")
         checkEqual(written.fields, expected, "\(name): registered names and values")
         // problems 里就有这一条：Fields 指的必须是页面 /Annots 里的那个对象。
         checkEqual(written.problems, [], name)
@@ -121,8 +124,10 @@ func pdfFormChecks() {
         // 只试一种文字，在一台机器上过了，在另一台上还会不过（2026-12-24 就是这样漏掉的）。
         let guide = try Data(contentsOf: fixtureURL("Documents/HarborGuide.pdf"))
         for text in ["Harbor", "港口", "港のひらがな", "항구", "ท่าเรือ", "ميناء", "⚓️🚢", "Harbor 港口 항구 ท่าเรือ ميناء 🚢 ∑ 𝒜 བོད"] {
+            // 阿拉伯文要从右往左连着写，系统写进去的字形认不全。
+            let mayWarn = text.contains("ميناء")
             let marks = (0..<4).map { PDFMarkup(page: $0, frame: CGRect(x: 150, y: 298, width: 160, height: 20), content: .text(PDFMarkupText(string: text, fontSize: 14))) }
-            _ = try registered(guide, marks, expected: ["vessel": ["MV Lantern"]], text)
+            check(try registered(guide, marks, expected: ["vessel": ["MV Lantern"]], mayWarn: mayWarn, text).starts(with: guide), "\(text): appended")
         }
     }
 
@@ -146,12 +151,18 @@ func pdfFormChecks() {
         let pages = pdf.reservePages(2)
         for page in pages { pdf.page(page, "/MediaBox [0 0 300 300]", content: "") }
         let plain = pdf.finish()
-        for (name, result) in [("no form", try PDFExporter.export(plain, markups: [ink(0, 10, 10)], pages: [0])),
-                               ("fields only on a dropped page", try PDFExporter.export(formSample(), markups: [ink(2, 10, 10)], pages: [2]))] {
+        for (name, result) in [("no form", try PDFExporter.export(plain, markups: [], pages: [0])),
+                               ("fields only on a dropped page", try PDFExporter.export(formSample(), markups: [], pages: [2]))] {
             let text = String(data: result, encoding: .isoLatin1) ?? ""
             checkEqual(text.matches(of: /startxref/).count, 1, "\(name): nothing appended")
             check(text.hasSuffix("%%EOF\n") && !text.contains("/Prev"), "\(name): ends where PDFKit ended it")
             checkEqual(WrittenPDF(result).fields, [:], "\(name): no fields")
+        }
+        for (name, result) in [("no form", try PDFExporter.export(plain, markups: [ink(0, 10, 10)], pages: [0])),
+                               ("fields only on a dropped page", try PDFExporter.export(formSample(), markups: [ink(2, 10, 10)], pages: [2]))] {
+            checkEqual(ExportRoute(result, from: plain), .trimmed, "\(name), marked: route")
+            checkEqual(WrittenPDF(result).sections, 2, "\(name), marked: only the markup was added")
+            checkEqual(WrittenPDF(result).fields, [:], "\(name), marked: no fields")
         }
     }
 
@@ -174,7 +185,8 @@ func pdfFormChecks() {
         check(losses.contains(.forms), "the user is told: \(losses)")
         let result = try PDFExporter.export(source, markups: [ink(0, 200, 20)], pages: [0])
         checkEqual(try PDFSource.open(result).allWidgets.compactMap(\.widgetStringValue).sorted(), ["Deep", "Up"], "the fields are still there")
-        checkEqual((String(data: result, encoding: .isoLatin1) ?? "").matches(of: /startxref/).count, 1, "and nothing half-done was appended")
+        checkEqual(ExportRoute(result, from: source), .trimmed, "route")
+        checkEqual((String(data: result, encoding: .isoLatin1) ?? "").matches(of: /startxref/).count, 2, "only the markup was appended, no half-done form")
 
         // 只有那个太深的：登记表里一个都没看到，也不能当成没有表单；更不能说成有签名。
         pdf.page(pages[0], "/MediaBox [0 0 300 300]", content: "", annotations: [levels[39]])

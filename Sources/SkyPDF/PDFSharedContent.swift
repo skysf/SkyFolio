@@ -7,8 +7,8 @@ import PDFKit
 /// 看的是两页共用的图和内容：没选的页上露出来的那一块，在导出的页上有没有被裁掉。两页露出的一样（每页都有的徽标、底图）就不要紧。
 /// 只按页面的裁剪框算，内容里自己写的裁剪路径不算。
 enum PDFSharedContent {
-    /// 一页露出了哪些东西的哪一块（用那件东西自己的坐标）。
-    private typealias Shown = [CGPDFStreamRef: CGRect]
+    /// 露出了哪些东西的哪几块（用那件东西自己的坐标）。几块要分开记：一页可以把同一张图画两遍，只露出两头，中间没露。
+    private typealias Shown = [CGPDFStreamRef: [CGRect]]
 
     static func isCutOff(in map: PDFPageMap) throws -> Bool {
         guard map.kept.count < map.originals.count else { return false }
@@ -32,22 +32,52 @@ enum PDFSharedContent {
         // 大多数文件到这里就完了，不用去读内容。
         guard !shared.isEmpty else { return false }
         let usesShared = listed.mapValues { !$0.isDisjoint(with: shared) }
-        func shown(_ parts: [Int: (contents: [CGPDFStreamRef], resources: CGPDFDictionaryRef?)]) throws -> [Shown] {
-            try parts.compactMap { number, part in
+        func shown(_ parts: [Int: (contents: [CGPDFStreamRef], resources: CGPDFDictionaryRef?)]) throws -> Shown {
+            var all: Shown = [:]
+            for (number, part) in parts {
                 try Task.checkCancellation()
-                guard part.resources.map({ usesShared[$0] == true }) == true || part.contents.contains(where: shared.contains) else { return nil }
-                return map.originals[number].pageRef.map(PDFContentReach.shown)
+                guard part.resources.map({ usesShared[$0] == true }) == true || part.contents.contains(where: shared.contains),
+                      let page = map.originals[number].pageRef else { continue }
+                for (stream, areas) in PDFContentReach.shown(on: page) where shared.contains(stream) {
+                    // 每页都一样的徽标、底图只记一次。
+                    for area in areas where all[stream]?.contains(area) != true { all[stream, default: []].append(area) }
+                }
+            }
+            return all
+        }
+        let visible = try shown(kept)
+        return try shown(left).contains { stream, areas in
+            guard let seen = visible[stream] else { return false }
+            return try areas.contains { area in
+                try Task.checkCancellation()
+                return isPartlyHidden(area, behind: seen)
             }
         }
-        var elsewhere: Shown = [:]
-        for page in try shown(left) { elsewhere.merge(page.filter { shared.contains($0.key) }) { $0.union($1) } }
-        return try shown(kept).contains { page in
-            page.contains { stream, visible in
-                guard let other = elsewhere[stream] else { return false }
-                let slack = max(other.width, other.height) * 0.01
-                return !visible.insetBy(dx: -slack, dy: -slack).contains(other)
-            }
+    }
+
+    /// 这一块里有没有哪里，露出来的那几块都没盖到。差百分之一以内的不算。
+    private static func isPartlyHidden(_ area: CGRect, behind seen: [CGRect]) -> Bool {
+        let slack = max(area.width, area.height) * 0.01
+        var rest = [area]
+        for piece in seen {
+            let cut = piece.insetBy(dx: -slack, dy: -slack)
+            rest = rest.flatMap { remaining(of: $0, without: cut) }
+            // 碎成几百块的，当作没盖全：宁可多说一句。
+            guard rest.count <= 256 else { return true }
         }
+        return !rest.isEmpty
+    }
+
+    /// 一个方块挖掉另一个，剩下最多四块。
+    private static func remaining(of whole: CGRect, without cut: CGRect) -> [CGRect] {
+        let hole = whole.intersection(cut)
+        guard !hole.isNull, !hole.isEmpty else { return [whole] }
+        return [
+            CGRect(x: whole.minX, y: whole.minY, width: whole.width, height: hole.minY - whole.minY),
+            CGRect(x: whole.minX, y: hole.maxY, width: whole.width, height: whole.maxY - hole.maxY),
+            CGRect(x: whole.minX, y: hole.minY, width: hole.minX - whole.minX, height: hole.height),
+            CGRect(x: hole.maxX, y: hole.minY, width: whole.maxX - hole.maxX, height: hole.height)
+        ].filter { $0.width > 0 && $0.height > 0 }
     }
 
     /// 资源里列着的图和表单，表单里套着的也算。
@@ -93,7 +123,9 @@ enum PDFSharedContent {
 
 /// 顺着一页的内容走一遍，记下每张图、每个表单露出来的是哪一块。
 final class PDFContentReach {
-    private var shown: [CGPDFStreamRef: CGRect] = [:]
+    private var shown: [CGPDFStreamRef: [CGRect]] = [:]
+    /// 表单可以套着表单反复画，套几层就能画出几十亿次：画够多了就不再往里走。
+    private var remaining = 100_000
     private var matrix = CGAffineTransform.identity
     private var saved: [CGAffineTransform] = []
     private let visible: CGRect
@@ -101,7 +133,7 @@ final class PDFContentReach {
     private var stream: CGPDFContentStreamRef
     private var depth = 0
 
-    static func shown(on page: CGPDFPage) -> [CGPDFStreamRef: CGRect] {
+    static func shown(on page: CGPDFPage) -> [CGPDFStreamRef: [CGRect]] {
         let visible = page.getBoxRect(.cropBox).intersection(page.getBoxRect(.mediaBox))
         guard !visible.isEmpty, let table = CGPDFOperatorTableCreate() else { return [:] }
         defer { CGPDFOperatorTableRelease(table) }
@@ -109,7 +141,7 @@ final class PDFContentReach {
         defer { CGPDFContentStreamRelease(stream) }
         let reach = PDFContentReach(visible, table, stream)
         // 内容本身也能共用：它用的就是页面坐标，露出来的是整个裁剪框。
-        for content in PDFSharedContent.contents(page) { reach.shown[content] = visible }
+        for content in PDFSharedContent.contents(page) { reach.shown[content] = [visible] }
         reach.scan()
         return reach.shown
     }
@@ -145,6 +177,8 @@ final class PDFContentReach {
     }
 
     private func paint(_ name: UnsafePointer<CChar>) {
+        remaining -= 1
+        guard remaining > 0, remaining % 1_024 != 0 || !Task.isCancelled else { remaining = 0; return }
         var object: CGPDFStreamRef?, kind: UnsafePointer<CChar>?
         guard let found = CGPDFContentStreamGetResource(stream, "XObject", name), CGPDFObjectGetValue(found, .stream, &object), let object,
               let dictionary = CGPDFStreamGetDictionary(object), CGPDFDictionaryGetName(dictionary, "Subtype", &kind), let kind else { return }
@@ -177,7 +211,9 @@ final class PDFContentReach {
         guard determinant.isFinite, abs(determinant) > 1e-9 else { return }
         let part = visible.applying(placed.inverted()).intersection(bounds)
         guard !part.isNull, !part.isEmpty else { return }
-        shown[object] = shown[object].map { $0.union(part) } ?? part
+        // 一张小图可以在一页上画几万次，记这么多块就够看出露了哪些。
+        let known = shown[object] ?? []
+        if known.count < 512, !known.contains(part) { shown[object] = known + [part] }
     }
 
     private static func numbers(_ array: CGPDFArrayRef) -> [CGPDFReal] {

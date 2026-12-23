@@ -124,17 +124,20 @@ func pdfFileChecks() {
 
     group("pdf file: when a table and its extra xref stream disagree, the newest version wins") {
         // 页面有三份：老的一份在前一版；新版的表里写着「空着」或「在用」，补充的 xref 流里也有一份。规范：表里在用的听表的，空着的听补充的。
-        func sample(table: Bool, extra: Bool) -> Data {
+        // 两边都说在用、指的却是两个东西的，各家阅读器取的不一定是同一个：不读，走另一条路。
+        func sample(table: Bool, extra: Bool, sameObject: Bool = false) -> Data {
             var file = RawPDF.FileWriter()
             func page(_ rotation: Int) -> Data { Data("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Rotate \(rotation) >>".utf8) }
             let base = [(1, "<< /Type /Catalog /Pages 2 0 R >>"), (2, "<< /Type /Pages /Count 1 /Kids [3 0 R] >>")].map { (number: $0.0, place: file.object($0.0, Data($0.1.utf8))) }
             let previous = file.table(base + [(3, file.object(3, page(0)))], size: 6, "/Root 1 0 R")
             let direct = file.object(3, page(90)), packed = file.pack([(3, page(180))], number: 4), start = file.output.count
-            file.stream(extra ? packed : [], number: 5, "", ends: false)
+            file.stream(sameObject ? [(3, direct)] : extra ? packed : [], number: 5, "", ends: false)
             file.table([(3, table ? direct : .free(65_535))], size: 6, "/Root 1 0 R /XRefStm \(start) /Prev \(previous)")
             return file.output
         }
-        for (table, extra, rotation) in [(true, true, 90), (true, false, 90), (false, true, 180)] {
+        check(PDFObjectReader(sample(table: true, extra: true)) == nil, "two different objects under one number")
+        checkEqual(PDFObjectReader(sample(table: true, extra: true, sameObject: true))?.pages()?.first.flatMap { PDFSyntax.integer($0.value("Rotate")) }, 90, "the same object listed twice")
+        for (table, extra, rotation) in [(true, false, 90), (false, true, 180)] {
             checkEqual(PDFObjectReader(sample(table: table, extra: extra))?.pages()?.first.flatMap { PDFSyntax.integer($0.value("Rotate")) }, rotation, "in the table: \(table), in the extra stream: \(extra)")
         }
         // 两处都说没有，就是删掉了：不能又翻出前一版的。
