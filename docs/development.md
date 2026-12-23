@@ -30,6 +30,7 @@
 
   后两行由 `scripts/ci-scope.sh` 按改到的路径判断（2026-12-13 定），拿不准就全跑。新加 Mac 专用的目标时，把它补进脚本的白名单。
 - **写功能先开草稿 PR**，要看移动端就点名跑一份，不用等全套：`scripts/ci.py run iphone`，还有 `ipad`、`mobile`（两台都跑）、
+  `iphone-pdf` 和 `ipad-pdf`（只跑 PDF 那组用例，不用等别的）、
   `ui`（只跑 macOS 15 上的界面自检；本机是 26，只有 15 上才有的问题靠它）。改完用 `scripts/ci.py ready` 转正式，跑全套。
 - 合并要求的 `check-all` 只有全套跑过才会有。草稿和点名跑的那几轮叫 `partial checks`，不能顶替。
 - 合并前让 PR 分支跟上 main，合并后就不用再跑一遍。

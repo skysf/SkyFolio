@@ -22,6 +22,12 @@ MAC = {"name": "mac", "host": "macos-15", "mac": "all", "cache": ".build"}
 IPHONE = {"name": "iPhone", "host": "macos-15", "family": "iPhone", "runtime": "18.6"}
 # 编真机版（不签名，只看编不编得过）一轮只做一次，放在 Xcode 最新的这一份。
 IPAD = {"name": "iPad", "host": "macos-26", "family": "iPad", "runtime": "26.5", "device_build": True}
+# PDF 那组用例占移动端一轮的三分之一，能单独跑：改 PDF 时只点名跑它，机器多时 iPad 分成两份。
+IPHONE_PDF = IPHONE | {"name": "iPhone PDF", "tests": "pdf"}
+IPAD_PDF = IPAD | {"name": "iPad PDF", "tests": "pdf", "device_build": False}
+IPAD_REST = IPAD | {"tests": "rest"}
+NAMED = {"iphone": [IPHONE], "ipad": [IPAD], "mobile": [IPHONE, IPAD], "ui": [UI],
+         "iphone-pdf": [IPHONE_PDF], "ipad-pdf": [IPAD_PDF]}
 
 
 def gh(*args):
@@ -62,7 +68,7 @@ def jobs(scope, count, draft=False, only=""):
     >>> show("all", 1)
     ui + iPhone@0, core + iPad@0
     >>> show("all", 3)
-    ui + iPhone@0, core@1, iPad@2
+    ui + iPhone@0, core + iPad PDF@1, iPad@2
     >>> show("mac", 1); show("mac", 3)
     core@0, ui@0
     core@0, ui@1
@@ -76,7 +82,7 @@ def jobs(scope, count, draft=False, only=""):
     []
     """
     if only:
-        picked = {"iphone": [IPHONE], "ipad": [IPAD], "mobile": [IPHONE, IPAD], "ui": [UI]}[only]
+        picked = NAMED[only]
     elif scope == "none":
         picked = []
     elif scope == "mac" or draft:
@@ -85,7 +91,7 @@ def jobs(scope, count, draft=False, only=""):
     elif count == 1:
         picked = [together(UI, IPHONE), together(CORE, IPAD)]
     else:
-        picked = [together(UI, IPHONE), CORE, IPAD]
+        picked = [together(UI, IPHONE), together(CORE, IPAD_PDF), IPAD_REST]
     # 点名跑的从后面的编号用起，少和同时在跑的 PR 那一轮撞上。
     numbers = range(count - 1, -1, -1) if only else range(count)
     return [job | {"slot": numbers[index % count]} for index, job in enumerate(picked)]

@@ -3,7 +3,8 @@
 
   scripts/ci.py push             推当前分支，等 PR 那一轮跑完
   scripts/ci.py ready            把草稿 PR 转成正式，等全套跑完
-  scripts/ci.py run iphone       只跑一份：iphone、ipad、mobile（两台都跑）或 ui（macOS 15 上的界面自检）
+  scripts/ci.py run iphone       只跑一份：iphone、ipad、mobile（两台都跑）；iphone-pdf、ipad-pdf 只跑 PDF 那组；
+                                 ui 是 macOS 15 上的界面自检
   scripts/ci.py watch [run id]   接着等；不给就是当前提交最近的一轮
 
 机器优先给 SkyCut（作者 2026-12-24 定）：一个账号同时最多 5 台 macOS，所有项目共用。SkyCut 在用时 SkyFolio 只占 1 台，
@@ -18,7 +19,7 @@ import tempfile
 import time
 from datetime import datetime
 
-from ci_plan import CHECKS, MOST, REPO, api, gh, git
+from ci_plan import CHECKS, MOST, NAMED, REPO, api, gh, git
 
 PRIORITY = "repos/skysf/SkyCut"
 GIVE_WAY = 10 * 60  # 开跑多少秒以内才让机器：再往后很快就跑完，取消重来反而占得更久
@@ -219,7 +220,7 @@ def main():
         push()
     elif command == "ready" and not rest:
         ready()
-    elif command == "run" and rest in (["iphone"], ["ipad"], ["mobile"], ["ui"]):
+    elif command == "run" and len(rest) == 1 and rest[0] in NAMED:
         run_only(rest[0])
     elif command == "watch" and len(rest) <= 1:
         if not rest:
