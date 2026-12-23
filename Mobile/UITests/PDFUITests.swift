@@ -5,6 +5,10 @@ import XCTest
 final class PDFUITests: XCTestCase {
     private static let sample = "HarborGuide"
 
+    /// 断言失败会直接中断用例，defer 不执行。横竖屏在这里恢复，一条失败才不会连累后面的。
+    override func setUp() async throws { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
+    override func tearDown() async throws { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
+
     // MARK: - 用例
 
     /// 加文字、改字、加图片、撤销，关掉重开还在；导出，再打开导出的文件。
@@ -17,6 +21,9 @@ final class PDFUITests: XCTestCase {
         openPDF(Self.sample, in: app)
         removeMarkups(in: app)
         addText("Paid in full", in: app)
+        // 键盘收了又弹回来过（iOS 18.6，2026-12-24）：底栏跟着上下滑，紧接着的一下就点歪了。
+        let calm = Date().addingTimeInterval(1.2)
+        while Date() < calm { XCTAssertFalse(app.keyboards.firstMatch.exists, "The keyboard stays down after Done") }
         let text = app.buttons["pdf-markup-text"]
         XCTAssertEqual(text.label, "Paid in full")
         app.buttons["pdf-edit-text"].tap()
@@ -137,7 +144,6 @@ final class PDFUITests: XCTestCase {
     @MainActor func testRotationAndDarkMode() throws {
         continueAfterFailure = false
         let device = XCUIDevice.shared
-        defer { device.orientation = .portrait }
         let app = XCUIApplication()
         app.launch()
         openPDF(Self.sample, in: app)
@@ -145,6 +151,9 @@ final class PDFUITests: XCTestCase {
         removeMarkups(in: app)
         goToPage(2, in: app, screenshot: "PDF pages")
         device.orientation = .landscapeLeft
+        checkTools(in: app)
+        let page = app.descendants(matching: .any)["pdf-page-2"].frame, tools = app.buttons["pdf-pages"].frame
+        XCTAssertLessThan(abs(page.minY - tools.maxY), 60, "Page 2 stays at the top after rotating: \(page) below \(tools)")
         tryTools("landscape", in: app)
         device.orientation = .portrait
         tryTools("portrait", in: app)
@@ -267,7 +276,8 @@ final class PDFUITests: XCTestCase {
         XCTAssertTrue(filter.appears(within: 15), app.debugDescription)
         filter.tap()
         let entry = app.buttons["file-\(name).pdf"]
-        XCTAssertTrue(entry.has(\.isHittable, true, within: 15), app.debugDescription)
+        if !entry.has(\.isHittable, true, within: 10) { app.swipeUp() }
+        XCTAssertTrue(entry.has(\.isHittable, true, within: 10), app.debugDescription)
         entry.tap()
         XCTAssertTrue(app.buttons["pdf-add-text"].appears(within: 25), app.debugDescription)
     }
@@ -318,6 +328,9 @@ final class PDFUITests: XCTestCase {
         whileTyping()
         app.buttons["pdf-text-done"].tap()
         XCTAssertTrue(editor.disappears(within: 5))
+        // 键盘还在收的时候底栏也在滑，等它停稳再点别的。
+        XCTAssertTrue(app.keyboards.firstMatch.disappears(within: 10), app.debugDescription)
+        settle(app.buttons["pdf-undo"])
     }
 
     /// 上一次没跑完会留下草稿，清掉了重跑才不会接着上次的。
@@ -344,6 +357,16 @@ final class PDFUITests: XCTestCase {
 
     @MainActor private func markup(_ string: String, in app: XCUIApplication) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "pdf-markup-text", string)).firstMatch
+    }
+
+    /// 连着两次读到同一个位置才算停稳，最多等 5 秒。
+    @MainActor private func settle(_ element: XCUIElement) {
+        let deadline = Date().addingTimeInterval(5)
+        var last = CGRect.null
+        while element.frame != last, Date() < deadline {
+            last = element.frame
+            Thread.sleep(forTimeInterval: 0.2)
+        }
     }
 
     @MainActor private func focus(_ editor: XCUIElement) {
@@ -377,10 +400,11 @@ final class PDFUITests: XCTestCase {
             let editor = app.textViews["pdf-text-editor"].frame
             let box = markup("Note \(name)", in: app).frame
             keep("PDF \(name) typing", app)
-            // 小手机横过来，键盘和输入框就占满了高度，页面露不出来，只核对能打字。
-            if app.frame.height > 600 { XCTAssertLessThan(box.midY, editor.minY, "The text box stays above the keyboard panel") }
+            let canvas = app.scrollViews["pdf-canvas"].frame
+            XCTAssertLessThan(box.midY, editor.minY, "The text box stays above the keyboard panel")
+            XCTAssertGreaterThan(box.midY, canvas.minY, "The text box stays inside the canvas at \(canvas)")
         })
-        XCTAssertTrue(app.buttons["pdf-font-size"].isHittable, app.debugDescription)
+        XCTAssertTrue(app.buttons["pdf-font-size"].has(\.isHittable, true, within: 5), app.debugDescription)
         keep("PDF \(name) selected", app)
         deselect(in: app)
     }
