@@ -52,7 +52,9 @@ public struct PDFExportOptionsView: View {
         // 正在打页码：停一下再查，不为每个数字解析一遍。
         if wanted != nil { try? await Task.sleep(for: .milliseconds(150)) }
         guard !Task.isCancelled else { return }
-        let found = await Task.detached(priority: .userInitiated) { findLosses(wanted) }.value
+        let job = Task.detached(priority: .userInitiated) { findLosses(wanted) }
+        // 换了页码就不用把旧的查完。
+        let found = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
         guard !Task.isCancelled else { return }
         losses = found
         checking = false
@@ -161,6 +163,8 @@ public struct PDFExportOptionsView: View {
             String(localized: "This PDF is digitally signed. The signature won’t be valid in the exported file. The original keeps its signature.")
         case .attachments:
             String(localized: "Files attached to this PDF aren’t copied to the exported file. They stay in the original.")
+        case .missingPages:
+            String(localized: "Some additions are on pages this PDF no longer has, so they can’t be exported.")
         }
     }
 
