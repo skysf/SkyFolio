@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 import PDFKit
@@ -24,6 +25,9 @@ final class MobilePDF {
     private var revision = 0
     private var savedRevision = 0
     private var reloadGeneration = 0
+    /// 标注是照哪一版原文件摆的。只在原文件变过、用户还没确认时记着：又换回那一版，就不用再提示了。
+    /// 打开时草稿就对不上的，手上没有那一版，是 nil。
+    @ObservationIgnored private var placedOn: SHA256Digest?
     /// 正在打字时原文件变了，等打完再换，不打断输入。
     @ObservationIgnored private var changedWhileTyping = false
     @ObservationIgnored private var writing: Task<Void, Never>?
@@ -156,6 +160,7 @@ final class MobilePDF {
     func acceptChangedSource() {
         session.confirmPositions()
         sourceChanged = false
+        placedOn = nil
         revision += 1
         save()
     }
@@ -190,12 +195,13 @@ final class MobilePDF {
     func diskChanged() async {
         reloadGeneration += 1
         let generation = reloadGeneration
-        let access = access, current = source
+        let access = access, current = source, placed = placedOn, unknown = sourceChanged && placedOn == nil
         do {
-            let next = try await Task.detached(priority: .userInitiated) { () -> Loaded? in
+            let (next, before, isBack) = try await Task.detached(priority: .userInitiated) { () -> (Loaded?, SHA256Digest?, Bool) in
                 let bytes = try Self.read(access)
-                guard bytes != current else { return nil }
-                return Loaded(bytes: bytes, document: try PDFEditSession.prepare(bytes))
+                guard bytes != current else { return (nil, nil, false) }
+                let before = unknown ? nil : placed ?? SHA256.hash(data: current)
+                return (Loaded(bytes: bytes, document: try PDFEditSession.prepare(bytes)), before, before == SHA256.hash(data: bytes))
             }.value
             guard generation == reloadGeneration else { return }
             changedWhileTyping = next != nil && session.isEditingText
@@ -208,7 +214,8 @@ final class MobilePDF {
             observe(replacement)
             source = next.bytes
             session = replacement
-            sourceChanged = !replacement.markups.isEmpty
+            sourceChanged = !isBack && !replacement.markups.isEmpty
+            placedOn = sourceChanged ? before : nil
         } catch {
             guard generation == reloadGeneration else { return }
             problem = String(localized: "SkyFolio can’t read the original PDF any more. Your markups are still here. \(error.localizedDescription)")

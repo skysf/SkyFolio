@@ -12,7 +12,17 @@ import WebKit
 
 @main
 struct SkyFolioApp: App {
-    var body: some Scene { WindowGroup { DocumentLibrary().tint(FolioTheme.accent.color) } }
+    var body: some Scene {
+        WindowGroup { DocumentLibrary().tint(FolioTheme.accent.color).preferredColorScheme(Self.testScheme) }
+    }
+
+    /// 正式版不指定，跟着系统。UI 测试用它看深色：CI 的模拟器上 XCUIDevice.appearance 不起作用（iPadOS 26.5，2026-12-24）。
+    private static var testScheme: ColorScheme? {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["SKYFOLIO_TEST_APPEARANCE"] == "dark" { return .dark }
+        #endif
+        return nil
+    }
 }
 
 private enum MobileSection: Hashable {

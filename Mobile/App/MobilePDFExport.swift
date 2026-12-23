@@ -1,6 +1,7 @@
 import Darwin
 import SkyDocs
 import SkyFolioTheme
+import SkyPDFEditor
 import SkySheetFiles
 import SwiftUI
 import UniformTypeIdentifiers
@@ -82,7 +83,7 @@ struct MobilePDFExportSheet: View {
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("pdf-share")
                 Button(String(localized: "Choose Folder…")) { if isCurrent() { choosingFolder = true } }
-                    .buttonStyle(.borderedProminent)
+                    .modifier(PDFProminentButton())
                     .accessibilityIdentifier("pdf-choose-folder")
             }
             .controlSize(.large)
