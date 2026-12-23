@@ -75,8 +75,7 @@ public final class PDFCanvasModel {
     /// 看得见的瓦片（见 PDFTile）。
     private(set) var tiles: [PDFTile] = []
     /// 要滚动容器滚到哪里，只在路上有：到了，或者用户自己滚走了，就是 nil，视图随即松手。
-    /// 不一直留着：macOS 15 上跳转以后再滚走，画面会停在跳转的目标不动（2026-12-24 CI；macOS 26 上没有）。
-    /// 推测是滚动容器更新时又按还绑着的目标摆了一次。
+    /// 不一直留着：再去同一个地方时目标没变，滚动容器当作什么都没发生。
     /// 不把 ScrollPosition 直接放在这里：滚动容器每一轮都会往回写它，经过 @Observable 又触发下一轮，
     /// 到不了的位置（比如半个像素）会让它没完没了（2026-12-24 离屏自检抓到，占满一个核）。
     struct ScrollRequest: Equatable {
@@ -150,9 +149,13 @@ public final class PDFCanvasModel {
         if let request {
             if Self.near(rect.origin, request.point) {
                 self.request = nil
-            } else if contentChanged || Self.near(before, rect.origin) || request.earlier.contains(where: { Self.near($0, rect.origin) }) {
-                // 页面刚变大小，滚动容器按新的内容截了一下；或者报来的是出发前、前一次要去的位置：
-                // 还在半路上，别当成用户滚的，当前页也先不认。
+            } else if contentChanged {
+                // 页面刚变大小，滚动容器自己摆了一下，提过的那次可能是按旧的内容算的，也可能丢了
+                // （iOS 18 转屏时就停在别处，2026-12-24 录屏）。新的内容已经在了，再提一次。
+                scroll(to: request.point)
+                return
+            } else if Self.near(before, rect.origin) || request.earlier.contains(where: { Self.near($0, rect.origin) }) {
+                // 报来的是出发前、前一次要去的位置：还在半路上，别当成用户滚的，当前页也先不认。
                 return
             } else {
                 // 都不是，那就是用户滚走了：没到的那次作废，不能再把画面拉回去。
@@ -201,9 +204,14 @@ public final class PDFCanvasModel {
             revealFocus()
             return refreshVisible()
         }
-        let anchor = anchor(at: top)
+        let anchor = anchor(at: top), pending = request
         visible = rect
         apply(zoom: manualZoom ?? fitZoom, keeping: anchor, at: top)
+        // 画布变大小时，还没到的那次滚动会被滚动容器丢掉。页面大小没变、没有新的一次顶替它，就再提一次。
+        if let pending, request == pending {
+            scroll(to: pending.point)
+            refreshVisible()
+        }
         revealFocus()
     }
 
@@ -256,6 +264,8 @@ public final class PDFCanvasModel {
             let frame = next.frame(of: anchor.page)
             scroll(to: CGPoint(x: frame.minX + anchor.point.x * frame.width - visible.width * unit.x,
                                y: frame.minY + anchor.point.y * frame.height - visible.height * unit.y), resizing: true)
+            // 当前页是用户点名去的，页面变大变小以后还是它，不按露出多少重新认。
+            if settledOffset != nil { settledOffset = visible.origin }
         }
         refreshVisible()
         sharpen()

@@ -28,9 +28,14 @@ struct PDFCanvasView: View {
         .scrollPosition($position)
         .onChange(of: canvas.request, initial: true) { _, request in
             // 到了就松手，不留着目标（见 PDFCanvasModel.request）。
-            if let request { position.scrollTo(point: request.point) } else { position = ScrollPosition() }
+            if let request {
+                // 和上次一模一样的目标，滚动容器当作没变，不会再滚：差开百分之一个点，看不出来，但算新的一次。
+                var point = request.point
+                if position.point == point { point.y += point.y >= 0.01 ? -0.01 : 0.01 }
+                position.scrollTo(point: point)
+            } else { position = ScrollPosition() }
         }
-        .onScrollGeometryChange(for: Report.self) { Report(visible: $0.visibleRect, content: $0.contentSize) } action: { _, report in
+        .onScrollGeometryChange(for: Report.self) { Report($0) } action: { _, report in
             canvas.scrolled(to: report.visible, content: report.content)
         }
         .onScrollPhaseChange { _, phase in
@@ -43,7 +48,17 @@ struct PDFCanvasView: View {
         .onChange(of: displayScale) { canvas.displayScale = displayScale }
     }
 
-    private struct Report: Equatable { let visible: CGRect, content: CGSize }
+    private struct Report: Equatable {
+        let visible: CGRect, content: CGSize
+
+        init(_ geometry: ScrollGeometry) {
+            // visibleRect 连伸进安全区（底部横条）的那一截也算在里面，那里看不见。
+            let rect = geometry.visibleRect, insets = geometry.contentInsets
+            visible = CGRect(x: rect.minX + insets.leading, y: rect.minY + insets.top,
+                             width: rect.width - insets.leading - insets.trailing, height: rect.height - insets.top - insets.bottom)
+            content = geometry.contentSize
+        }
+    }
 
     private var magnify: some Gesture {
         MagnifyGesture()
