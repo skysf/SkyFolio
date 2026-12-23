@@ -38,7 +38,7 @@ func pdfPixelChecks() async {
             if zoom > 1 { stage.canvas.zoomIn(); stage.canvas.zoomIn() }
             for page in session.pageSizes.indices {
                 session.page = page
-                await stage.settle(500)
+                await stage.settleDrawn()
                 guard let screen = stage.picture(ofPage: page), let paper = exported.page(at: page).flatMap({ Raster(page: $0, scale: screen.scale) }) else {
                     fail("page \(page + 1) could not be drawn")
                     continue
@@ -72,7 +72,7 @@ func pdfPixelChecks() async {
         bareStage.canvas.actualSize()
         for page in bare.pageSizes.indices {
             bare.page = page
-            await bareStage.settle(500)
+            await bareStage.settleDrawn()
             guard let screen = bareStage.picture(ofPage: page), let paper = original.page(at: page).flatMap({ Raster(page: $0, scale: screen.scale) }) else {
                 fail("page \(page + 1) could not be drawn")
                 continue

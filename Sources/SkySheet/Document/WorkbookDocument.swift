@@ -103,6 +103,7 @@ final class WorkbookDocument: NSDocument {
 
     override func showWindows() {
         if WorkspaceWindowController.shared.revealTab(for: self) { return }
+        guard WorkspaceWindowController.usesUnifiedWindow else { return }
         super.showWindows()
     }
 

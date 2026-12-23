@@ -6,15 +6,16 @@ import SwiftUI
 /// 不在页面上直接放文本框：系统文本框的字距随字号变，放大以后换行会和导出对不上。
 struct PDFTextPanel: View {
     let session: PDFEditSession
+    /// 在改哪个文字框。由外面定下来，不从会话里现取：打完字的那一刻会话里已经没有了，面板还没拿走，
+    /// 这时换编号会再造一个空的输入框，把刚收起来的键盘又叫出来（2026-12-24 iPhone 录屏抓到）。
+    let id: UUID
     /// 只有一行高。
     var isShort = false
 
     var body: some View {
         HStack(alignment: isShort ? .center : .bottom, spacing: 10) {
             PDFTextInput(text: Binding(get: { session.editing?.string ?? "" }, set: { session.setEditingText($0) }),
-                         done: { session.finishEditing() })
-                // 换一个文字框就换一个输入框，重新全选，也不会把上一个的撤销带过来。
-                .id(session.editing?.id)
+                         isWanted: { session.editing?.id == id }, done: { session.finishEditing() })
                 .frame(height: isShort ? 38 : 74)
                 .background(FolioTheme.paper.color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(FolioTheme.rule.color) }
@@ -38,6 +39,8 @@ import Combine
 
 private struct PDFTextInput: NSViewRepresentable {
     @Binding var text: String
+    /// 还要不要这个输入框。晚到的要键盘不能作数。
+    let isWanted: () -> Bool
     let done: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -45,7 +48,8 @@ private struct PDFTextInput: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = PDFTypingView.scrollableTextView()
         scroll.drawsBackground = false
-        guard let view = scroll.documentView as? NSTextView else { return scroll }
+        guard let view = scroll.documentView as? PDFTypingView else { return scroll }
+        view.isWanted = isWanted
         view.isRichText = false
         view.importsGraphics = false
         view.allowsUndo = true
@@ -99,11 +103,13 @@ private struct PDFTextInput: NSViewRepresentable {
 
 /// 一放进窗口就能打字，而且全选着：新文字框里的占位字直接被替换掉。
 private final class PDFTypingView: NSTextView {
+    var isWanted: () -> Bool = { false }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         // 这时窗口还在摆视图，等它摆完再要键盘。
         Task { @MainActor [weak self] in
-            guard let self, let window, window.firstResponder !== self else { return }
+            guard let self, isWanted(), let window, window.firstResponder !== self else { return }
             window.makeFirstResponder(self)
             selectAll(nil)
         }
@@ -114,12 +120,15 @@ import UIKit
 
 private struct PDFTextInput: UIViewRepresentable {
     @Binding var text: String
+    /// 还要不要这个输入框。晚到的要键盘不能作数。
+    let isWanted: () -> Bool
     let done: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UITextView {
         let view = PDFTypingView()
+        view.isWanted = isWanted
         view.backgroundColor = .clear
         view.font = .preferredFont(forTextStyle: .body)
         view.adjustsFontForContentSizeCategory = true
@@ -147,11 +156,13 @@ private struct PDFTextInput: UIViewRepresentable {
 
 /// 一放进窗口就弹键盘，而且全选着：新文字框里的占位字直接被替换掉。
 private final class PDFTypingView: UITextView {
+    var isWanted: () -> Bool = { false }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         // 这时窗口还在摆视图，等它摆完再要键盘。
         Task { @MainActor [weak self] in
-            guard let self, window != nil, !isFirstResponder else { return }
+            guard let self, isWanted(), window != nil, !isFirstResponder else { return }
             becomeFirstResponder()
             selectAll(nil)
         }
