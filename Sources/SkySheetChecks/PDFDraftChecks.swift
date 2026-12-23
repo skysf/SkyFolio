@@ -289,6 +289,82 @@ func pdfDraftChecks() {
         }
     }
 
+    group("pdf drafts: a replaced PDF stays unconfirmed until the user accepts it") {
+        let fm = FileManager.default, newer = Data("%PDF another version".utf8)
+        /// 存过草稿的 Guide.pdf 被别的程序整份换掉（磁盘上是另一个文件了），用户还没确认，宿主传 nil 又存了一次。
+        func replaced(_ body: (PDFDraftStore, URL, URL) throws -> Void) throws {
+            let folder = try makeTemporaryDirectory(), file = folder.appendingPathComponent("Guide.pdf"), old = folder.appendingPathComponent("Old version.pdf")
+            let store = PDFDraftStore(root: folder.appendingPathComponent("Drafts"))
+            try source.write(to: file)
+            try store.save(marks, for: file, source: source)
+            try fm.moveItem(at: file, to: old)
+            try newer.write(to: file)
+            try store.save([marks[2], marks[0]], for: file, source: nil)
+            try body(store, file, old)
+        }
+        try replaced { store, file, old in
+            // 每次重开都还提示，再存几次也一样；标注还在原来的页上。
+            for _ in 0..<2 {
+                let draft = try store.load(for: file, source: newer)
+                checkEqual(draft?.sourceChanged, true, "still asks after reopening")
+                checkEqual(draft?.markups, [marks[2], marks[0]])
+                checkEqual(draft?.markups.map(\.page), [1, 2], "on the pages they were added to")
+                try store.save(draft?.markups ?? [], for: file, source: nil)
+            }
+            checkEqual(try store.load(for: file, source: source)?.sourceChanged, false, "the version it was made for still counts as confirmed")
+            // 确认了：记成现在这一版，不再提示。
+            try store.save([marks[2]], for: file, source: newer)
+            let accepted = try store.load(for: file, source: newer)
+            checkEqual(accepted?.sourceChanged, false, "no more asking once accepted")
+            checkEqual(accepted?.markups, [marks[2]])
+            // 从这时起草稿认的是新文件：关着时改了名也找得到，旧版那个文件拿不到。
+            let renamed = file.deletingLastPathComponent().appendingPathComponent("Renamed.pdf")
+            try fm.moveItem(at: file, to: renamed)
+            check(try store.load(for: old, source: source) == nil, "the old version has no draft any more")
+            checkEqual(try store.load(for: renamed, source: newer)?.markups, [marks[2]], "the accepted file is followed")
+        }
+        try replaced { store, file, _ in
+            // 还没确认就在开着的时候改名：跟着走，照样提示。
+            let renamed = file.deletingLastPathComponent().appendingPathComponent("Renamed.pdf")
+            try fm.moveItem(at: file, to: renamed)
+            try store.move(from: file, to: renamed)
+            let draft = try store.load(for: renamed, source: newer)
+            checkEqual(draft?.markups, [marks[2], marks[0]], "renamed while open")
+            checkEqual(draft?.sourceChanged, true)
+        }
+        try replaced { store, file, old in
+            // 草稿认的仍然是旧版那个文件：新文件挪走了，没确认过，不能跟着新文件走；旧版打开就是它的。
+            let renamed = file.deletingLastPathComponent().appendingPathComponent("Renamed.pdf")
+            try fm.moveItem(at: file, to: renamed)
+            check(try store.load(for: renamed, source: newer) == nil, "an unconfirmed file does not own the draft")
+            let draft = try store.load(for: old, source: source)
+            checkEqual(draft?.markups, [marks[2], marks[0]], "the version it was made for does")
+            checkEqual(draft?.sourceChanged, false)
+        }
+        try replaced { store, file, _ in
+            // 图片坏了、整份重写时，也不能忘了是照哪一版摆的。
+            try spoil(draftURL(store, draftFiles(store).first { $0 != "draft.json" } ?? ""))
+            try store.save(marks, for: file, source: nil)
+            checkEqual(try store.load(for: file, source: newer)?.sourceChanged, true)
+            checkEqual(try store.load(for: file, source: source)?.sourceChanged, false, "rewriting a damaged draft keeps the version")
+        }
+        // 从来没存过就传 nil：对不上任何文件，问到确认为止。
+        let folder = try makeTemporaryDirectory(), file = folder.appendingPathComponent("New.pdf")
+        let store = PDFDraftStore(root: folder.appendingPathComponent("Drafts"))
+        try newer.write(to: file)
+        try store.save(marks, for: file, source: nil)
+        for bytes in [newer, source, Data()] { checkEqual(try store.load(for: file, source: bytes)?.sourceChanged, true, "matches no file") }
+        // 只改了大小写、还没确认时又存过：后存的算数，照样提示。
+        let cased = folder.appendingPathComponent("new.pdf")
+        try fm.moveItem(at: file, to: cased)
+        try store.save([marks[0]], for: file, source: nil)
+        try store.move(from: file, to: cased)
+        checkEqual(try store.load(for: cased, source: newer)?.markups, [marks[0]], "letter case changed before accepting")
+        checkEqual(try store.load(for: cased, source: newer)?.sourceChanged, true)
+        try store.save([marks[0]], for: cased, source: newer)
+        checkEqual(try store.load(for: cased, source: newer)?.sourceChanged, false)
+    }
+
     group("pdf drafts: a copy never gets the original's markup") {
         let folder = try makeTemporaryDirectory(), fm = FileManager.default
         let store = PDFDraftStore(root: folder.appendingPathComponent("Drafts"))

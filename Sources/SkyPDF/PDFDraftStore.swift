@@ -72,11 +72,16 @@ public struct PDFDraftStore: Sendable {
     /// 空数组等于删掉草稿。读不全的旧草稿整份挪到一边，不盖掉、也不删；这份从头写全，图片用内存里的好数据。
     /// 同一份文件的几次保存，由调用方按改动的先后一个一个调（Mac 和移动端都是这样）；这里只保证不会两个同时写。
     /// 要算原 PDF 和图片的哈希（每 100 MB 大约 0.1 秒），大文件请放在后台调。
-    public func save(_ markups: [PDFMarkup], for file: URL, source: Data) throws {
+    ///
+    /// source 是用户认可过位置的那一版原文件。原文件被别的程序换掉、用户还没确认时传 nil：照旧记着草稿里原来那一版，
+    /// 没有就当作对不上任何文件，再打开仍然提示。宿主关掉再开以后手上没有旧文件，只有草稿里有它的哈希。
+    public func save(_ markups: [PDFMarkup], for file: URL, source: Data?) throws {
         try Self.known.withLock { known in
             let fm = FileManager.default
             let folder = folder(for: file)
             var previous = try? manifest(in: folder)
+            // 图片坏了的旧草稿下面要挪开，它记的是哪一版原文件照样有用。
+            let recorded = previous
             // 说明读不懂（nil）、上次打开没读出来、图片缺了或变了，都算读不全：用户没看到里面有什么，盖掉就找不回来了。
             if previous == nil || known[folder.path]?.failed == true || !hasPhotos(of: previous, in: folder, &known) {
                 if fm.fileExists(atPath: folder.appendingPathComponent(Self.manifestName).path) { try setAside(folder, "unreadable", &known) }
@@ -108,7 +113,8 @@ public struct PDFDraftStore: Sendable {
                 return Item(id: markup.id, page: markup.page, frame: markup.frame, content: content)
             }
             // 先有图片，再换说明：说明在，它提到的图片就一定都在。旧图片最后才收。
-            let next = Manifest(version: Manifest.current, source: Self.digest(source), file: SourceFile(file) ?? previous?.file,
+            let next = Manifest(version: Manifest.current, source: source.map(Self.digest) ?? recorded?.source ?? "",
+                                file: source == nil ? recorded?.file : SourceFile(file) ?? recorded?.file,
                                 path: key(PDFFileIdentity.realPath(file)), items: items)
             try write(JSONEncoder().encode(next), to: folder.appendingPathComponent(Self.manifestName))
             for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where name != Self.manifestName && !images.contains(name) {
@@ -128,10 +134,10 @@ public struct PDFDraftStore: Sendable {
             let written = folder(at: PDFFileIdentity.realPath(old.deletingLastPathComponent()) + "/" + old.lastPathComponent)
             guard from != to || written != to else { return }
             let there = try? manifest(in: to)
-            // 新位置的草稿也可能就是它自己的：同一次改名来问两遍，或者改名以后已经又存过。
-            let own = there?.file != nil && there?.file == SourceFile(new)
+            // 新位置的草稿也可能就是它自己的：同一次改名来问两遍，或者改名以后已经又存过。只改大小写的位置没变，一定是。
+            let own = if let there { from == to || there.file != nil && there.file == SourceFile(new) } else { false }
             guard let left = [from, written].first(where: { $0 != to && fm.fileExists(atPath: $0.path) }) ?? leftBehind(by: new, except: to) else {
-                if from != to, there != nil, !own { try setAside(to, "replaced", &known) }
+                if there != nil, !own { try setAside(to, "replaced", &known) }
                 return
             }
             // 两份都是它的，留后存的那份。旧的也不能留在原处，不然用户清空标注以后它又冒出来。
@@ -146,9 +152,9 @@ public struct PDFDraftStore: Sendable {
     private struct Manifest: Codable {
         static let current = 1
         let version: Int
-        /// 存草稿时原 PDF 的 SHA-256。
+        /// 标注的位置是照哪一版原 PDF 摆的，SHA-256。空的对不上任何文件。
         let source: String
-        /// 存草稿时原 PDF 是磁盘上的哪个文件。两份内容一样的合同只有它分得开。
+        /// 那一版是磁盘上的哪个文件。两份内容一样的合同只有它分得开。
         var file: SourceFile?
         /// 存草稿时原 PDF 在哪，写法和 key 一样。
         var path: String?
@@ -293,7 +299,8 @@ public struct PDFDraftStore: Sendable {
     private func carry(_ from: URL, to folder: URL, for file: URL, _ known: inout [String: Known]) throws {
         // 说明读不懂的原样跟着走，打开时再照实说。
         if var next = try? manifest(in: from) {
-            next.file = SourceFile(file) ?? next.file
+            // 存的时候正好看不到文件，现在补上。记着的不改，对不上任何文件的也不补：原文件换过、用户还没确认时就是这两种。
+            if next.file == nil, !next.source.isEmpty { next.file = SourceFile(file) }
             next.path = key(PDFFileIdentity.realPath(file))
             try write(JSONEncoder().encode(next), to: from.appendingPathComponent(Self.manifestName))
         }
