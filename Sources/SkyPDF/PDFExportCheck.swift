@@ -4,7 +4,7 @@ import PDFKit
 
 /// 导出的文件读回来以后和原来的比什么。比不上就不交给用户，所以只拦真的错：丢页、转错、链接跳错、内容或标注没画上。
 enum PDFExportCheck {
-    /// 一项要核对的东西：文字和页码要一样，坐标差 1 点以内算一样。不能先取整再比，595.25 这种尺寸
+    /// 一项要核对的东西：文字和页码要一样，坐标差 1 点以内算一样（大得离谱的坐标按万分之一）。不能先取整再比，595.25 这种尺寸
     /// 写一次差一丁点就会取到两边去，好好的文件反而导不出来。
     struct Fact: Equatable {
         let label: String
@@ -12,55 +12,89 @@ enum PDFExportCheck {
 
         static func == (one: Fact, other: Fact) -> Bool {
             one.label == other.label && one.numbers.count == other.numbers.count
-                && zip(one.numbers, other.numbers).allSatisfy { abs($0 - $1) <= 1 }
+                && zip(one.numbers, other.numbers).allSatisfy { abs($0 - $1) <= max(1, abs($0) / 10_000) }
+        }
+    }
+
+    /// 导出的文件应该是什么样：每页的尺寸、链接和表单，再加目录。按原文件算，不看改过的内存。
+    struct Expectation {
+        private let pages: [[Fact]]
+        private let outline: [Fact]
+
+        init(map: PDFPageMap, outline: PDFExportOutline) throws {
+            func target(_ page: Int, _ point: CGPoint) -> (label: String, numbers: [CGFloat]) { ("to \(map.newNumbers[page] ?? -1)", PDFExportCheck.numbers(point)) }
+            pages = try map.kept.map { number in
+                try Task.checkCancellation()
+                let page = map.originals[number]
+                return [PDFExportCheck.boxes(page)] + page.annotations.compactMap { annotation in
+                    guard annotation.type == "Link", let destination = annotation.internalDestination else { return PDFExportCheck.fact(annotation, on: page) }
+                    switch map.place(destination) {
+                    case .outside: return PDFExportCheck.fact(annotation, on: page)
+                    case .dropped: return nil
+                    case .kept(let page, let point): return PDFExportCheck.fact(annotation, on: map.originals[number], target: target(page, point))
+                    }
+                }
+            }
+            var facts: [Fact] = []
+            func walk(_ entries: [PDFExportOutline.Entry], depth: Int) {
+                for entry in entries {
+                    let place = entry.target.map { target($0.page, $0.point) } ?? ("", [])
+                    facts.append(Fact(label: "\(depth) \(entry.label) \(place.0)", numbers: place.1))
+                    walk(entry.children, depth: depth + 1)
+                }
+            }
+            walk(outline.entries, depth: 0)
+            self.outline = facts
+        }
+
+        func matches(_ document: PDFDocument) throws -> Bool {
+            guard document.pageCount == pages.count, let map = try? PDFPageMap(document, keeping: Array(pages.indices)) else { return false }
+            func target(_ destination: PDFDestination?) -> (label: String, numbers: [CGFloat]) {
+                guard let destination, case .kept(let page, let point) = map.place(destination) else { return ("", []) }
+                return ("to \(page)", PDFExportCheck.numbers(point))
+            }
+            for (page, expected) in zip(map.originals, pages) {
+                try Task.checkCancellation()
+                let facts = [PDFExportCheck.boxes(page)] + page.annotations.compactMap {
+                    PDFExportCheck.fact($0, on: page, target: $0.type == "Link" ? target($0.internalDestination) : ("", []))
+                }
+                guard facts == expected else { return false }
+            }
+            var facts: [Fact] = []
+            func walk(_ item: PDFOutline, depth: Int) {
+                guard depth < PDFExportOutline.maximumDepth else { return }
+                for child in (0..<item.numberOfChildren).compactMap(item.child(at:)) {
+                    let place = target(child.destination)
+                    facts.append(Fact(label: "\(depth) \(child.label ?? "") \(place.label)", numbers: place.numbers))
+                    walk(child, depth: depth + 1)
+                }
+            }
+            if let root = document.outlineRoot { walk(root, depth: 0) }
+            return facts == outline
         }
     }
 
     /// 一页的尺寸和方向。PDFKit 写文件时会把 mediaBox 的原点挪到 (0, 0)，内容跟着挪，所以裁剪框比相对位置。
-    static func boxes(_ page: PDFPage) -> Fact {
+    private static func boxes(_ page: PDFPage) -> Fact {
         let media = page.bounds(for: .mediaBox), crop = page.bounds(for: .cropBox)
         return Fact(label: "\(page.rotation)", numbers: [media.width, media.height, crop.minX - media.minX, crop.minY - media.minY,
                                                          crop.width, crop.height])
     }
 
-    /// 每一页的链接和表单，再加目录：写之前内存里的，和写完读回来的，应该一样。
-    static func structure(_ document: PDFDocument) -> [[Fact]] {
-        var numbers: [ObjectIdentifier: Int] = [:]
-        let all = (0..<document.pageCount).compactMap(document.page(at:))
-        for (number, page) in all.enumerated() { numbers[ObjectIdentifier(page)] = number }
-        func target(_ destination: PDFDestination?) -> String {
-            destination?.page.flatMap { numbers[ObjectIdentifier($0)] }.map { "to \($0)" } ?? ""
+    private static func numbers(_ point: CGPoint) -> [CGFloat] { [point.x, point.y].filter { $0 != kPDFDestinationUnspecifiedValue } }
+
+    /// 只记链接和表单栏，别的注释不核对。
+    private static func fact(_ annotation: PDFAnnotation, on page: PDFPage, target: (label: String, numbers: [CGFloat]) = ("", [])) -> Fact? {
+        let origin = page.bounds(for: .mediaBox).origin, bounds = annotation.bounds
+        let place = [bounds.minX - origin.x, bounds.minY - origin.y, bounds.width, bounds.height]
+        switch annotation.type {
+        case "Link": return Fact(label: "link \(annotation.url?.absoluteString ?? "") \(target.label)", numbers: place + target.numbers)
+        case "Widget":
+            // 按钮看勾没勾，不看值：只能点的按钮本来没有值，PDFKit 写一遍就变成 Off，没有丢东西。
+            let value = annotation.widgetFieldType == .button ? "\(annotation.buttonWidgetState.rawValue)" : annotation.widgetStringValue ?? ""
+            return Fact(label: "field \(annotation.fieldName ?? "") \(value)", numbers: place)
+        default: return nil
         }
-        /// 目标点在内存里已经减过原点（Job 的 redirect），这里不用再减。
-        func point(_ destination: PDFDestination?) -> [CGFloat] {
-            destination.map { [$0.point.x, $0.point.y].filter { $0 != kPDFDestinationUnspecifiedValue } } ?? []
-        }
-        var facts = all.map { page in
-            let origin = page.bounds(for: .mediaBox).origin
-            return page.annotations.compactMap { annotation -> Fact? in
-                let place = [annotation.bounds.minX - origin.x, annotation.bounds.minY - origin.y, annotation.bounds.width, annotation.bounds.height]
-                switch annotation.type {
-                case "Link":
-                    let destination = annotation.destination ?? (annotation.action as? PDFActionGoTo)?.destination
-                    return Fact(label: "link \(annotation.url?.absoluteString ?? "") \(target(destination))", numbers: place + point(destination))
-                case "Widget":
-                    // 按钮看勾没勾，不看值：只能点的按钮本来没有值，PDFKit 写一遍就变成 Off，没有丢东西。
-                    let value = annotation.widgetFieldType == .button ? "\(annotation.buttonWidgetState.rawValue)" : annotation.widgetStringValue ?? ""
-                    return Fact(label: "field \(annotation.fieldName ?? "") \(value)", numbers: place)
-                default: return nil
-                }
-            }
-        }
-        var outline: [Fact] = []
-        func walk(_ item: PDFOutline, depth: Int) {
-            for child in (0..<item.numberOfChildren).compactMap(item.child(at:)) {
-                outline.append(Fact(label: "\(depth) \(child.label ?? "") \(target(child.destination))", numbers: point(child.destination)))
-                walk(child, depth: depth + 1)
-            }
-        }
-        if let root = document.outlineRoot { walk(root, depth: 0) }
-        facts.append(outline)
-        return facts
     }
 
     /// 重画过的页：原内容加标注直接画成像素，和导出的页比。整页比一次，每一项标注的范围再单独比一次，
