@@ -12,6 +12,25 @@ func pdfFormChecks() {
         PDFMarkup(page: page, frame: CGRect(x: x, y: y, width: 60, height: 20), content: .text(PDFMarkupText(string: "Ink 墨", fontSize: 14)))
     }
 
+    let isClassic = systemWritesClassicLayout()
+    if !isClassic { print("NOTE: this system writes PDFs in a layout SkyFolio doesn't append to; the form checks cover the fallback instead") }
+    /// 导出一次，核对表单登记，返回导出的文件。系统的写法认得出来时一定要补得成；认不出来时，要老实提示，而且什么都没追加。
+    func registered(_ source: Data, _ markups: [PDFMarkup], _ pages: [Int]? = nil, expected: [String: [String]], _ name: String) throws -> Data {
+        let losses = try PDFExporter.losses(exporting: source, markups: markups, pages: pages)
+        let result = try PDFExporter.export(source, markups: markups, pages: pages), written = WrittenPDF(result)
+        guard isClassic else {
+            checkEqual(losses, [.forms], "\(name): the user is told")
+            checkEqual(written.sections, 1, "\(name): nothing appended")
+            return result
+        }
+        checkEqual(losses, [], "\(name): nothing to warn about")
+        checkEqual(written.sections, 2, "\(name): the fields were registered again")
+        checkEqual(written.fields, expected, "\(name): registered names and values")
+        // problems 里就有这一条：Fields 指的必须是页面 /Annots 里的那个对象。
+        checkEqual(written.problems, [], name)
+        return result
+    }
+
     group("pdf forms: every kept field stays registered, pointing at the field on the page") {
         let source = formSample(), secondPage: Set = ["tide", "second", "note"]
         checkEqual(WrittenPDF(source).fields, formValues, "test setup")
@@ -28,10 +47,7 @@ func pdfFormChecks() {
         ]
         for (name, markups, pages, expected) in cases {
             do {
-                checkEqual(try PDFExporter.losses(exporting: source, markups: markups, pages: pages), [], "\(name): nothing to warn about")
-                let result = try PDFExporter.export(source, markups: markups, pages: pages), written = WrittenPDF(result)
-                checkEqual(written.fields, expected, "\(name): registered names and values")
-                checkEqual(written.problems, [], name)
+                let result = try registered(source, markups, pages, expected: expected, name)
                 // PDFKit 自己读回来也还是那几个栏，名字、值、只读都对。
                 let widgets = try PDFSource.open(result).allWidgets
                 checkEqual(Set(widgets.compactMap(\.fieldName)), Set(expected.keys), "\(name): PDFKit agrees")
@@ -59,12 +75,17 @@ func pdfFormChecks() {
             }
         }
         checkEqual(markups.count, 9, "test setup: one of them is over the field")
-        checkEqual(try PDFExporter.losses(exporting: guide, markups: markups), [], "an ordinary form gets no warning")
-        let result = try PDFExporter.export(guide, markups: markups), written = WrittenPDF(result)
-        checkEqual((String(data: result, encoding: .isoLatin1) ?? "").matches(of: /startxref/).count, 2, "the fields were registered again")
-        checkEqual(written.fields, ["vessel": ["MV Lantern"]])
-        // problems 里就有这一条：Fields 指的必须是页面 /Annots 里的那个对象。
-        checkEqual(written.problems, [], "Fields point at the field on the page")
+        _ = try registered(guide, markups, expected: ["vessel": ["MV Lantern"]], "the shared sample")
+    }
+
+    group("pdf forms: whatever script the markup is in") {
+        // 每种文字用的字体不同，系统写出来的文件也跟着变：有的会留下占了号没写的对象。CI 装的字体和本机不一样，
+        // 只试一种文字，在一台机器上过了，在另一台上还会不过（2026-12-24 就是这样漏掉的）。
+        let guide = try Data(contentsOf: fixtureURL("Documents/HarborGuide.pdf"))
+        for text in ["Harbor", "港口", "港のひらがな", "항구", "ท่าเรือ", "ميناء", "⚓️🚢", "Harbor 港口 항구 ท่าเรือ ميناء 🚢 ∑ 𝒜 བོད"] {
+            let marks = (0..<4).map { PDFMarkup(page: $0, frame: CGRect(x: 150, y: 298, width: 160, height: 20), content: .text(PDFMarkupText(string: text, fontSize: 14))) }
+            _ = try registered(guide, marks, expected: ["vessel": ["MV Lantern"]], text)
+        }
     }
 
     group("pdf forms: fill the exported form in, save it, open it again") {
@@ -127,6 +148,14 @@ func pdfFormChecks() {
     }
 }
 
+/// 系统现在是不是还用传统的写法：一段明文的 xref，对象不压缩。直接看它原样写出来的一份，不问产品代码。
+private func systemWritesClassicLayout() -> Bool {
+    guard let data = PDFDocument(data: formSample())?.dataRepresentation(), let text = String(data: data, encoding: .isoLatin1),
+          let start = text.matches(of: /startxref\s+(\d+)/).last.flatMap({ Int($0.1) }) else { return false }
+    return data.dropFirst(start).starts(with: Data("xref".utf8)) && text.contains("trailer")
+        && !["/ObjStm", "/XRef", "/Prev", "/Encrypt"].contains(where: text.contains)
+}
+
 private extension PDFDocument {
     var allWidgets: [PDFAnnotation] { (0..<pageCount).flatMap { page(at: $0)?.annotations ?? [] }.filter { $0.type == "Widget" } }
 }
@@ -178,6 +207,8 @@ struct WrittenPDF {
     private(set) var fields: [String: [String]] = [:]
     /// 结构上不对的地方，空的才算好。
     private(set) var problems: [String] = []
+    /// 有几段 xref：1 是没追加过。
+    private(set) var sections = 0
 
     init(_ data: Data) {
         text = String(data: data, encoding: .isoLatin1) ?? ""
@@ -222,27 +253,26 @@ struct WrittenPDF {
         }
     }
 
-    /// 从最后一个 startxref 顺着 Prev 往回，每一条都要正好指到那个对象。
+    /// 从最后一个 startxref 顺着 Prev 往回。追加的那段每一条都要正好指到那个对象；系统自己写的那段，
+    /// 可以有占了号没写的，只要没有谁指着它。
     private mutating func checkOffsets() {
         let bytes = Array(text.unicodeScalars)
         func slice(_ from: Int, _ count: Int) -> String { from >= 0 && from < bytes.count ? String(String.UnicodeScalarView(bytes[from..<min(bytes.count, from + count)])) : "" }
-        var next = text.matches(of: /startxref\s+(\d+)/).last.flatMap { Int($0.1) }, sections = 0
+        var next = text.matches(of: /startxref\s+(\d+)/).last.flatMap { Int($0.1) }
         while let start = next, sections < 5 {
             sections += 1
             guard let table = slice(start, bytes.count).prefixMatch(of: /xref\s+((?:\d+ \d+\s+(?:\d{10} \d{5} [nf]\s{1,2})*)+)trailer\s*<<([\s\S]*?)startxref/) else {
                 return problems.append("no xref table at \(start)")
             }
+            next = table.2.firstMatch(of: /\/Prev (\d+)/).flatMap { Int($0.1) }
             var number = 0
             for line in table.1.split(whereSeparator: \.isNewline) {
                 let parts = line.split(separator: " ")
                 if parts.count == 2 { number = Int(parts[0]) ?? 0; continue }
-                let offset = Int(parts[0]) ?? -1
-                // 系统有时占了号却没写那个对象，偏移记成 0；没有谁指着它就不碍事。
-                let unused = offset == 0 && !text.contains(" \(number) 0 R")
-                if parts.last == "n", !unused, !slice(offset, 20).hasPrefix("\(number) 0 obj") { problems.append("xref entry \(number) is wrong") }
+                if parts.last == "n", !slice(Int(parts[0]) ?? -1, 20).hasPrefix("\(number) 0 obj"),
+                   next != nil || [" ", "["].contains(where: { text.contains("\($0)\(number) 0 R") }) { problems.append("xref entry \(number) is wrong") }
                 number += 1
             }
-            next = table.2.firstMatch(of: /\/Prev (\d+)/).flatMap { Int($0.1) }
         }
     }
 

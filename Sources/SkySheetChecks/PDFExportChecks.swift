@@ -296,13 +296,16 @@ func pdfExportChecks() {
         let source = try Data(contentsOf: fixtureURL("Documents/HarborGuide.pdf"))
         checkEqual(try PDFExporter.export(source, markups: []), source, "no markup")
         checkEqual(try PDFExporter.export(source, markups: [textMarkup(0, "  \n")], pages: [0, 1, 2, 3]), source, "blank text draws nothing")
-        // 原 PDF 被换成页数更少的一份：画不上去，但不能不说。
-        checkEqual(try PDFExporter.export(source, markups: [textMarkup(99, "Nowhere")]), source, "markup on a page that is gone cannot be drawn")
-        checkEqual(try PDFExporter.losses(exporting: source, markups: [textMarkup(99, "Nowhere")]), [.missingPages], "and the user is told")
-        checkEqual(try PDFExporter.losses(exporting: source, markups: [textMarkup(0, "Here"), textMarkup(4, "Nowhere")], pages: [0]), [.missingPages])
-        checkEqual(try PDFExporter.losses(exporting: source, markups: [textMarkup(0, "Here"), textMarkup(3, "Not chosen")], pages: [0]), [],
+        // 原 PDF 被换成页数更少的一份：画不上去，但不能不说。用没有表单的文件，只看这一件事。
+        var plain = RawPDF()
+        for page in plain.reservePages(4) { plain.page(page, "/MediaBox [0 0 300 300]", content: "") }
+        let shorter = plain.finish()
+        checkEqual(try PDFExporter.export(shorter, markups: [textMarkup(99, "Nowhere")]), shorter, "markup on a page that is gone cannot be drawn")
+        checkEqual(try PDFExporter.losses(exporting: shorter, markups: [textMarkup(99, "Nowhere")]), [.missingPages], "and the user is told")
+        checkEqual(try PDFExporter.losses(exporting: shorter, markups: [textMarkup(0, "Here"), textMarkup(4, "Nowhere")], pages: [0]), [.missingPages])
+        checkEqual(try PDFExporter.losses(exporting: shorter, markups: [textMarkup(0, "Here"), textMarkup(3, "Not chosen")], pages: [0]), [],
                    "pages the user left out are not missing")
-        checkEqual(try PDFExporter.losses(exporting: source, markups: [textMarkup(99, " ")]), [], "blank text is not markup")
+        checkEqual(try PDFExporter.losses(exporting: shorter, markups: [textMarkup(99, " ")]), [], "blank text is not markup")
         checkThrows(PDFExportError.noPages) { try PDFExporter.export(source, markups: [], pages: []) }
         checkThrows(PDFExportError.noPages) { try PDFExporter.export(source, markups: [], pages: [9]) }
         checkThrows(PDFExportError.renderFailed(page: 2)) {
