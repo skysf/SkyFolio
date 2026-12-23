@@ -1,0 +1,270 @@
+import CoreGraphics
+import Foundation
+import PDFKit
+import SkyPDF
+
+/// 导出以后还是不是一份表单。这里直接读文件里的对象，不经 PDFKit 也不经 Core Graphics：
+/// PDFKit 按页面上的栏认表单，登记（AcroForm / Fields）丢了它照样能填，拿它读回来查不出问题（2026-12-24 用 Poppler 查出来的）。
+@MainActor
+func pdfFormChecks() {
+    let ink = { (page: Int, x: CGFloat, y: CGFloat) in
+        PDFMarkup(page: page, frame: CGRect(x: x, y: y, width: 60, height: 20), content: .text(PDFMarkupText(string: "Ink", fontSize: 14)))
+    }
+
+    group("pdf forms: every kept field stays registered, pointing at the field on the page") {
+        let source = formSample(), secondPage: Set = ["tide", "second", "note"]
+        checkEqual(WrittenPDF(source).fields, formValues, "test setup")
+        checkEqual(WrittenPDF(source).problems, [], "test setup")
+        // 「压住栏」的那一处正盖在 name 上；(220, 260) 那里什么都没有。
+        let cases: [(String, [PDFMarkup], [Int]?, [String: [String]])] = [
+            ("only a page without fields marked", [ink(2, 10, 10)], nil, formValues),
+            ("marked beside the fields", [ink(0, 220, 260)], nil, formValues),
+            ("marked over a field", [ink(0, 25, 22)], nil, formValues),
+            ("every page marked", [ink(0, 25, 22), ink(0, 220, 260), ink(1, 220, 260), ink(2, 10, 10)], nil, formValues),
+            ("first page only", [ink(0, 25, 22)], [0], formValues.filter { !["second", "note"].contains($0.key) }),
+            ("second page only, unmarked", [], [1], formValues.filter { secondPage.contains($0.key) }),
+            ("second page only, marked", [ink(1, 220, 260)], [1], formValues.filter { secondPage.contains($0.key) })
+        ]
+        for (name, markups, pages, expected) in cases {
+            do {
+                checkEqual(try PDFExporter.losses(exporting: source, markups: markups, pages: pages), [], "\(name): nothing to warn about")
+                let result = try PDFExporter.export(source, markups: markups, pages: pages), written = WrittenPDF(result)
+                checkEqual(written.fields, expected, "\(name): registered names and values")
+                checkEqual(written.problems, [], name)
+                // PDFKit 自己读回来也还是那几个栏，名字、值、只读都对。
+                let widgets = try PDFSource.open(result).allWidgets
+                checkEqual(Set(widgets.compactMap(\.fieldName)), Set(expected.keys), "\(name): PDFKit agrees")
+                for widget in widgets where widget.widgetFieldType == .text {
+                    checkEqual(widget.widgetStringValue ?? "", expected[widget.fieldName ?? ""]?.first ?? "", "\(name): \(widget.fieldName ?? "")")
+                    checkEqual(widget.isReadOnly, widget.fieldName == "locked", "\(name): \(widget.fieldName ?? "") read-only")
+                }
+            } catch { fail("\(name): \(error)") }
+        }
+        let guide = try Data(contentsOf: fixtureURL("Documents/HarborGuide.pdf"))
+        let marked = WrittenPDF(try PDFExporter.export(guide, markups: (0..<4).map { ink($0, 150, 298) }))
+        checkEqual(marked.fields, ["vessel": ["MV Lantern"]], "the shared sample")
+        checkEqual(marked.problems, [], "the shared sample")
+    }
+
+    group("pdf forms: fill the exported form in, save it, open it again") {
+        let exported = try PDFSource.open(PDFExporter.export(formSample(), markups: [ink(0, 25, 22), ink(1, 220, 260)]))
+        for widget in exported.allWidgets {
+            switch widget.fieldName {
+            case "name": widget.widgetStringValue = "MV Tern 燕鸥"
+            case "ship.flag": widget.widgetStringValue = "Red"
+            default: break
+            }
+        }
+        let saved = exported.dataRepresentation().flatMap(PDFDocument.init(data:))?.allWidgets ?? []
+        checkEqual(saved.first { $0.fieldName == "name" }?.widgetStringValue, "MV Tern 燕鸥")
+        checkEqual(saved.first { $0.fieldName == "ship.flag" }?.widgetStringValue, "Red", "a nested field")
+        checkEqual(saved.filter { $0.fieldName == "tide" }.map(\.buttonWidgetState), [.onState, .offState], "radio buttons")
+    }
+
+    group("pdf forms: files without a form are left exactly as PDFKit wrote them") {
+        var pdf = RawPDF()
+        let pages = pdf.reservePages(2)
+        for page in pages { pdf.page(page, "/MediaBox [0 0 300 300]", content: "") }
+        let plain = pdf.finish()
+        for (name, result) in [("no form", try PDFExporter.export(plain, markups: [ink(0, 10, 10)])),
+                               ("fields only on a dropped page", try PDFExporter.export(formSample(), markups: [ink(2, 10, 10)], pages: [2]))] {
+            let text = String(data: result, encoding: .isoLatin1) ?? ""
+            checkEqual(text.matches(of: /startxref/).count, 1, "\(name): nothing appended")
+            check(text.hasSuffix("%%EOF\n") && !text.contains("/Prev"), "\(name): ends where PDFKit ended it")
+            checkEqual(WrittenPDF(result).fields, [:], "\(name): no fields")
+        }
+    }
+
+    group("pdf forms: a form that can't be registered again still exports, and says so") {
+        // 套了 40 层的字段：超过了肯看的深度，不敢说补全了。
+        var pdf = RawPDF()
+        let pages = pdf.reservePages(1), levels = (0..<40).map { _ in pdf.add() }
+        for (index, level) in levels.enumerated() {
+            let parent = index == 0 ? "" : "/Parent \(levels[index - 1]) 0 R"
+            pdf.set(level, index == 39 ? "<< /Type /Annot /Subtype /Widget /FT /Tx /T (l39) /V (Deep) /DA (/F1 9 Tf 0 g) /F 4 /Rect [20 20 120 40] \(parent) >>"
+                : "<< /T (l\(index)) \(parent) /Kids [\(levels[index + 1]) 0 R] >>")
+        }
+        let shallow = pdf.add("<< /Type /Annot /Subtype /Widget /FT /Tx /T (top) /V (Up) /DA (/F1 9 Tf 0 g) /F 4 /Rect [20 60 120 80] >>")
+        pdf.page(pages[0], "/MediaBox [0 0 300 300]", content: "", annotations: [levels[39], shallow])
+        let source = pdf.finish(catalog: "/AcroForm << /Fields [\(levels[0]) 0 R \(shallow) 0 R] /DR << \(pdf.fonts) >> >>")
+        let losses = try PDFExporter.losses(exporting: source, markups: [ink(0, 200, 20)])
+        check(losses.contains(.forms), "the user is told: \(losses)")
+        let result = try PDFExporter.export(source, markups: [ink(0, 200, 20)])
+        checkEqual(try PDFSource.open(result).allWidgets.compactMap(\.widgetStringValue).sorted(), ["Deep", "Up"], "the fields are still there")
+        checkEqual((String(data: result, encoding: .isoLatin1) ?? "").matches(of: /startxref/).count, 1, "and nothing half-done was appended")
+    }
+
+    group("pdf forms: what losses prepared is only used for the same export") {
+        let source = formSample()
+        _ = try PDFExporter.losses(exporting: source, markups: [ink(0, 220, 260)])
+        let other = PDFMarkup(page: 1, frame: CGRect(x: 200, y: 200, width: 90, height: 20), content: .text(PDFMarkupText(string: "Different")))
+        let result = try PDFSource.open(PDFExporter.export(source, markups: [other]))
+        checkEqual(result.findString("Different", withOptions: []).count, 1)
+        checkEqual(result.findString("Ink", withOptions: []).count, 0)
+        _ = try PDFExporter.losses(exporting: source, markups: [other])
+        checkEqual(try PDFSource.open(PDFExporter.export(source, markups: [other], pages: [1])).pageCount, 1, "other pages")
+    }
+}
+
+private extension PDFDocument {
+    var allWidgets: [PDFAnnotation] { (0..<pageCount).flatMap { page(at: $0)?.annotations ?? [] }.filter { $0.type == "Widget" } }
+}
+
+private let formValues: [String: [String]] = [
+    "name": ["MV Heron"], "plain": [], "locked": ["Fixed"], "ship.flag": ["Blue"], "ship.port": ["North"], "ship.crew.mate": ["Lin 林"], "aboard": ["Yes"],
+    "days": ["Mon", "Wed"], "tide": ["High"], "second": ["Two (2)"], "note": ["Both"]
+]
+
+/// 三页：第 1 页各种栏（普通、只读、一级和两级上级、复选框、多选列表）和单选组的一半；第 2 页是单选组的另一半、一个普通栏，
+/// 和同一个字段的两个栏；第 3 页没有栏。
+private func formSample() -> Data {
+    var pdf = RawPDF()
+    let pages = pdf.reservePages(3)
+    let look = pdf.stream(Data("1 g 0 0 100 20 re f".utf8), "/Type /XObject /Subtype /Form /BBox [0 0 100 20]")
+    func widget(_ x: Int, _ y: Int, _ entries: String, width: Int = 100) -> Int {
+        pdf.add("<< /Type /Annot /Subtype /Widget /F 4 /Rect [\(x) \(y) \(x + width) \(y + 20)] \(entries) >>")
+    }
+    let normal = "/AP << /N \(look) 0 R >>", font = "/DA (/F1 12 Tf 0 g)"
+    let name = widget(20, 255, "/FT /Tx /T (name) /V (MV Heron) \(font) \(normal)"), plain = widget(20, 230, "/FT /Tx /T (plain) \(font) \(normal)")
+    let locked = widget(20, 205, "/FT /Tx /Ff 1 /T (locked) /V (Fixed) \(font) \(normal)")
+    let ship = pdf.add(), crew = pdf.add(), tide = pdf.add(), note = pdf.add()
+    let flag = widget(20, 180, "/Parent \(ship) 0 R /T (flag) /V (Blue) \(normal)"), port = widget(20, 155, "/Parent \(ship) 0 R /T (port) /V (North) \(normal)")
+    let mate = widget(20, 130, "/Parent \(crew) 0 R /T (mate) /V <FEFF004C0069006E00206797> /DA (/F3 12 Tf 0 g) \(normal)")
+    pdf.set(ship, "<< /T (ship) /FT /Tx \(font) /Kids [\(flag) 0 R \(port) 0 R \(crew) 0 R] >>")
+    pdf.set(crew, "<< /T (crew) /Parent \(ship) 0 R /Kids [\(mate) 0 R] >>")
+    func button(_ x: Int, _ y: Int, _ on: String, _ entries: String) -> Int {
+        widget(x, y, "/AP << /N << /\(on) \(look) 0 R /Off \(look) 0 R >> >> \(entries)", width: 20)
+    }
+    let aboard = button(20, 105, "Yes", "/FT /Btn /T (aboard) /V /Yes /AS /Yes")
+    let days = widget(20, 80, "/FT /Ch /Ff 2097152 /T (days) /Opt [(Mon) (Tue) (Wed)] /V [(Mon) (Wed)] \(font) \(normal)")
+    let high = button(20, 55, "High", "/Parent \(tide) 0 R /AS /High"), low = button(20, 55, "Low", "/Parent \(tide) 0 R /AS /Off")
+    pdf.set(tide, "<< /T (tide) /FT /Btn /Ff 49152 /V /High /Kids [\(high) 0 R \(low) 0 R] >>")
+    let second = widget(20, 200, "/FT /Tx /T (second) /V (Two \\(2\\)) \(font) \(normal)")
+    let upper = widget(20, 150, "/Parent \(note) 0 R \(normal)"), lower = widget(20, 120, "/Parent \(note) 0 R \(normal)")
+    pdf.set(note, "<< /T (note) /FT /Tx /V (Both) \(font) /Kids [\(upper) 0 R \(lower) 0 R] >>")
+    pdf.page(pages[0], "/MediaBox [0 0 300 300]", content: "", annotations: [name, plain, locked, flag, port, mate, aboard, days, high])
+    pdf.page(pages[1], "/MediaBox [0 0 300 300]", content: "", annotations: [low, second, upper, lower])
+    pdf.page(pages[2], "/MediaBox [0 0 300 300]", content: "")
+    let fields = [name, plain, locked, ship, aboard, days, tide, second, note].map { "\($0) 0 R" }.joined(separator: " ")
+    return pdf.finish(catalog: "/AcroForm << /Fields [\(fields)] \(font) /DR << \(pdf.fonts) >> >>")
+}
+
+/// 按文件里写的样子看对象，用正则，不借产品代码。够看系统写出来的 PDF 和自造的样例。
+struct WrittenPDF {
+    private let text: String
+    private var objects: [Int: String] = [:]
+    private let root: Int
+    private(set) var fields: [String: [String]] = [:]
+    /// 结构上不对的地方，空的才算好。
+    private(set) var problems: [String] = []
+
+    init(_ data: Data) {
+        text = String(data: data, encoding: .isoLatin1) ?? ""
+        // 后写的盖掉先写的，和增量更新的规矩一样。
+        for match in text.matches(of: /(?:^|\s)(\d+) 0 obj([\s\S]*?)endobj/) { objects[Int(match.1) ?? 0] = String(match.2) }
+        root = text.matches(of: /\/Root (\d+) 0 R/).last.flatMap { Int($0.1) } ?? 0
+        checkForm()
+        checkOffsets()
+    }
+
+    private mutating func checkForm() {
+        let onPages = pageNumbers(of: value("Pages", in: objects[root] ?? "")).flatMap { references(value("Annots", in: objects[$0] ?? "")) }
+            .filter { objects[$0]?.contains("/Subtype /Widget") == true }
+        guard let form = value("AcroForm", in: objects[root] ?? "") else {
+            if !onPages.isEmpty { problems.append("there are fields on the pages but no AcroForm") }
+            return
+        }
+        guard let roots = value("Fields", in: form) else { return problems.append("no Fields") }
+        var registered: [Int] = [], looks: [String] = []
+        func walk(_ numbers: [Int], path: [String], inherited: [String], parent: Int?) {
+            for number in numbers {
+                guard let node = objects[number] else { problems.append("field \(number) is missing"); continue }
+                if reference("Parent", in: node) != parent { problems.append("field \(number) has the wrong parent") }
+                let name = string("T", in: node), values = strings("V", in: node) ?? inherited, kids = references(value("Kids", in: node))
+                let own = name.map { path + [$0] } ?? path
+                if name?.contains(".") == true { problems.append("\(name ?? "") has a period in its own name") }
+                if let look = string("DA", in: node) { looks.append(look) }
+                if node.contains("/Subtype /Widget") { registered.append(number) }
+                // 只起归类作用的上级不算字段；单选组的几个栏没有自己的名字，算在上级头上。
+                if name != nil, !kids.contains(where: { string("T", in: objects[$0] ?? "") != nil }) { fields[own.joined(separator: ".")] = values }
+                walk(kids, path: own, inherited: values, parent: number)
+            }
+        }
+        walk(references(roots), path: [], inherited: [], parent: nil)
+        if Set(registered) != Set(onPages) || registered.count != onPages.count {
+            problems.append("fields point at \(registered.sorted()), the pages show \(onPages.sorted())")
+        }
+        guard string("DA", in: form) != nil else { return problems.append("no DA") }
+        let fonts = value("Font", in: value("DR", in: form) ?? "") ?? ""
+        for look in looks {
+            for font in look.matches(of: /\/(\S+) [\d.]+ Tf/) where !fonts.contains("/\(font.1) ") { problems.append("no \(font.1) in DR") }
+        }
+    }
+
+    /// 从最后一个 startxref 顺着 Prev 往回，每一条都要正好指到那个对象。
+    private mutating func checkOffsets() {
+        let bytes = Array(text.unicodeScalars)
+        func slice(_ from: Int, _ count: Int) -> String { from >= 0 && from < bytes.count ? String(String.UnicodeScalarView(bytes[from..<min(bytes.count, from + count)])) : "" }
+        var next = text.matches(of: /startxref\s+(\d+)/).last.flatMap { Int($0.1) }, sections = 0
+        while let start = next, sections < 5 {
+            sections += 1
+            guard let table = slice(start, bytes.count).prefixMatch(of: /xref\s+((?:\d+ \d+\s+(?:\d{10} \d{5} [nf]\s{1,2})*)+)trailer\s*<<([\s\S]*?)startxref/) else {
+                return problems.append("no xref table at \(start)")
+            }
+            var number = 0
+            for line in table.1.split(whereSeparator: \.isNewline) {
+                let parts = line.split(separator: " ")
+                if parts.count == 2 { number = Int(parts[0]) ?? 0; continue }
+                if parts.last == "n", !slice(Int(parts[0]) ?? -1, 20).hasPrefix("\(number) 0 obj") { problems.append("xref entry \(number) is wrong") }
+                number += 1
+            }
+            next = table.2.firstMatch(of: /\/Prev (\d+)/).flatMap { Int($0.1) }
+        }
+    }
+
+    private func pageNumbers(of tree: String?) -> [Int] {
+        guard let tree else { return [] }
+        return references(value("Kids", in: tree)).flatMap { number in
+            objects[number]?.contains("/Type /Pages") == true ? pageNumbers(of: objects[number]) : [number]
+        }
+    }
+
+    private func references(_ body: String?) -> [Int] { (body ?? "").matches(of: /(\d+) 0 R/).compactMap { Int($0.1) } }
+
+    private func reference(_ key: String, in body: String) -> Int? {
+        body.range(of: "/\(key) ").flatMap { body[$0.upperBound...].prefixMatch(of: /(\d+) 0 R/) }.flatMap { Int($0.1) }
+    }
+
+    /// 一个键的值；引用的对象已经取出来，字典给出从它开头往后的全部。
+    private func value(_ key: String, in body: String) -> String? {
+        if let number = reference(key, in: body) { return objects[number] }
+        guard let start = body.range(of: "/\(key) ") else { return nil }
+        let rest = body[start.upperBound...]
+        return rest.hasPrefix("[") ? rest.firstIndex(of: "]").map { String(rest[...$0]) } : String(rest)
+    }
+
+    private func string(_ key: String, in body: String) -> String? { strings(key, in: body)?.first }
+
+    /// 文字、名字，或者一列文字。没有这个键是 nil，空的是空列表。
+    private func strings(_ key: String, in body: String) -> [String]? {
+        guard let start = body.range(of: "/\(key) ") else { return nil }
+        let rest = body[start.upperBound...]
+        let token = /\/(\w+)|<([0-9A-Fa-f]*)>|\(((?:\\[\s\S]|[^\\()])*)\)/
+        let matches = rest.hasPrefix("[") ? rest[..<(rest.firstIndex(of: "]") ?? rest.endIndex)].matches(of: token) : rest.prefixMatch(of: token).map { [$0] } ?? []
+        return matches.map { match in
+            if let name = match.1 { return String(name) }
+            var bytes: [UInt8] = []
+            if let hex = match.2 {
+                let digits = Array(hex)
+                bytes = stride(from: 0, to: digits.count - 1, by: 2).compactMap { UInt8(String(digits[$0...($0 + 1)]), radix: 16) }
+            } else {
+                let plain = String(match.3 ?? "").replacing(/\\([0-7]{1,3}|[\s\S])/) { escape in
+                    UInt8(escape.1, radix: 8).map { String(UnicodeScalar($0)) } ?? String(escape.1)
+                }
+                bytes = plain.unicodeScalars.compactMap { UInt8(exactly: $0.value) }
+            }
+            if bytes.starts(with: [0xFE, 0xFF]) { return String(data: Data(bytes.dropFirst(2)), encoding: .utf16BigEndian) ?? "" }
+            return String(data: Data(bytes), encoding: .isoLatin1) ?? ""
+        }.filter { !$0.isEmpty }
+    }
+}

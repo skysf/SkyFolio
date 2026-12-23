@@ -11,6 +11,7 @@ import SkySheetMCPKit
 @MainActor
 func pdfChecks() {
     pdfExportChecks()
+    pdfFormChecks()
     pdfTextChecks()
     pdfDraftChecks()
     group("pdf: page ranges") {

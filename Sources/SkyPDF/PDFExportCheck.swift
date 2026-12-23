@@ -97,6 +97,14 @@ enum PDFExportCheck {
         }
     }
 
+    /// 同一个值的几种写法算一样：按钮没勾可以写 Off 也可以不写，换行有三种。
+    static func plain(_ field: PDFFormField) -> PDFFormField {
+        var field = field
+        field.values = field.values.map { $0.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n") }
+        if field.type == "Btn", field.values == ["Off"] { field.values = [] }
+        return field
+    }
+
     /// 重画过的页：原内容加标注直接画成像素，和导出的页比。整页比一次，每一项标注的范围再单独比一次，
     /// 不然满页的字里少了一小块，按整页的比例看不出来。
     static func looksRight(_ page: PDFPage, expected: Picture, markups: [PDFMarkup]) -> Bool {
