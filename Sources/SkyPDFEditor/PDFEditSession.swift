@@ -109,6 +109,12 @@ public final class PDFEditSession {
         return PDFMarkupGeometry.clamped(PDFMarkupGeometry.fitted(live), in: pageSizes[markup.page])
     }
 
+    /// 等看得见的页面都画清晰。离屏截图用，平常不用等。
+    public func waitUntilDrawn() async {
+        for tile in canvas.tiles { _ = await renderer.image(tile) }
+        for page in canvas.visiblePages { _ = await renderer.page(page) }
+    }
+
     // MARK: - 每个方法是一步撤销
 
     /// 加一个文字框并开始输入。
@@ -182,14 +188,24 @@ public final class PDFEditSession {
               let markup = markups.first(where: { $0.id == id }), case .text(let text) = markup.content else { return }
         finishEditing()
         selection = id
+        // 不跳到页首，由画布把文字框露出来。
+        canvas.adopt(page: markup.page)
         page = markup.page
         editing = TextEditing(id: id, string: text.string)
+        followEditing()
         editingChanged?(true)
+    }
+
+    /// 键盘、输入框会占掉半个屏幕，正在改的那个框要一直看得见。
+    private func followEditing() {
+        let target = editing.flatMap { editing in markups.first { $0.id == editing.id } }
+        canvas.follow(target.map { ($0.page, displayed($0).frame) })
     }
 
     public func setEditingText(_ string: String) {
         guard editing != nil, editing?.string != string else { return }
         editing?.string = string
+        followEditing()
     }
 
     /// 把正在输入的字落进 markups，算一步撤销，照常调 didChange。没在输入时什么都不做。
@@ -197,6 +213,7 @@ public final class PDFEditSession {
     public func finishEditing() {
         guard let editing, !isLocked else { return }
         self.editing = nil
+        canvas.follow(nil)
         // 字先落进 markups，宿主再做等着的事。
         defer { editingChanged?(false) }
         guard let index = markups.firstIndex(where: { $0.id == editing.id }),
@@ -264,6 +281,7 @@ public final class PDFEditSession {
         }
         markups = next
         preview = nil
+        if editing != nil { followEditing() }
         refreshUndoState()
         didChange?(next)
     }
@@ -276,7 +294,10 @@ public final class PDFEditSession {
         markups = previous
         preview = nil
         let stopsEditing = editing.map { editing in !previous.contains { $0.id == editing.id } } ?? false
-        if stopsEditing { editing = nil }
+        if stopsEditing {
+            editing = nil
+            canvas.follow(nil)
+        }
         if let selection, !previous.contains(where: { $0.id == selection }) { self.selection = nil }
         if let changed { page = changed.page }
         didChange?(previous)

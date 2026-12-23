@@ -43,7 +43,7 @@ public struct PDFEditorView: View {
                     PDFThumbnails(session: session).frame(width: 132)
                     FolioTheme.rule.color.frame(width: 0.5)
                 }
-                PDFCanvasView(session: session)
+                PDFCanvasView(session: session).overlay(alignment: .topTrailing) { if isNarrow { pageNumber } }
             }
             if session.isEditingText { PDFTextPanel(session: session) }
             if barAtBottom {
@@ -60,8 +60,23 @@ public struct PDFEditorView: View {
         }
     }
 
+    /// 窄的工具栏放不下页码，浮在画布角上。
+    private var pageNumber: some View {
+        Text(String(localized: "\(session.page + 1) of \(session.pageSizes.count)"))
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(FolioTheme.ink.color)
+            .lineLimit(1)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(FolioTheme.paper.color.opacity(0.92), in: Capsule())
+            .overlay { Capsule().strokeBorder(FolioTheme.rule.color, lineWidth: 0.5) }
+            .padding(8)
+            .allowsHitTesting(false)
+            .accessibilityIdentifier("pdf-page-number")
+    }
+
     private var bar: some View {
-        PDFEditorBar(session: session, isNarrow: isNarrow, width: width, togglePages: {
+        PDFEditorBar(session: session, isNarrow: isNarrow, togglePages: {
             if barAtBottom { showingPages = true } else { sidebar = !showsSidebar }
         }, chooseImage: {
             session.finishEditing()
