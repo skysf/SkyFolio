@@ -14,6 +14,7 @@ func pdfChecks() {
     pdfLimitChecks()
     pdfAppendChecks()
     pdfExportChecks()
+    pdfFallbackChecks()
     pdfMarkupChecks()
     pdfFormChecks()
     pdfTextChecks()

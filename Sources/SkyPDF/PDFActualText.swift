@@ -4,9 +4,10 @@ import Foundation
 /// /Span << /ActualText (口) >> BDC … EMC。注明的是对的，可是中间夹着坐标变换，Poppler 一类的阅读器会把这些字的位置算错，
 /// 「口门」拆到两行，就搜不到了（2026-12-24 实测）。
 ///
-/// 所以把注明的字写进字体的对照表，再去掉这些标记。同一个字形注明过两个不同的字，那几处照旧留着。
-struct PDFActualText {
-    typealias Letters = [[UInt8]: String]
+/// 所以把注明的字写进字体的对照表，再去掉这些标记。同一个字形注明过两个不同的字，或者对照表改不了的，那几处照旧留着：
+/// 去掉了标记、对照表又没补上，字看着还在，搜索和复制却全错了。
+package struct PDFActualText {
+    package typealias Letters = [[UInt8]: String]
 
     private struct Span {
         let opening: Range<Int>
@@ -18,6 +19,8 @@ struct PDFActualText {
     private let file: PDFObjectReader
     private var letters: [PDFSyntax.Reference: Letters] = [:]
     private var ambiguous: [PDFSyntax.Reference: Set<[UInt8]>] = [:]
+    /// 对照表改不了的字体。
+    var unfixable: Set<PDFSyntax.Reference> = []
 
     init(_ file: PDFObjectReader, pages: [PDFObjectReader.Page]) {
         self.file = file
@@ -38,11 +41,11 @@ struct PDFActualText {
     }
 
     /// 去掉标记的内容流；没有可去的返回 nil。
-    func cleaned(_ page: PDFObjectReader.Page) -> Data? {
+    package func cleaned(_ page: PDFObjectReader.Page) -> Data? {
         guard let content = PDFSyntax.Reference(page.value("Contents")).flatMap(file.decoded), let spans = spans(content, fonts(page)) else { return nil }
         var output = Data(), copied = 0
         let removable = spans.filter { span in
-            span.closing != nil && (pairs(span)?.allSatisfy { ambiguous[$0.font]?.contains($0.code) != true } ?? false)
+            span.closing != nil && (pairs(span)?.allSatisfy { !unfixable.contains($0.font) && ambiguous[$0.font]?.contains($0.code) != true } ?? false)
         }
         for range in removable.flatMap({ [$0.opening, $0.closing!] }).sorted(by: { $0.lowerBound < $1.lowerBound }) {
             output += content[copied..<range.lowerBound]

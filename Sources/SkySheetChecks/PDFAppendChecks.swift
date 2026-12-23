@@ -94,17 +94,50 @@ func pdfAppendChecks() {
         }
     }
 
+    group("pdf append: what pages share, or get from the level above, is never changed for the others") {
+        let (source, untouched) = sharedPages(), before = PDFObjectReader(source)
+        checkEqual(try PDFSource.open(source).pageCount, 4, "test setup")
+        checkEqual(before?.pages()?.count, 4, "test setup")
+        for marked in [[0], [2], [0, 2], [1, 3], [0, 1, 2, 3]] {
+            let marks = marked.map { text($0, "Ink 墨", x: 30, y: 30, width: 120) }, result = try PDFExporter.export(source, markups: marks)
+            check(result.starts(with: source), "\(marked): appended")
+            // compare 也管没加标注的页：共用的资源被改掉的话，标注会跑到别的页上。
+            try compare(source, result, marks, "marked \(marked)")
+            let after = PDFObjectReader(result), old = try PDFSource.open(source), new = try PDFSource.open(result)
+            for (name, number) in untouched {
+                let reference = PDFSyntax.Reference(number: number)
+                checkEqual(after?.value(of: reference), before?.value(of: reference), "\(marked): \(name)")
+            }
+            for index in 0..<4 {
+                checkEqual(new.page(at: index)?.rotation, old.page(at: index)?.rotation, "\(marked), page \(index + 1): rotation")
+                check(new.page(at: index)?.string?.contains("Berth \(index + 1)") == true, "\(marked), page \(index + 1): text")
+                checkEqual(new.page(at: index)?.string?.contains("Ink") == true, marked.contains(index), "\(marked), page \(index + 1): markup")
+            }
+        }
+    }
+
+    group("pdf append: marks naming a letter only go away when the font can name it instead") {
+        // 系统写的文件里，字形说不清是哪个字的，会另外注明（ActualText）。读不懂的对照表系统字体造不出来，照它的写法手写一份。
+        let mark = "/Span << /ActualText <FEFF53E3> >> BDC BT /F9 12 Tf 10 10 Td <0001> Tj ET EMC", good = "1 beginbfchar\n<0001> <2F1D>\nendbfchar\nendcmap"
+        for (name, map, filter, isFixed) in [("a readable map", good, "", true), ("no map", nil, "", true), ("a map cut short", "1 beginbfchar\n<0001> <2F1D", "", false),
+                                             ("a map packed some other way", good, "/Filter /LZWDecode", false)] as [(String, String?, String, Bool)] {
+            var pdf = RawPDF()
+            let page = pdf.reservePages(1), own = map.map { pdf.stream(Data($0.utf8), filter) }
+            let font = pdf.add("<< /Type /Font /Subtype /Type0 /BaseFont /ABCDEF+Harbor /Encoding /Identity-H \(own.map { "/ToUnicode \($0) 0 R" } ?? "") >>")
+            let content = pdf.stream(Data(mark.utf8))
+            pdf.set(page[0], "<< /Type /Page /Parent \(pdf.pageTree) 0 R /MediaBox [0 0 99 99] /Contents \(content) 0 R /Resources << /Font << /F9 \(font) 0 R >> >> >>")
+            guard let reader = PDFObjectReader(pdf.finish()), let sheet = reader.pages()?.first else { fail("\(name): test setup"); continue }
+            let importer = PDFObjectImporter(reader, pages: [sheet]), cleaned = importer.actualText.cleaned(sheet).map { String(decoding: $0, as: UTF8.self) }
+            checkEqual(cleaned?.contains("ActualText") == false, isFixed, "\(name): the mark is gone")
+            checkEqual(importer.hasUnfixableText, !isFixed, "\(name): whether the user is told")
+        }
+    }
+
     group("pdf append: what can't be appended to still exports, without the old bytes") {
         var (sample, catalog, info) = harborGuide()
         let source = sample.write(.table, catalog: catalog, info: info), mark = text(0, "Ink 墨")
         let part = try PDFExporter.export(source, markups: [mark], pages: [0, 2])
         check(!part.starts(with: source), "chosen pages: written again")
-        // 没选的页不能留在文件里：解开每一个数据流，找那一页的字。
-        let reader = PDFObjectReader(part)
-        let leftovers = (1..<max(2, reader?.nextNumber ?? 1)).contains { number in
-            reader?.decoded(PDFSyntax.Reference(number: number)).map { $0.range(of: Data("Berth".utf8)) != nil } ?? false
-        }
-        check(reader != nil && !leftovers, "chosen pages: nothing of the others is left in the file")
         checkEqual(try PDFExporter.losses(exporting: source, markups: [mark], pages: [0, 2]), [], "chosen pages: the Chinese text stays searchable")
         checkEqual(radicalMaps(part), 0, "chosen pages: no radicals in the text maps")
         checkEqual((0..<2).map { index in (try? PDFSource.open(part))?.page(at: index)?.string?.contains(index == 0 ? "港口引航手册" : "雾天每两分钟鸣笛一次") }, [true, true])
@@ -120,11 +153,19 @@ func pdfAppendChecks() {
 
     group("pdf append: markup hanging over the edge, and files PDFKit can't write") {
         let guide = try Data(contentsOf: fixtureURL("Documents/HarborGuide.pdf"))
-        for frame in [CGPoint(x: 540, y: 300), CGPoint(x: -60, y: 300), CGPoint(x: 100, y: 835), CGPoint(x: 900, y: 900)] {
-            let mark = text(0, "Hanging over 伸出去", x: frame.x, y: frame.y)
-            checkEqual(try PDFExporter.losses(exporting: guide, markups: [mark]), [], "\(frame)")
-            check(try PDFExporter.export(guide, markups: [mark]).starts(with: guide), "\(frame): still appended")
+        // 页面是 595 × 842。最后两个：框完全在外面；框还搭着边，写的字却全在外面。
+        for (x, y, shows) in [(540, 300, true), (-60, 300, true), (100, 835, true), (900, 900, false), (-170, 300, false)] as [(CGFloat, CGFloat, Bool)] {
+            let mark = text(0, "Hanging over 伸出去", x: x, y: y), other = text(0, "Here", x: 60, y: 60)
+            checkEqual(try PDFExporter.losses(exporting: guide, markups: [mark]), shows ? [] : [.missingPages], "(\(x), \(y)): what the user is told")
+            checkEqual(try PDFExporter.losses(exporting: guide, markups: [mark, other], pages: [0]), shows ? [] : [.missingPages], "(\(x), \(y)): one page")
+            checkEqual(try PDFExporter.losses(exporting: guide, markups: [mark, other], pages: [1]), [], "(\(x), \(y)): on a page the user left out")
+            let result = try PDFExporter.export(guide, markups: [mark, other])
+            check(result.starts(with: guide), "(\(x), \(y)): still appended")
+            // 看不见的也不要悄悄留在文字层里。
+            let added = try PDFSource.open(result).page(at: 0)?.string ?? ""
+            check(shows || !added.contains("over"), "(\(x), \(y)): nothing invisible is added")
         }
+        checkEqual(try PDFExporter.export(guide, markups: [text(0, "Gone", x: 900, y: 900)]), guide, "nothing left to add")
         // 文件信息里有个键名不是合法的 UTF-8：PDFKit 写它会崩。追加不经过 PDFKit，照样能导出；要重写时只能报错。
         var pdf = RawPDF()
         for page in pdf.reservePages(2) { pdf.page(page, "/MediaBox [0 0 300 300]", content: "") }
@@ -152,13 +193,43 @@ func pdfAppendChecks() {
         }
         let source = pdf.finish(), marks = [text(0, "First 首页"), text(150, "Middle"), text(299, "Last 末页")]
         check(source.count > 115_000_000, "test setup: \(source.count) bytes")
-        let before = memory(), start = Date(), result = try PDFExporter.export(source, markups: marks), seconds = Date().timeIntervalSince(start), used = memory() - before
+        let before = memory(), start = Date()
+        let (result, most) = try watchingMemory { try PDFExporter.export(source, markups: marks) }, seconds = Date().timeIntervalSince(start), used = most - before
         check(result.starts(with: source) && result.count < source.count + 200_000, "grew by \(result.count - source.count) bytes")
         check(seconds < 15, "took \(seconds) s")
         // 结果自己就有 120 MB；再给画图和核对留一些。
-        check(used < 500_000_000, "memory grew by \(used / 1_000_000) MB")
+        check(used < 500_000_000, "memory grew by \(used / 1_000_000) MB while exporting")
         checkEqual(try PDFSource.open(result).findString("末页", withOptions: []).count, 1)
+
+        // 做到一半取消。前两次一定还没做完；后两次机器忽快忽慢，做完了也算。
+        for (share, pages) in [(0.15, nil), (0.4, nil), (0.7, nil), (0.9, nil), (0.15, Array(0..<290))] as [(Double, [Int]?)] {
+            let stopped = cancelled(after: seconds * share) { _ = try PDFExporter.export(source, markups: marks, pages: pages) }
+            check(stopped.error is CancellationError || (share > 0.5 && stopped.error == nil && stopped.seconds == 0), "cancelled after \(share): \(String(describing: stopped.error))")
+            check(stopped.seconds < (pages == nil ? 2 : 10), "cancelled after \(share), \(pages == nil ? "whole" : "part"): stopped \(stopped.seconds) s later")
+        }
     }
+}
+
+/// 四页，能共用的都共用：资源、页面框、方向写在上级；第一页的内容列表是单独一个对象；第一、三页用同一段内容。
+/// 返回加标注时一个都不该动的对象。
+private func sharedPages() -> (data: Data, untouched: [(String, Int)]) {
+    var pdf = RawPDF()
+    let node = pdf.reservePages(1)[0], leaves = (0..<4).map { _ in pdf.add() }
+    pdf.leafCount = 4
+    let picture = pdf.stream(Data([0, 90, 180, 230]), "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8")
+    let objects = pdf.add("<< /P \(picture) 0 R >>"), resources = pdf.add("<< \(pdf.fonts) /XObject \(objects) 0 R >>")
+    let common = pdf.stream(Data("q 60 0 0 40 60 300 cm /P Do Q 0 0 0.8 rg 60 250 60 20 re f 0 g\n".utf8))
+    let words = (0..<4).map { pdf.stream(Data(RawPDF.text("Berth \($0 + 1)", x: 60, y: 200, size: 16).utf8)) }, list = pdf.add("[\(common) 0 R \(words[0]) 0 R]")
+    pdf.set(node, """
+    << /Type /Pages /Parent \(pdf.pageTree) 0 R /Count 4 /Kids [\(leaves.map { "\($0) 0 R" }.joined(separator: " "))] /Resources \(resources) 0 R \
+    /MediaBox [10 20 310 420] /CropBox [20 30 300 400] /Rotate 90 >>
+    """)
+    let page = "<< /Type /Page /Parent \(node) 0 R"
+    pdf.set(leaves[0], "\(page) /Contents \(list) 0 R >>")
+    pdf.set(leaves[1], "\(page) /Rotate 0 /Contents [\(common) 0 R \(words[1]) 0 R] >>")
+    pdf.set(leaves[2], "\(page) /Contents [\(common) 0 R \(words[2]) 0 R] >>")
+    pdf.set(leaves[3], "\(page) /CropBox [10 20 310 420] /Contents \(words[3]) 0 R >>")
+    return (pdf.finish(), [("page tree", node), ("picture", picture), ("list of pictures", objects), ("resources", resources), ("content", common), ("text", words[0]), ("list of contents", list)])
 }
 
 /// 连注释一起画，和阅读器里看到的一样。
@@ -182,6 +253,29 @@ private func radicalMaps(_ pdf: Data) -> Int {
             return 0x2E80...0x2FDF ~= code
         }
     }
+}
+
+/// 跑的过程里最多占了多少内存。每 2 毫秒看一次：只比前后的话，中间占过又还掉的看不见。
+private func watchingMemory<T>(_ body: () throws -> T) rethrows -> (T, Int) {
+    let watcher = MemoryWatcher()
+    watcher.start()
+    defer { watcher.stop() }
+    let result = try body()
+    return (result, watcher.most)
+}
+
+private final class MemoryWatcher: @unchecked Sendable {
+    private let lock = NSLock()
+    private var highest = 0, isDone = false
+    var most: Int { lock.withLock { highest } }
+
+    func start() {
+        Thread.detachNewThread {
+            while !self.lock.withLock({ self.highest = max(self.highest, memory()); return self.isDone }) { usleep(2_000) }
+        }
+    }
+
+    func stop() { lock.withLock { isDone = true } }
 }
 
 /// 进程现在占多少内存，字节。

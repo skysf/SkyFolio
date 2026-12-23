@@ -281,7 +281,8 @@ func pdfExportChecks() {
         checkEqual(exported.pageCount, 1, "boxes far beyond the page")
     }
 
-    group("pdf: a cancelled export stops, whatever there is to do") {
+    // 做到一半才取消的在 PDFAppendChecks（一百多 MB 的那份）和 PDFLimitChecks。
+    group("pdf: an export cancelled before it starts does nothing") {
         let source = try Data(contentsOf: fixtureURL("Documents/HarborGuide.pdf")), mark = textMarkup(0, "Ink")
         let jobs: [(String, @Sendable () throws -> Void)] = [
             ("nothing to change", { _ = try PDFExporter.export(source, markups: []) }), ("pages only", { _ = try PDFExporter.export(source, markups: [], pages: [1]) }),
@@ -340,6 +341,18 @@ func pdfExportChecks() {
         checkEqual(try PDFExporter.losses(exporting: form("<< /T (Group) /FT /Sig /Kids [<< /T (Inner) /V \(value) >>] >>"), markups: mark), [.signature],
                    "type inherited from the parent field")
         checkEqual(try PDFExporter.losses(exporting: form("<< /FT /Sig /T (Empty) >>"), markups: mark), [], "an unsigned field")
+        // 有没有签名不能靠字段的名字：没起名字的、和别的字段重名的、套得很深的，都算。
+        checkEqual(try PDFExporter.losses(exporting: form("<< /FT /Sig /V \(value) >>"), markups: mark), [.signature], "a field without a name")
+        checkEqual(try PDFExporter.losses(exporting: form("<< /FT /Sig /T (Approval) /V \(value) >> << /FT /Sig /T (Approval) >>"), markups: mark), [.signature], "two fields of the same name")
+        let deep = (0..<40).reduce("<< /FT /Sig /T (Inner) /V \(value) >>") { inner, _ in "<< /T (Level) /Kids [\(inner)] >>" }
+        checkEqual(try PDFExporter.losses(exporting: form(deep), markups: mark), [.signature], "forty levels down")
+        // 只登记在目录里的：作者认证，和 Adobe 给这份文件开的权限。
+        for entry in ["/DocMDP", "/UR3"] {
+            var certified = RawPDF()
+            for page in certified.reservePages(2) { certified.page(page, "/MediaBox [0 0 200 200]", content: "") }
+            let source = certified.finish(catalog: "/Perms << \(entry) \(value) >>")
+            for pages in [nil, [0]] as [[Int]?] { checkEqual(try PDFExporter.losses(exporting: source, markups: mark, pages: pages), [.signature], "\(entry), \(pages == nil ? "whole" : "one page")") }
+        }
         checkEqual(try PDFExporter.losses(exporting: form("<< /FT /Tx /T (Name) /V (MV Lantern) >>"), markups: mark), [], "a text field")
         checkEqual(try PDFSource.open(PDFExporter.export(signed, markups: mark)).pageCount, 2, "a signed PDF still exports")
         check(try PDFExporter.export(signed, markups: mark).starts(with: signed), "with every signed byte in place")
@@ -418,15 +431,17 @@ private func links(_ document: PDFDocument) -> [String] {
 /// 只在后台写一次，等信号量以后才读。
 private final class Flag: @unchecked Sendable { var value = false }
 
-private func lockedPDF(user: String?, owner: String) -> Data {
+func lockedPDF(user: String?, owner: String, pages: Int = 1) -> Data {
     let output = NSMutableData()
     var box = CGRect(x: 0, y: 0, width: 300, height: 300)
     var options: [CFString: Any] = [kCGPDFContextOwnerPassword: owner, kCGPDFContextAllowsCopying: false, kCGPDFContextAllowsPrinting: false]
     options[kCGPDFContextUserPassword] = user
     let context = CGContext(consumer: CGDataConsumer(data: output)!, mediaBox: &box, options as CFDictionary)!
-    context.beginPDFPage(nil)
-    context.fill(CGRect(x: 200, y: 20, width: 40, height: 40))
-    context.endPDFPage()
+    for _ in 0..<pages {
+        context.beginPDFPage(nil)
+        context.fill(CGRect(x: 200, y: 20, width: 40, height: 40))
+        context.endPDFPage()
+    }
     context.closePDF()
     return output as Data
 }
