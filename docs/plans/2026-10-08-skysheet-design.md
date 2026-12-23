@@ -1132,4 +1132,5 @@ Tools by need:
 - 2026-11-29 作者调整近期优先级为 Markdown 只读、Word 只读，确认以 Microsoft Word 生成的 `.docx` 验收，M10 向所有人开放。
 - 2026-11-29 作者拍板统一工作区主页（方案 B）：单窗口左侧项目栏 + 顶部多标签 + 同窗分屏，支持 Recent/Pinned + 纯文件夹项目、本机/iCloud Drive 存储选择、空白 `.xlsx`/`.md` 新建、Mac 首页多 AI 客户端实时连接状态与一键复制配置提示词，以及 MCP `list_workspace` / `create_file` / `manage_workspace`（默认 L2，可选 L3，删除需用户确认并移入废纸篓）。详见 `docs/plans/2026-11-29-workspace-home.md`。
 - 2026-12-13 作者定去掉「AI 改动按 ⌘S 才写回」的设置开关：多余、步骤多。AI 的改动和用户的一样直接存，退回靠版本历史；以后 Markdown 的 AI 编辑（M9）也照这条。底栏和 `get_status` 从此读同一个保存状态（`docs/architecture/mcp.md` 第 9 条）。
+- 2026-12-23 作者定把 PDFMark 的功能并进来（M11）：三端打开、标注、导出 PDF，原 PDF 不改，AI 只读。详见 `docs/plans/2026-12-23-pdf.md`。
 - 2026-12-24 作者定 CI 的机器优先给 SkyCut（它在用时只占 1 台，没在用时最多 3 台），并给 CI 提速：草稿 PR 只跑 Mac 自检、移动端可以点名跑、合并后不重跑测过的内容。见第十一节和 `docs/development.md`「CI 怎么跑」。

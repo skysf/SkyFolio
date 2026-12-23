@@ -16,7 +16,7 @@ on:
       only:
         description: Run only this part
         type: choice
-        options: [iphone, ipad, mobile, ui]
+        options: [iphone, ipad, mobile, iphone-pdf, ipad-pdf, ui]
         default: iphone
 
 concurrency:
@@ -116,6 +116,7 @@ jobs:
           SKYFOLIO_SIM_FAMILY: ${{ matrix.family }}
           SKYFOLIO_SIM_RUNTIME: ${{ matrix.runtime }}
           SKYFOLIO_DEVICE_BUILD: ${{ matrix.device_build && '1' || '0' }}
+          SKYFOLIO_UI_TESTS: ${{ matrix.tests || 'all' }}
           SKYFOLIO_RESULTS: ${{ runner.temp }}/SkyFolio-Mobile
         run: scripts/check-ios.sh
 
@@ -123,7 +124,7 @@ jobs:
         if: ${{ !cancelled() && matrix.family }}
         uses: actions/upload-artifact@v7
         with:
-          name: SkyFolio-Mobile-${{ matrix.family }}
+          name: SkyFolio-Mobile-${{ matrix.family }}${{ matrix.tests == 'pdf' && '-PDF' || '' }}
           path: ${{ runner.temp }}/SkyFolio-Mobile
           if-no-files-found: ignore
 

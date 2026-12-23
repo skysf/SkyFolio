@@ -35,6 +35,14 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skyfolio-mcp ─�
 - **被 AI 拉起来时不许弹模态框**（没人看着，调用会一直挂着）：不弹「打开」面板；恢复副本的提示等用户自己切到 SkySheet 再问，
   而且只问启动时就在的那些（这次运行里写的属于开着的文档，2026-10-09 端到端时抓到）。
 
+- **调用按到达顺序一个接一个做**（`AIToolRouter`）：AI 会在一条消息里并排发几个调用（先 add_sheet 再 write_cells），后面的要看得到
+  前面的结果。`get_status` 只看不改，不排队。唯一能中途让出队伍的是等 PDF 文字的 `describe_document`、`read_document`、
+  `find_in_document`（`AIToolCall.leaveQueue`，2026-12-24）：一份要读几分钟的 PDF 不许堵住后面的表格、Markdown 工具。
+  让出之前先定好是哪份文档、记下「当前文档」、搜完 Markdown 和 Word；让出以后只许读那份 PDF 的文字（没有工具能改它，早读晚读一样），
+  不许改界面、「当前文档」和已读标记。`show` 要翻页、切标签，先后不能乱，所以不让队，只等文字 5 秒。
+- **等 PDF 文字的时限从请求到达算起，一共 50 秒**（`AIToolCall.textWait`），排队的时间和一次搜几份都算在里面。小程序的 socket 等 120 秒，
+  但用 MCP 的 TypeScript SDK 写的客户端默认 60 秒就断。到点先回「还在读」并点名是哪几份，读的活不停，再问就有。
+
 ## 三、工具在 App 里怎么做（每一条都是约束）
 
 1. **写入只认 AI 的 sheet**（`AIContext.requireAISheet`）：原始 sheet 一律拒绝，话里直接说「add_sheet copy_from 复制一份再改」。
@@ -90,7 +98,15 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skyfolio-mcp ─�
 15. **文档**：`get_status` 的 `documents` 和 `workbooks` 各自记录当前文件。文档用 `describe_document` 查目录和表格，
    `read_document` 按章节或块范围读取，用 `next` 接着读。表格用 `table` 按格子取，`next_row` 从下一页接续。
    Word 的脚注、尾注、批注和修订通过 `include` 请求。Markdown 的已读块在这一轮用紫线标记，`show` 可以定位。
-   Word 保持只读，`show` 将系统预览移到前面。外部改动使文档重新载入后，工具会提示调用方重新读取块编号。
+   Word 保持只读，`show` 将系统预览移到前面。
+   PDF 只读，用同一套工具，不加新的。每页是一个二级标题 `Page N`（N 是文件里的第几页，不是印在页脚的页码），`read_document` 按页读，
+   `show` 翻到那一页。没有文字层的页（扫描件、只有图或空白）写进 `unreadable_types`，正文里那一页也有一个 `unsupported` 块，
+   不许让 AI 当成空白页；`find_in_document` 搜不到这些页。写在页面上的字（FreeText）和填了值的表单字段跟着那一页的正文，
+   便签和划线批注走 `include=["comments"]`，锚在那一页的标题上。用户加的标注导出之前只存在本机草稿里，工具读不到，也改不了 PDF。
+   草稿没存成时，`get_status` 的 `unsaved_changes` 是 true，`save_error` 是界面上那一句原因。文字没读好时 `text_ready` 是 false：
+   `text_error` 为空是还在读，有值是没读出来的原因，下次读取会再试。等文字的时候 PDF 被关掉，请求马上报错，不重新读，也不给已关掉的内容。
+   `show` 遇到用户正在别的标签里打字时不切走（表格、Markdown、Word、PDF 都一样），这时 `shown` 是 null，`message` 说明原因，
+   不许说已经显示（`AIWorkbookTools.bringForward`）。外部改动使文档重新载入后，工具会提示调用方重新读取块编号。
    `edit_document` 只在 Mac 上编辑已打开的 Markdown。每项操作带原文或 `read_document` 返回的指纹，
    批次全部验证通过才提交一步撤销，正文和改动标记分开。AI 的 `undo document=…` 不会撤掉用户后续编辑；
    整轮撤销还检查轮内是否有用户编辑。Markdown 统一走逐步自动保存和本机历史，外部冲突留给用户处理。

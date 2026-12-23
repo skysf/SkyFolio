@@ -28,7 +28,7 @@ final class MobileMarkdown {
     private var recoveryID = UUID()
     private var undoSteps: [OriginalText] = []
     private var redoSteps: [OriginalText] = []
-    private let presenter: MarkdownFilePresenter
+    private let presenter: DocumentFilePresenter
     private let recoveries = RecoveryStore()
     @ObservationIgnored private var parseTask: Task<Void, Never>?
     private(set) var inputInProgress = false
@@ -39,7 +39,7 @@ final class MobileMarkdown {
         self.access = access
         self.source = source
         self.preview = preview
-        presenter = MarkdownFilePresenter(url: access.url)
+        presenter = DocumentFilePresenter(url: access.url)
         writer = TextAutosave(url: access.url, source: source, history: WorkbookHistory(file: access.url), presenter: presenter)
         let path = Self.recoveryPath(access.url)
         recovery = recoveries.entries().first {
@@ -295,7 +295,8 @@ final class MobileMarkdown {
     }
 }
 
-private final class MarkdownFilePresenter: NSObject, NSFilePresenter, @unchecked Sendable {
+/// Markdown 和 PDF 共用：别的程序改了打开着的文件就通知一声。
+final class DocumentFilePresenter: NSObject, NSFilePresenter, @unchecked Sendable {
     let presentedItemURL: URL?
     let presentedItemOperationQueue = OperationQueue()
     var onChange: (@Sendable () async -> Void)?

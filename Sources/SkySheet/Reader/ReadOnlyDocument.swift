@@ -14,6 +14,7 @@ class ReadOnlyDocument: NSDocument {
         let model: DocumentModel
         let markdown: MarkdownDocumentContent?
         var source: OriginalText? = nil
+        var pdf: ParsedPDF? = nil
     }
 
     // NSDocument 默认同步读；打开以后，快照只在主线程上换。
@@ -93,6 +94,7 @@ class ReadOnlyDocument: NSDocument {
 
     override func showWindows() {
         if WorkspaceWindowController.shared.revealTab(for: self) { return }
+        guard WorkspaceWindowController.usesUnifiedWindow else { return }
         super.showWindows()
     }
 
@@ -121,6 +123,8 @@ class ReadOnlyDocument: NSDocument {
 
     var reloadBaseline: Data? { snapshot?.bytes }
     var canReload: Bool { true }
+    /// 换成外面改过的内容之前，要不要先把旧的留一份备份。
+    var backsUpBeforeReload: Bool { true }
     func didRelocate(to url: URL) {}
     func didReload(_ snapshot: Snapshot, from url: URL) {
         if let markdown = snapshot.markdown { markdownPreview?.load(markdown, from: url) }
@@ -139,6 +143,7 @@ class ReadOnlyDocument: NSDocument {
 
     func reload(from url: URL, backups: BackupStore = BackupStore()) async throws {
         guard canReload, let previous = reloadBaseline else { return }
+        let backsUp = backsUpBeforeReload
         // 文件协调、解析和备份放在后台。只有与这个窗口仍匹配的结果才替换快照。
         let job = Task.detached(priority: .utility) { [weak self] () throws -> Snapshot in
             guard let self else { throw CancellationError() }
@@ -151,7 +156,7 @@ class ReadOnlyDocument: NSDocument {
             if let failure { throw failure }
             let updated = try read.get()
             try Task.checkCancellation()
-            if previous != updated.bytes { try backups.backUp(previous, of: url) }
+            if backsUp, previous != updated.bytes { try backups.backUp(previous, of: url) }
             return updated
         }
         let updated = try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }

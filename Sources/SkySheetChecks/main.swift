@@ -54,9 +54,20 @@ if CommandLine.arguments.contains("--touch-editing") {
     finishChecks()
 }
 
+if CommandLine.arguments.contains("--pdf") {
+    pdfChecks()
+    finishChecks()
+}
+// 重新生成 PDF 样例。输出和仓库里的样例逐字节比（PDFTextChecks）。
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--write-pdf-sample" {
+    do { try harborGuidePDF().write(to: URL(fileURLWithPath: CommandLine.arguments[2])) } catch { print(error); exit(1) }
+    exit(0)
+}
+
 if CommandLine.arguments.contains("--readers") {
     markdownChecks()
     wordChecks()
+    pdfChecks()
     workspaceChecks()
     mcpChecks()
     xlsxReadChecks()
@@ -102,6 +113,7 @@ aiSafetyChecks()
 markdownChecks()
 markdownWritingChecks()
 wordChecks()
+pdfChecks()
 workspaceChecks()
 mcpChecks()
 claudeCodeConfigChecks()

@@ -111,7 +111,7 @@ enum AIWorkbookTools {
         }
         guard FileManager.default.fileExists(atPath: url.path) else { throw AIToolError("There is no file at \(url.path).") }
         guard DocumentKind(url: url) != nil || url.pathExtension.lowercased() == "txt" else {
-            throw AIToolError("SkyFolio opens .xlsx, .csv, .tsv, .md, .markdown and Word Open XML (.docx, .dotx, .docm) files.")
+            throw AIToolError("SkyFolio opens .xlsx, .csv, .tsv, .md, .markdown, Word Open XML (.docx, .dotx, .docm) and .pdf files.")
         }
         let (opened, _) = try await WorkspaceWindowController.shared.performNonInteractive {
             try await NSDocumentController.shared.openDocument(withContentsOf: url, display: true)
@@ -136,9 +136,26 @@ enum AIWorkbookTools {
         if let text = try arguments.string("range") {
             context.session.select(try AIFormat.range(text).range)
         }
-        if !WorkspaceWindowController.shared.focusTab(for: context.document) {
-            context.document.windowControllers.first?.window?.orderFrontRegardless()
+        let place = "\(context.workbook.sheets[index].name)!\(context.session.selection.range.label)"
+        guard bringForward(context.document) else {
+            return .ok(["shown": .null, "message": .string("\(place) is selected, but \(notInView(AIWorkbooks.label(context.document)))")])
         }
-        return .ok(["shown": .string("\(context.workbook.sheets[index].name)!\(context.session.selection.range.label)")])
+        return .ok(["shown": .string(place)])
+    }
+
+    /// 把文档带到用户眼前，回答他现在看不看得见。用户正在别的标签里打字时，工作区不切走（focusTab 照样回 true），
+    /// 所以要再看一眼标签，不能当成已经给用户看了。表格和文档的 show 都走这里。
+    static func bringForward(_ document: NSDocument) -> Bool {
+        let workspace = WorkspaceWindowController.shared
+        guard workspace.focusTab(for: document) else {
+            if WorkspaceWindowController.usesUnifiedWindow { document.windowControllers.first?.window?.orderFrontRegardless() }
+            return true
+        }
+        let id = ObjectIdentifier(document), state = workspace.tabState
+        return state.activeTabID == id || state.secondaryTab?.id == id
+    }
+
+    static func notInView(_ name: String) -> String {
+        "SkyFolio did not switch to \(name) because the user is typing in another file. Tell them to open its tab, or call show again later."
     }
 }

@@ -9,7 +9,8 @@
   - CI：完整的 `scripts/check-all.sh`、全部 UI 自检套件、iPhone 和 iPad 模拟器，本机不用重复。什么时候跑哪些见下面「CI 怎么跑」。
   - 测速、标准截图集也重，改了画法才跑。在本机跑要挑机器空的时候，数字只和同一台机器上的比。
 - 这台电脑是 16 GB 的 M1，作者同时还在跑别的项目：本机编译、测试都加 `nice -n 10`，不跟作者手上的活抢；内存明显吃紧时先停下，改放 CI。
-- 测试只在后台跑：不弹窗、不抢焦点、不模拟键鼠。
+- 测试只在后台跑：不弹窗、不抢焦点、不模拟键鼠。`.prohibited` 只是不进 Dock、不抢焦点，挡不住窗口：产品代码里凡是把窗口摆出来的地方
+  先问 `WorkspaceWindowController.usesUnifiedWindow`；界面自检另有一道总闸（`UI/ScreenGate.swift`），谁想上屏都放不上去，并记一条失败。
 
 ## CI 怎么跑（作者 2026-12-24 定）
 
@@ -30,6 +31,7 @@
 
   后两行由 `scripts/ci-scope.sh` 按改到的路径判断（2026-12-13 定），拿不准就全跑。新加 Mac 专用的目标时，把它补进脚本的白名单。
 - **写功能先开草稿 PR**，要看移动端就点名跑一份，不用等全套：`scripts/ci.py run iphone`，还有 `ipad`、`mobile`（两台都跑）、
+  `iphone-pdf` 和 `ipad-pdf`（只跑 PDF 那组用例，不用等别的）、
   `ui`（只跑 macOS 15 上的界面自检；本机是 26，只有 15 上才有的问题靠它）。改完用 `scripts/ci.py ready` 转正式，跑全套。
 - 合并要求的 `check-all` 只有全套跑过才会有。草稿和点名跑的那几轮叫 `partial checks`，不能顶替。
 - 合并前让 PR 分支跟上 main，合并后就不用再跑一遍。
@@ -45,25 +47,29 @@
   不带参数就是全部 Mac 自检，重，默认交给 CI。
   移动端失败的用例会在同一台模拟器上自动再跑一次，重跑才过的在 PR 上标黄色警告。模拟器的「文件」服务自己交不出所选文件时
   （系统日志里 FP -1005），选文件那条只记警告、不判失败；怎么认定写在 `scripts/check-ios.sh`。
-  后台 UI 自检用 `nice -n 10 scripts/check-ui.sh [editing|copy-limit|theme|format|appearance|locale|drawing|ai|reader|workspace]`，不给套件就全跑。
+  后台 UI 自检用 `nice -n 10 scripts/check-ui.sh [editing|copy-limit|theme|format|appearance|locale|drawing|ai|reader|pdf|workspace]`，不给套件就全跑。
   在 `Sources/SkySheetChecks/UI/` 加断言，再到唯一套件入口 `UI/main.swift` 注册；SPM 换入口编译同一份 App 源文件，
   不启动文档恢复或 MCP、不接系统剪贴板。
-- 公式支持情况查询：编译后运行 `nice -n 10 .build/arm64-apple-macosx/debug/SkySheetChecks --formula-support`，覆盖函数目录、兼容性诊断、共享公式和 MCP 协议；App 的分派、查询和跳转随 `nice -n 10 scripts/check-ui.sh ai` 检查。
+- 公式支持情况查询：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --formula-support`，覆盖函数目录、兼容性诊断、共享公式和 MCP 协议；App 的分派、查询和跳转随 `nice -n 10 scripts/check-ui.sh ai` 检查。
 - Markdown 编辑：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --markdown-writing`，核对字节往返、保存、恢复和 MCP 清单。Mac 编辑器和 MCP 分派用 `nice -n 10 scripts/check-ui.sh reader`。
-- 文档预览：编译后运行 `nice -n 10 .build/arm64-apple-macosx/debug/SkySheetChecks --readers`，覆盖 Markdown、Word、
+- 文档预览：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --readers`，覆盖 Markdown、Word、
   MCP、共用 OPC/XML 影响的工作簿读写。Mac 离屏预览和实际 MCP 分派用 `nice -n 10 scripts/check-ui.sh reader`。
+- PDF：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --pdf`，覆盖导出（旋转、裁剪框、图片方向、链接、表单、目录、只导出部分页、数字签名）、
+  文字排版、草稿、给 AI 的文字；`--readers` 也带上它。样例 `HarborGuide.pdf` 由代码生成，怎么重新生成见 `Fixtures/Documents/SOURCE.md`。
+- PDF 编辑器：`nice -n 10 scripts/check-ui.sh pdf`，含点选、拖动、打字，以及屏幕和导出的像素对照。鼠标事件直接交给从不上屏的
+  窗口里的视图，不碰系统鼠标。加 `SKYSHEET_PDF_PICTURES=文件夹`，会把宽、中、窄三种窗口的几种样子存成 PNG 给人看。
 - 移动端：iPhone 和 iPad 共用 `Mobile/SkyFolio.xcodeproj` 里的应用目标，CI 用 `scripts/check-ios.sh` 构建并跑模拟器。
   CI 的机器还没有 iOS 27（2026-12-19），送审包却是用 iOS 27 的 SDK 编的：传商店构建之前，在本机用 iOS 27 的模拟器跑一遍这个脚本。
   三端图标取同一张母图（作者选的朱红文档袋），配色在 `SkyFolioTheme`。
 
 ## 看效果、测速、看存出来的文件
 
-- 看显示效果：`.build/arm64-apple-macosx/debug/SkySheet --snapshot-input 文件 --snapshot-output 图.png [--select K60] [--zoom 1.5] [--appearance aqua|dark]`，
+- 看显示效果：`.build/debug/SkySheet --snapshot-input 文件 --snapshot-output 图.png [--select K60] [--zoom 1.5] [--appearance aqua|dark]`，
   把整个窗口画成 PNG（设计 8.2 节）。改了表格的画法就截一张看。截图、测速只写新文件，输出路径已经有东西就拒绝。
 - 拍整个工作区窗口（给 App Store、官网做截图）：
-  `.build/arm64-apple-macosx/debug/SkySheet --snapshot-workspace 项目文件夹 --snapshot-output 图.png [参数]`。
+  `.build/debug/SkySheet --snapshot-workspace 项目文件夹 --snapshot-output 图.png [参数]`。
   把文件夹登记成项目，拍出左边项目栏、上面多标签、表格、Markdown、Word 和分屏；和上面一样不上屏幕、不抢焦点、只写新文件。
-  - `--open "a.xlsx,b.md,c.docx"`：按顺序打开成标签，写文件夹里的名字或绝对路径。不给就停在主页（列出项目里的文件）。
+  - `--open "a.xlsx,b.md,c.docx,d.pdf"`：按顺序打开成标签，写文件夹里的名字或绝对路径。不给就停在主页（列出项目里的文件）。
   - `--active b.md`：前台标签，默认最后打开的那个；写 `Home` 是主页。
   - `--split "a.xlsx|b.md"`：两个文件分屏，左边是前台标签，没在 `--open` 里的自动打开。
     `--split-position 0.5` 把分隔条放到这个比例（0 到 1），相当于拖了分隔条；不给就是 App 自己排的样子（新建分屏两边各一半，PR #51）。
@@ -90,7 +96,7 @@
   传到 App Store Connect 用本机的 API 脚本（见本机全局规则）。iPhone、iPad 下一版换成同一种设计时，在这里加脚本。
   同一套示例也给审核员当样例文件：`review-samples.sh 输出目录 版本号` 打成 zip（`make-demo.py --plain` 去掉 AI 标记），用法见 `docs/release.md`。
 - 测速（设计 8.2 节「性能」）：`swift build -c release --arch arm64 --product SkySheet` 以后
-  `.build/arm64-apple-macosx/release/SkySheet --benchmark synthetic:data|synthetic:formulas|synthetic:styles|文件.xlsx
+  `.build/release/SkySheet --benchmark synthetic:data|synthetic:formulas|synthetic:styles|文件.xlsx
   [--benchmark-only …]`，逐帧报主线程 CPU 时间；`--benchmark-only verify` 逐像素核对局部重画，改了画法就跑。
   截图、测速都不弹窗口。`scroll` 默认保持历史行为；长时间循环采样另加 `--benchmark-cycle-scroll`，不能混着比历史数字。
 - 标准截图集：`nice -n 10 scripts/capture-ui.sh APP 全新输出目录 [--appearance aqua|dark]`。输入会在输出目录的 `inputs/`

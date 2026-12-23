@@ -100,6 +100,21 @@
 			<key>NSDocumentClass</key>
 			<string>WordDocument</string>
 		</dict>
+		<!-- PDF 只能标注、另存导出，原文件从不写回，所以是 Viewer。 -->
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>PDF</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.adobe.pdf</string>
+			</array>
+			<key>NSDocumentClass</key>
+			<string>SkyPDFDocument</string>
+		</dict>
 	</array>
 	<key>UTImportedTypeDeclarations</key>
 	<array>

@@ -19,6 +19,7 @@ func workspaceSnapshotChecks() async {
         for (fixture, name) in [("loan.xlsx", "Loan.xlsx"), ("Documents/Preview.md", "Notes.md"), ("Documents/WordTable.docx", "Plan.docx")] {
             try FileManager.default.copyItem(at: fixtureURL(fixture), to: project.appendingPathComponent(name))
         }
+        try PDFSamples.plain(pages: 6).write(to: project.appendingPathComponent("Harbor.pdf"))
         let before = try folderContents(project)
         let documents = NSDocumentController.shared.documents.count
         let output = root.appendingPathComponent("never-written.png")
@@ -61,6 +62,17 @@ func workspaceSnapshotChecks() async {
             }
         } catch WorkspaceSnapshotError.quickLook(let name) {
             print("WARNING workspace snapshot: Quick Look produced no preview for \(name) on this machine")
+        }
+        // PDF 的页面在后台画：拍的时候已经画清楚，右边是正文页，左边缩略图也在。
+        if let pdf = WorkspaceSnapshotRequest(arguments: [
+            "SkySheet", "--snapshot-workspace", project.path, "--snapshot-output", output.path,
+            "--open", "Loan.xlsx,Harbor.pdf", "--size", "1200x760",
+        ]) {
+            let pdfShot = try await WorkspaceSnapshotRenderer.render(pdf, scratch: root.appendingPathComponent("scratch-pdf"))
+            check(inkRatio(pdfShot.bitmap, in: NSRect(x: 420, y: 120, width: 700, height: 400)) > 0.01, "the PDF page has rendered text")
+            check(inkRatio(pdfShot.bitmap, in: NSRect(x: 245, y: 90, width: 110, height: 160)) > 0.005, "the page thumbnails are drawn")
+        } else {
+            fail("PDF snapshot arguments not recognized")
         }
         checkEqual(try folderContents(project), before, "project files are unchanged and nothing was added")
     } catch {
