@@ -245,6 +245,17 @@ private func pdfCanvasChecks() async {
             check(stage.rests(at: away), "scrolling right after a jump to page \(jump + 1) stays put (\(scroll.documentVisibleRect.minY))")
             checkEqual(session.page, away, "and the current page is where the user went")
         }
+        // 慢机器：滚动容器已经到了，也已经被用户滚走，可主线程忙着，这两次的位置都还没报给画布；
+        // 这段时间里到点的定时任务会先跑。跳转有什么后续步骤，都会在这时把用户的画面抢回去。
+        for (jump, away) in [(300, 500), (10, 200), (599, 40)] {
+            session.page = jump
+            check(await stage.wait { stage.rests(at: jump) }, "the jump arrives at page \(jump + 1)")
+            stage.userScrolls(to: away)
+            Thread.sleep(forTimeInterval: 0.4)
+            await stage.settle(600)
+            check(stage.rests(at: away), "a busy main thread does not bring page \(jump + 1) back (\(scroll.documentVisibleRect.minY))")
+            checkEqual(session.page, away, "and the current page is where the user went")
+        }
 
         // 滚动时主线程每一步花多少：几百页也只重算看得见的那几页。
         var worst = Duration.zero
@@ -484,5 +495,16 @@ private func pdfMouseChecks() async {
         }
         await stage.click(page: 0, at: CGPoint(x: 400, y: 330))
         checkEqual(session.selection, nil, "clicking the page clears the selection")
+
+        // 选中以后翻走：看不见的不删，先露出来。
+        session.selection = mark.id
+        session.page = 1
+        await stage.settle()
+        session.deleteSelection()
+        checkEqual(session.markups.count, 1, "a markup that is out of sight is not deleted")
+        await stage.settle()
+        check(session.page == 0 && stage.canvas.visibleArea(of: 0)?.intersects(session.markups[0].frame) == true, "it is brought into view instead")
+        session.deleteSelection()
+        check(session.markups.isEmpty, "and can then be deleted")
     } catch { fail("unexpected error: \(error)") }
 }

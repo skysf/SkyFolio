@@ -254,8 +254,15 @@ public final class PDFEditSession {
     }
 
     /// 删掉选中的那一项。正在打字时不动：删除键这时是删字，不能把整个文字框删掉。
+    /// 选中以后翻到别处、已经看不见它时也不删，先把它露出来：用户看不到会删掉什么。再按一次才删。
     public func deleteSelection() {
-        guard !isLocked, !isEditingText, let selection, markups.contains(where: { $0.id == selection }) else { return }
+        guard !isLocked, !isEditingText, let selection, let markup = selectedMarkup else { return }
+        if let canvas, !canvas.shows(markup.frame, on: markup.page) {
+            canvas.adopt(page: markup.page)
+            page = markup.page
+            canvas.reveal(markup.frame, on: markup.page)
+            return
+        }
         change(markups.filter { $0.id != selection }, title: String(localized: "Delete"))
         self.selection = nil
     }

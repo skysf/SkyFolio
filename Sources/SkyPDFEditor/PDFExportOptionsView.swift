@@ -9,6 +9,9 @@ public struct PDFExportOptionsView: View {
     let export: ([Int]?) -> Void
     /// 选了哪些页会丢什么。nil 表示宿主已经查好，不随页码变。
     private let findLosses: (@Sendable ([Int]?) -> [PDFExportLoss])?
+    /// 给的是哪一份内容。原文件变了、宿主换了一份，就重新查。
+    private var request: UUID?
+    private var afterChange = false
     @State private var losses: [PDFExportLoss]
     /// 正在查。查完之前不让导出，不然用户还没看到提示就过去了。
     @State private var checking: Bool
@@ -36,9 +39,19 @@ public struct PDFExportOptionsView: View {
         _checking = State(initialValue: true)
     }
 
+    /// 提示、选页和真的导出用同一份内容。原文件中途变了，宿主换一份 `afterChange` 的进来，这里说明原因并重新查。
+    /// 用 `.sheet(isPresented:)` 放，换的时候面板不会关了又开。
+    public init(_ request: PDFExportRequest, cancel: @escaping () -> Void, export: @escaping ([Int]?) -> Void) {
+        self.init(source: request.source, markups: request.markups, pageCount: request.pageCount, cancel: cancel, export: export)
+        self.request = request.id
+        afterChange = request.afterChange
+    }
+
     /// 要导出哪些页。页码填错时没有答案。
     private enum Choice: Equatable { case all, pages([Int]), invalid }
     private var choice: Choice { allPages ? .all : pages.map(Choice.pages) ?? .invalid }
+
+    private struct Question: Equatable { let choice: Choice, request: UUID? }
 
     private func check() async {
         guard let findLosses else { return }
@@ -82,12 +95,19 @@ public struct PDFExportOptionsView: View {
         .presentationDetents([.medium, .large])
         #endif
         .background(FolioTheme.paper.color)
-        .task(id: choice) { await check() }
+        .task(id: Question(choice: choice, request: request)) { await check() }
     }
 
     private var choices: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(String(localized: "Export PDF")).font(.headline).foregroundStyle(FolioTheme.ink.color)
+            if afterChange {
+                Label(String(localized: "This PDF just changed. Check your additions and pages, then export again."), systemImage: "arrow.triangle.2.circlepath")
+                    .font(.callout)
+                    .foregroundStyle(FolioTheme.accent.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("pdf-export-changed")
+            }
             VStack(alignment: .leading, spacing: 10) {
                 option(String(localized: "All pages (\(pageCount))"), selected: allPages) {
                     allPages = true

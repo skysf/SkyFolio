@@ -86,7 +86,6 @@ public final class PDFCanvasModel {
     @ObservationIgnored private var reported = CGRect.zero
     /// 还没到位的那次滚动。到了，或者用户自己滚走了，就是 nil。
     @ObservationIgnored private var journey: Journey?
-    @ObservationIgnored private var confirming: Task<Void, Never>?
     @ObservationIgnored private var resizing = false
     /// 「适合宽度」是按多宽算的。
     @ObservationIgnored private var fittedWidth: CGFloat = 0
@@ -145,20 +144,20 @@ public final class PDFCanvasModel {
         }
         if let journey {
             if Self.near(rect.origin, request.point) {
-                endJourney()
-            } else if journey.isDetour(from: before, to: rect.origin) {
+                self.journey = nil
+            } else if journey.isOurs(from: before, to: rect.origin) {
                 // 还在半路上，或者报来的是出发前的位置：别当成用户滚的，当前页也先不认。
+                if !Self.near(before, rect.origin) { self.journey?.detours -= 1 }
                 return
             } else {
-                endJourney()
+                self.journey = nil
                 settledOffset = nil
             }
         }
         visible = rect
         refreshVisible()
         if let settledOffset {
-            // 后一个：机器太忙，认输以后那次滚动才到。
-            guard !Self.near(settledOffset, rect.origin), !Self.near(request.point, rect.origin) else { return }
+            guard !Self.near(settledOffset, rect.origin) else { return }
             self.settledOffset = nil
         }
         let current = layout.currentPage(in: visible)
@@ -170,7 +169,7 @@ public final class PDFCanvasModel {
     /// 用户开始用手指、触控板或滚轮滚了：没到位的那次作废，不能再把画面拉回去。
     func userScrolls() {
         guard journey != nil else { return }
-        endJourney()
+        journey = nil
         settledOffset = nil
         visible.origin = reported.origin
         refreshVisible()
@@ -181,22 +180,18 @@ public final class PDFCanvasModel {
 
     private static func near(_ one: CGPoint, _ other: CGPoint) -> Bool { abs(one.x - other.x) < 1.5 && abs(one.y - other.y) < 1.5 }
 
-    /// 自己要求的一次滚动，从提出到滚动容器报来「到了」为止。
+    /// 自己要求的一次滚动，从提出到滚动容器报来「到了」为止。只看报来的位置，不看过了多久，也不补滚第二次：
+    /// 机器忙的时候，位置报得比补滚还晚，补的那次会把用户刚滚走的画面拉回来（2026-12-24 在 CI 上两次抓到）。
     private struct Journey {
         /// 这一路上要求过的位置。前一次的要求可能晚到，报来时不能当成用户滚的。
         var asked: [CGPoint]
-        /// 页面大小刚变过：滚动容器会先按旧的内容高度截一下，停在半路上。
-        var resized: Bool
+        /// 还允许停在别处几次。页面大小刚变过时，滚动容器会先按旧的内容高度截一下，停在半路上；再多就是用户滚的了。
+        var detours: Int
 
-        /// 这次挪动是不是自己人弄的。都不是，那就是用户拖了滚动条（拖滚动条不一定报「开始滚动」）。
-        @MainActor func isDetour(from before: CGPoint, to now: CGPoint) -> Bool {
-            resized || near(before, now) || asked.contains { near($0, now) }
+        /// 这次挪动是不是自己人弄的。不是，那就是用户滚走了：没到的那次作废。
+        @MainActor func isOurs(from before: CGPoint, to now: CGPoint) -> Bool {
+            detours > 0 || near(before, now) || asked.contains { near($0, now) }
         }
-    }
-
-    private func endJourney() {
-        journey = nil
-        confirming?.cancel()
     }
 
     /// 用户点了某一页上的东西：那一页就是当前页，画布不动。
@@ -291,9 +286,18 @@ public final class PDFCanvasModel {
         revealFocus()
     }
 
-    /// 已经看得见就不动。
-    private func revealFocus() {
-        guard visible != .zero, let (page, rect) = focus, pageSizes.indices.contains(page) else { return }
+    private func revealFocus() { if let focus { reveal(focus.rect, on: focus.page) } }
+
+    /// 页面上的这一块有没有露在屏幕上。只露一条边不算。
+    func shows(_ rect: CGRect, on page: Int) -> Bool {
+        guard let area = visibleArea(of: page) else { return false }
+        let shown = area.intersection(rect)
+        return !shown.isNull && shown.width >= min(8, rect.width) && shown.height >= min(8, rect.height)
+    }
+
+    /// 让页面上的这一块露出来，已经看得见就不动。
+    func reveal(_ rect: CGRect, on page: Int) {
+        guard visible != .zero, pageSizes.indices.contains(page) else { return }
         let frame = layout.frame(of: page)
         let target = CGRect(x: frame.minX + rect.minX * zoom, y: frame.minY + rect.minY * zoom,
                             width: rect.width * zoom, height: rect.height * zoom).insetBy(dx: -12, dy: -12)
@@ -314,27 +318,9 @@ public final class PDFCanvasModel {
         let most = CGPoint(x: max(0, layout.contentSize.width - visible.width), y: max(0, layout.contentSize.height - visible.height))
         visible.origin = CGPoint(x: min(max(0, point.x.rounded()), most.x), y: min(max(0, point.y.rounded()), most.y))
         ask(for: visible.origin)
-        confirming?.cancel()
         // 本来就在那里，滚动容器不会再报一次。
-        guard !Self.near(reported.origin, visible.origin) || journey != nil || resized else { return journey = nil }
-        journey = Journey(asked: (journey?.asked ?? []).suffix(8) + [visible.origin], resized: resized || journey?.resized == true)
-        // 画布同时在变大小时（输入框、键盘正好弹出来），滚动容器会丢掉这一次。没到就再说一遍，说三遍还不到就认它现在的位置。
-        // 只在还没到的时候说：到了以后画面归用户，再说就是把用户刚滚走的画面拉回来（2026-12-24 CI 上抓到）。
-        confirming = Task { [weak self] in
-            for attempt in 1...4 {
-                try? await Task.sleep(for: .milliseconds(60))
-                guard let self, !Task.isCancelled, journey != nil else { return }
-                if Self.near(reported.origin, request.point) { return endJourney() }
-                if attempt < 4 {
-                    ask(for: request.point)
-                } else {
-                    endJourney()
-                    visible.origin = reported.origin
-                    settledOffset = reported.origin
-                    refreshVisible()
-                }
-            }
-        }
+        guard !Self.near(reported.origin, visible.origin) || journey != nil || resized else { return }
+        journey = Journey(asked: (journey?.asked ?? []).suffix(8) + [visible.origin], detours: resized ? 3 : journey?.detours ?? 0)
     }
 
     /// ScrollPosition 和上次一样时，滚动容器当作什么都没发生：跳到第 5 页，拖滚动条走开，再点第 5 页就不动了。

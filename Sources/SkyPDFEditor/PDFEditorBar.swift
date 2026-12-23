@@ -166,7 +166,7 @@ struct PDFEditorBar: View {
             }
         }
         if !(isNarrow && session.isEditingText) {
-            icon("trash", String(localized: "Delete"), id: "pdf-delete") { session.deleteSelection() }
+            icon("trash", String(localized: "Delete"), id: "pdf-delete") { session.activate(canvas); session.deleteSelection() }
                 .disabled(session.isEditingText)
                 // Mac 不挂快捷键：分屏时另一边正在打字，按删除键也会触发它。Mac 由文档视图的键盘事件处理。
                 #if os(iOS)
