@@ -17,7 +17,7 @@ public enum PDFTextReader {
         var unread: [Int] = []
         func add(_ kind: DocumentBlock.Kind, _ text: String, markdown: String? = nil, level: Int? = nil) -> String {
             let slot = builder.reserve(kind)
-            builder.fill(slot, text: text, markdown: markdown, level: level)
+            builder.fill(slot, text: PDFRadicals.plain(text), markdown: markdown.map { PDFRadicals.plain($0) }, level: level)
             return builder.id(at: slot)
         }
         for index in 0..<document.pageCount {
@@ -43,8 +43,8 @@ public enum PDFTextReader {
                     _ = add(.paragraph, (["Form fields:"] + notes.fields).joined(separator: "\n"))
                 }
                 for note in notes.comments {
-                    comments.append(DocumentAnnotation(id: "c\(comments.count + 1)", kind: .comments, text: note.contents ?? "", anchors: [heading],
-                                                       author: note.userName, date: note.modificationDate?.ISO8601Format()))
+                    comments.append(DocumentAnnotation(id: "c\(comments.count + 1)", kind: .comments, text: PDFRadicals.plain(note.contents ?? ""), anchors: [heading],
+                                                       author: note.userName.map { PDFRadicals.plain($0) }, date: note.modificationDate?.ISO8601Format()))
                 }
             }
         }
@@ -73,7 +73,7 @@ enum PDFPageText {
         // 裁剪框外的字 PDFKit 本来就不给，这里不用再裁（2026-12-24 实测）。改成按裁剪框选反而少字：
         // 贴着底边、看得见的一行，字框有一点伸到框外就整行没了。
         let lines = (page.selection(for: page.bounds(for: .mediaBox))?.selectionsByLine() ?? []).compactMap { line -> (text: String, frame: CGRect)? in
-            guard let text = line.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+            guard let text = PDFRadicals.plain(line)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
             return (text, geometry.shownRect(line.bounds(for: page)))
         }
         guard !lines.isEmpty else { return [] }
@@ -116,6 +116,70 @@ enum PDFPageText {
         default: false
         }
     }
+}
+
+/// 把部首字符换回长得一模一样的普通汉字。
+///
+/// 字体里「口」和部首「⼝」（U+2F1D）是同一个字形。PDF 没写清哪个字形是什么字时，系统从字形倒推，挑中的常是部首，
+/// Mac 重新存过的中文 PDF 尤其多。看着没有区别，搜「港口」却找不到。
+enum PDFRadicals {
+    /// 页面上的一行。有几个部首在不同字体里是不同的字，要看它用的什么字体。
+    static func plain(_ line: PDFSelection) -> String? {
+        guard let text = line.string, text.unicodeScalars.contains(where: fontSpecific.contains), let styled = line.attributedString else {
+            return line.string.map { plain($0) }
+        }
+        var result = ""
+        styled.enumerateAttribute(.font, in: NSRange(location: 0, length: styled.length)) { font, range, _ in
+            result += plain((styled.string as NSString).substring(with: range), font: (font as? Font)?.fontName)
+        }
+        return result
+    }
+
+    static func plain(_ text: String, font: String? = nil) -> String {
+        guard text.unicodeScalars.contains(where: { 0x2E80...0x2FDF ~= $0.value }) else { return text }
+        let special = fonts.first { font?.hasPrefix($0.prefix) == true }?.characters ?? [:]
+        var plain = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            if let character = special[scalar] {
+                plain.append(character)
+                continue
+            }
+            switch scalar.value {
+            case 0x2E80...0x2EFF: plain.append(supplement[scalar] ?? scalar)
+            // 康熙部首在 Unicode 里都有唯一对应的汉字。只对这一个字符做：整段做 NFKC 会改掉全角标点、上标和连字。
+            case 0x2F00...0x2FDF: plain.append(contentsOf: String(scalar).precomposedStringWithCompatibilityMapping.unicodeScalars)
+            default: plain.append(scalar)
+            }
+        }
+        return String(plain)
+    }
+
+    #if os(macOS)
+    private typealias Font = NSFont
+    #else
+    private typealias Font = UIFont
+    #endif
+
+    /// 这些字体里，部首借的是另一个字的字形：宋体的「口」存出来是 ⼜（又），黑体的「广」是 ⼲（干），照 Unicode 换就成了错字。
+    /// 逐个字体比过字形，宋体和黑体还存成 PDF 读回来核对过（2026-12-24）。
+    private static let fonts: [(prefix: String, characters: [Unicode.Scalar: Unicode.Scalar])] = [
+        ("STSong", ["⼜": "口"]),
+        ("STHeiti", ["⼲": "广", "⾶": "飘", "⿐": "鼸", "⻯": "龍", "⺴": "网"]),
+        ("NotoSansSC", ["⼾": "户"]), ("SourceHanSansCN", ["⼾": "户"]),
+        ("HiraginoSans-", ["⼾": "戸", "⿊": "黒"]), ("HiraMin", ["⼾": "戸", "⿊": "黒"]), ("HiraMaru", ["⼾": "戸", "⿊": "黒"])
+    ]
+    private static let fontSpecific = Set(fonts.flatMap(\.characters.keys))
+
+    /// 部首补充区，一个部首跟着一个汉字。取自 Unicode 的 EquivalentUnifiedIdeograph，只留常用区里的字，
+    /// 而且 Mac 上真有字体让两者共用字形的（2026-12-24 查了 137 个）。其余的不换：⺈ 换成「刀」、⺌ 换成「小」，看到的字就变了。
+    private static let supplement: [Unicode.Scalar: Unicode.Scalar] = {
+        let pairs = Array("""
+            ⺂乛⺃乚⺅亻⺉刂⺎兀⺏尣⺐尢⺒巳⺓幺⺔彑⺖忄⺘扌⺙攵⺛旡⺞歺⺟母⺠民⺡氵⺢氺⺣灬⺤爫⺥爫⺦丬⺨犭⺩王⺫目⺬示⺭礻⺯糹⺰纟⺱罓⺲罒\
+            ⺹耂⺺肀⺾艹⺿艹⻀艹⻁虎⻂衤⻃覀⻄西⻅见⻆角⻈讠⻉贝⻋车⻌辶⻍辶⻎辶⻐钅⻑長⻒镸⻓长⻔门⻖阝⻘青⻙韦⻚页⻛风⻜飞⻝食⻟飠⻠饣\
+            ⻢马⻣骨⻤鬼⻥鱼⻦鸟⻧卤⻨麦⻩黄⻪黾⻫斉⻬齐⻭歯⻮齿⻯竜⻰龙⻱龜⻲亀⻳龟
+            """.unicodeScalars)
+        return Dictionary(uniqueKeysWithValues: stride(from: 0, to: pairs.count, by: 2).map { (pairs[$0], pairs[$0 + 1]) })
+    }()
 }
 
 /// 一页上自带的注释和表单值。

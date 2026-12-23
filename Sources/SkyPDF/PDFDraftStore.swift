@@ -254,7 +254,8 @@ public struct PDFDraftStore: Sendable {
     /// 按路径找不到草稿，或者找到的是存给另一个文件的，就去找这个文件留在旧位置的那份，接过来。
     ///
     /// 只认磁盘给文件的序号，不比内容：复制出来的副本内容一模一样，可是不能带上别人的标注。序号变了就认不出，当作没有草稿，
-    /// 旧的那份留在原处不删。拷到别的盘、在别的设备上改名后由 iCloud 重新下载、改名以前又被别的程序整份重写过，都是这样；
+    /// 旧的那份留在原处不删。拷到别的盘一定会变；在别的设备上改了名、由 iCloud 重新下载的，可能会变；
+    /// 改名以前被别的程序整份重写过、用户又没确认的，草稿认的还是旧版那个文件。
     /// 只要名字和位置没变，序号变了也照样按路径找得到。
     private func claim(_ folder: URL, for file: URL, _ known: inout [String: Known]) throws {
         let occupied = FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.manifestName).path)
