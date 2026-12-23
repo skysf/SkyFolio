@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import PDFKit
 import SkyDocs
@@ -154,6 +155,70 @@ func pdfTextChecks() {
                 Form fields: plain: field plain locked: field locked edge: field edge
                 """), "turned \(turned)")
             checkEqual(model.annotations.map(\.text), ["note plain", "note locked", "note edge"], "comments, turned \(turned)")
+        }
+    }
+
+    group("pdf: radicals that look like ordinary characters are read as those characters") {
+        // 字体把三个字形说成 港、⼝（部首）、⻔（部首），和 Mac 重新存过的中文 PDF 一样。
+        var pdf = RawPDF()
+        let page = pdf.reservePages(1)[0]
+        let map = pdf.stream(Data("""
+            /CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Look def /CMapType 2 def
+            1 begincodespacerange <00> <FF> endcodespacerange
+            3 beginbfchar <41> <6E2F> <42> <2F1D> <43> <2ED4> endbfchar
+            endcmap end end
+            """.utf8))
+        let font = pdf.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /ToUnicode \(map) 0 R >>")
+        func hex(_ text: String) -> String { "<FEFF" + text.utf16.map { String(format: "%04X", $0) }.joined() + ">" }
+        // 前面的要换；后面这些都不是「看着一样的汉字」，一个也不许动。
+        let untouched = "ＡＢ（1）：①㎡ﬁ²⺈⺀㇐〇々", radicals = "⼿写\u{2ECB}牌", normal = "手写车牌"
+        let notes = [
+            pdf.add("<< /Type /Annot /Subtype /FreeText /DA (/F1 12 Tf 0 g) /F 4 /Rect [20 20 180 40] /Contents \(hex(radicals + untouched)) >>"),
+            pdf.add("<< /Type /Annot /Subtype /Text /F 4 /Rect [20 60 40 80] /T \(hex("\u{2EE2}⽅")) /Contents \(hex(radicals + untouched)) >>"),
+            pdf.add("<< /Type /Annot /Subtype /Widget /FT /Tx /DA (/F1 12 Tf 0 g) /F 4 /Rect [60 60 180 80] /T \(hex("⼊\u{2F1D}")) /V \(hex(radicals + untouched)) >>")
+        ]
+        let content = pdf.stream(Data("BT /R 14 Tf 20 150 Td (ABC) Tj ET".utf8))
+        pdf.set(page, """
+            << /Type /Page /Parent \(pdf.pageTree) 0 R /MediaBox [0 0 200 200] /Contents \(content) 0 R /Resources << /Font << /R \(font) 0 R >> >> \
+            /Annots [\(notes.map { "\($0) 0 R" }.joined(separator: " "))] >>
+            """)
+        let model = try PDFTextReader.read(pdf.finish())
+        checkEqual(pageBlocks(model)[0].map(\.text), ["港口门", normal + untouched, "Form fields:\n入口: \(normal)\(untouched)"])
+        checkEqual(pageBlocks(model)[0].first?.markdown, "港口门", "markdown")
+        checkEqual(model.annotations.map(\.text), [normal + untouched], "comments")
+        checkEqual(model.annotations.map(\.author), ["马方"])
+
+        // 214 个康熙部首都换成常用区的一个字。
+        var all = RawPDF()
+        let kangxi = String(String.UnicodeScalarView((0x2F00...0x2FD5).compactMap(Unicode.Scalar.init)))
+        let one = all.reservePages(1)[0]
+        let note = all.add("<< /Type /Annot /Subtype /FreeText /DA (/F1 12 Tf 0 g) /F 4 /Rect [20 20 180 40] /Contents \(hex(kangxi)) >>")
+        all.page(one, "/MediaBox [0 0 200 200]", content: "", annotations: [note])
+        let read = try pageBlocks(PDFTextReader.read(all.finish()))[0].last?.text ?? ""
+        checkEqual(read.unicodeScalars.count, 214)
+        check(read.unicodeScalars.allSatisfy { 0x4E00...0x9FFF ~= $0.value } && read.hasPrefix("一丨丶丿乙") && read.hasSuffix("齊齒龍龜龠"), read)
+
+        // 系统重新保存样例：第一页的「港口引航手册」没有加过标注，照样搜得到。
+        let saved = PDFDocument(data: try Data(contentsOf: fixtureURL("Documents/HarborGuide.pdf")))?.dataRepresentation() ?? Data()
+        check(try pageBlocks(PDFTextReader.read(saved))[0].contains { $0.text.contains("港口引航手册") }, "a PDF saved again by the system")
+
+        // 同一个部首在不同字体里可能是不同的字：宋体的「口」存出来是 ⼜，黑体的「广」是 ⼲。一行里混着用也要分清。
+        let words = "港口又广干户黑飞飘龍网王目门长民食"
+        for names in [["STSong"], ["STHeitiSC-Light"], ["PingFangSC-Regular"], ["STSong", "PingFangSC-Regular", "STHeitiSC-Light"]] {
+            let line = NSMutableAttributedString()
+            for name in names {
+                line.append(NSAttributedString(string: words, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName(name as CFString, 12, nil)]))
+            }
+            let data = NSMutableData()
+            var paper = CGRect(x: 0, y: 0, width: 800, height: 100)
+            guard let consumer = CGDataConsumer(data: data), let context = CGContext(consumer: consumer, mediaBox: &paper, nil) else { return fail("no PDF context") }
+            context.beginPDFPage(nil)
+            context.textPosition = CGPoint(x: 20, y: 50)
+            CTLineDraw(CTLineCreateWithAttributedString(line), context)
+            context.endPDFPage()
+            context.closePDF()
+            let saved = PDFDocument(data: data as Data)?.dataRepresentation() ?? Data()
+            checkEqual(try pageBlocks(PDFTextReader.read(saved))[0].map(\.text), [String(repeating: words, count: names.count)], names.joined(separator: " + "))
         }
     }
 }
