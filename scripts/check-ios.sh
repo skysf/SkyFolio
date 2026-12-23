@@ -76,9 +76,11 @@ PY
   printf '31,93\n' > "$provider_file"
   mkdir -p "$container/Documents"
   cp Fixtures/IronCalc/arithmetic.xlsx "$container/Documents/Arithmetic.xlsx"
-  reader_fixtures=(Preview.md FieldNotes.markdown Signal.png
+  reader_fixtures=(Preview.md FieldNotes.markdown Signal.png HarborGuide.pdf
                    WordTable.docx WordFootnotes.docx WordComments.docx WordRevisions.docx WordStrict.docx)
   for fixture in "${reader_fixtures[@]}"; do cp "Fixtures/Documents/$fixture" "$container/Documents/$fixture"; done
+  # 首页按修改时间排，iPhone 上靠后的行还没建出来、用例点不到。PDF 用例会先按类型筛，把它排到最后，别的文件位置不变。
+  touch -t 202001010000 "$container/Documents/HarborGuide.pdf"
   # 苹果自己的 Files 先建立副本，选文件那条排在最后，给提供方留出建索引的时间（它偶尔卡死，见下面的判定）。
   # 位置列表偶尔超时；准备这条重试一次。已登记的副本会被复用，末尾仍核对只有一份并且确实写回。
   if ! xcodebuild "${settings[@]}" -destination "id=$device" -parallel-testing-enabled NO \
@@ -93,6 +95,7 @@ PY
   tests="$work/$family-tests.log"
   if xcodebuild "${settings[@]}" -destination "id=$device" -parallel-testing-enabled NO \
     -skip-testing:SkyFolioUITests/WorkbookUITests/testPrepareFileUsingSystemProvider \
+    -skip-testing:SkyFolioUITests/PDFUITests \
     -retry-tests-on-failure -test-iterations 2 \
     -collect-test-diagnostics never -resultBundlePath "$work/$family.xcresult" test-without-building 2>&1 | tee "$tests"; then
     status=0
@@ -109,6 +112,14 @@ PY
       --predicate '(subsystem BEGINSWITH "com.apple.FileProvider" OR subsystem BEGINSWITH "com.apple.DocumentManager") AND (messageType == error OR eventMessage CONTAINS[c] "pick" OR eventMessage CONTAINS[c] "materializ")' \
       > "$results/$family-files.log" || true
   fi
+  # PDF 单独跑一轮，排在后面：它会往「文件」和首页里多放几份 PDF，不能影响前面的用例。日志接在同一份里，重跑才过的一样标警告。
+  if ! xcodebuild "${settings[@]}" -destination "id=$device" -parallel-testing-enabled NO \
+    -only-testing:SkyFolioUITests/PDFUITests \
+    -retry-tests-on-failure -test-iterations 2 \
+    -collect-test-diagnostics never -resultBundlePath "$work/$family-pdf.xcresult" test-without-building 2>&1 | tee -a "$tests"; then
+    failed=1
+  fi
+  xcrun xcresulttool export attachments --path "$work/$family-pdf.xcresult" --output-path "$results/$family-pdf"
   # 0：全过，重跑才过的标警告；3：只是模拟器「文件」交不出所选文件，记警告；其余都算失败。
   verdict=0
   python3 - "$family" "$status" "$tests" "$results/$family-files.log" <<'PY' || verdict=$?

@@ -300,7 +300,7 @@ struct WorkspaceSidebarView: View {
     }
 }
 
-/// 统一文件类型微标（Excel / CSV / Markdown / Word / Slides / Folder），配色协调于暖纸背景。
+/// 统一文件类型微标（Excel / CSV / Markdown / Word / PDF / Slides / Folder），配色协调于暖纸背景。
 struct FileTypeBadge: View {
     let ext: String
     var compact: Bool = false
@@ -314,6 +314,7 @@ struct FileTypeBadge: View {
         case "xlsx", "csv", "tsv": return Color(red: 0.12, green: 0.42, blue: 0.25)
         case "md", "markdown": return FolioTheme.ink.color
         case "docx", "dotx", "docm": return Color(red: 0.14, green: 0.33, blue: 0.64)
+        case "pdf": return FolioTheme.accent.color
         case "pptx", "potx", "ppsx": return Color(red: 0.75, green: 0.26, blue: 0.09)
         default: return FolioTheme.secondaryInk.color
         }
