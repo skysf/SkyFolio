@@ -109,11 +109,10 @@ final class PDFUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["save-status"].has(\.label, "Saved", within: 60), app.debugDescription)
 
         // 工作簿 → PDF，打到一半 → 工作簿。
-        let pdfTab = tab(pdf.lastPathComponent, in: app)
-        pdfTab.tap()
+        switchTab(to: pdf.lastPathComponent, in: app)
         XCTAssertTrue(app.buttons["pdf-add-text"].appears(within: 20), app.debugDescription)
         startText("Half typed", in: app)
-        tab("Arithmetic.xlsx", in: app).tap()
+        switchTab(to: "Arithmetic.xlsx", in: app)
         XCTAssertTrue(sheets.appears(within: 20), app.debugDescription)
         XCTAssertEqual(sheets.label, "Sheet2", "The active sheet is kept")
         XCTAssertTrue(becomes("731", in: cell), "\(String(describing: cell.value))")
@@ -126,13 +125,13 @@ final class PDFUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["save-status"].has(\.label, "Saved", within: 60), app.debugDescription)
 
         // PDF，打到一半 → 另一份 PDF。
-        pdfTab.tap()
+        switchTab(to: pdf.lastPathComponent, in: app)
         XCTAssertTrue(markup("Half typed", in: app).appears(within: 15), app.debugDescription)
         deselect(in: app)
         startText("Typed again", in: app)
-        tab("\(Self.sample).pdf", in: app).tap()
+        switchTab(to: "\(Self.sample).pdf", in: app)
         XCTAssertTrue(app.navigationBars["\(Self.sample).pdf"].appears(within: 15), app.debugDescription)
-        pdfTab.tap()
+        switchTab(to: pdf.lastPathComponent, in: app)
         XCTAssertTrue(markup("Typed again", in: app).appears(within: 15), app.debugDescription)
         XCTAssertTrue(markup("Half typed", in: app).exists)
         app.buttons["close-document"].tap()
@@ -282,9 +281,16 @@ final class PDFUITests: XCTestCase {
         XCTAssertTrue(app.buttons["pdf-add-text"].appears(within: 25), app.debugDescription)
     }
 
-    /// 顶上的文件标签。
-    @MainActor private func tab(_ file: String, in app: XCUIApplication) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", file)).firstMatch
+    /// 点顶上的文件标签。标签比屏幕宽的时候，要先横着滚到它。
+    @MainActor private func switchTab(to file: String, in app: XCUIApplication) {
+        let label = NSPredicate(format: "label CONTAINS %@", file)
+        let tab = app.buttons.matching(label).firstMatch
+        XCTAssertTrue(tab.appears(within: 10), app.debugDescription)
+        let strip = app.scrollViews.containing(label).firstMatch
+        for _ in 0..<4 where !app.frame.contains(tab.frame) {
+            if tab.frame.midX > app.frame.midX { strip.swipeLeft() } else { strip.swipeRight() }
+        }
+        tab.tap()
     }
 
     @MainActor private func goToPage(_ page: Int, in app: XCUIApplication, screenshot: String? = nil) {
@@ -404,8 +410,15 @@ final class PDFUITests: XCTestCase {
             XCTAssertLessThan(box.midY, editor.minY, "The text box stays above the keyboard panel")
             XCTAssertGreaterThan(box.midY, canvas.minY, "The text box stays inside the canvas at \(canvas)")
         })
-        XCTAssertTrue(app.buttons["pdf-font-size"].has(\.isHittable, true, within: 5), app.debugDescription)
         keep("PDF \(name) selected", app)
+        // 按位置点：iOS 18 上 XCTest 说这个菜单点不到，界面上没有东西挡着它（2026-12-24）。能不能用，由字号变没变来核对。
+        let size = app.buttons["pdf-font-size"].firstMatch
+        size.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let larger = app.buttons["24"]
+        XCTAssertTrue(larger.appears(within: 5), app.debugDescription)
+        larger.tap()
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "24"), object: size)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed, "\(String(describing: size.value))")
         deselect(in: app)
     }
 
@@ -514,7 +527,8 @@ final class PDFUITests: XCTestCase {
     }
 
     private func makePDF(_ title: String) throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).pdf")
+        // 名字每次不同，重跑才不会接着上次的草稿；又要短，标签才不会把别的挤出屏幕。
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(title) \(UUID().uuidString.prefix(4)).pdf")
         try pdfData(title).write(to: url)
         return url
     }
