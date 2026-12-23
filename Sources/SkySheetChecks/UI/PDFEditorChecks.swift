@@ -1,5 +1,6 @@
 import AppKit
 import PDFKit
+import SkyFolioTheme
 import SkyPDF
 import SkyPDFEditor
 import SwiftUI
@@ -130,6 +131,20 @@ func pdfEditorChecks() async {
         check(session.markups.isEmpty && !session.canUndo, "a session without an undo manager still edits")
     }
 
+    group("pdf: button text stands out in both appearances") {
+        func brightness(_ color: NSColor) -> CGFloat {
+            guard let color = color.usingColorSpace(.sRGB) else { return 0 }
+            func linear(_ value: CGFloat) -> CGFloat { value <= 0.03928 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(color.redComponent) + 0.7152 * linear(color.greenComponent) + 0.0722 * linear(color.blueComponent)
+        }
+        for dark in [false, true] {
+            let text = brightness(PDFProminentButton.labelColor(dark: dark))
+            let fill = brightness(dark ? FolioTheme.accent.dark : FolioTheme.accent.light)
+            let contrast = (max(text, fill) + 0.05) / (min(text, fill) + 0.05)
+            check(contrast >= 4.5, "contrast is \(contrast) in \(dark ? "dark" : "light")")
+        }
+    }
+
     group("pdf: positions from an older version of the file") {
         let far = PDFMarkupGeometry.fitted(PDFMarkup(page: 8, frame: CGRect(x: 380, y: 700, width: 120, height: 0),
                                                      content: .text(PDFMarkupText(string: "chapter nine"))))
@@ -251,7 +266,7 @@ private func pdfCanvasChecks() async {
             session.page = jump
             check(await stage.wait { stage.rests(at: jump) }, "the jump arrives at page \(jump + 1)")
             stage.userScrolls(to: away)
-            Thread.sleep(forTimeInterval: 0.4)
+            stage.blockMainThread(for: 0.4)
             await stage.settle(600)
             check(stage.rests(at: away), "a busy main thread does not bring page \(jump + 1) back (\(scroll.documentVisibleRect.minY))")
             checkEqual(session.page, away, "and the current page is where the user went")
@@ -495,6 +510,20 @@ private func pdfMouseChecks() async {
         }
         await stage.click(page: 0, at: CGPoint(x: 400, y: 330))
         checkEqual(session.selection, nil, "clicking the page clears the selection")
+
+        // 侧边栏的缩略图：手指点得中，VoiceOver 也摸得到，不被旁边的画布挡住。放大以后画布的内容比窗口宽，最容易挡。
+        for zoomed in [false, true] {
+            if zoomed { for _ in 0..<4 { stage.canvas.zoomIn() } }
+            await stage.settle()
+            for (page, name) in [(1, "pdf-thumbnail-2"), (0, "pdf-thumbnail-1")] {
+                check(stage.isReachable(name), "\(name) can be reached by VoiceOver\(zoomed ? " when zoomed in" : "")")
+                await stage.click(on: name)
+                checkEqual(session.page, page, "clicking \(name) turns the page")
+            }
+            for name in ["pdf-export", "pdf-add-text", "pdf-pages"] { check(stage.isReachable(name), "\(name) can be reached by VoiceOver") }
+        }
+        stage.canvas.zoomToFit()
+        await stage.settle()
 
         // 选中以后翻走：看不见的不删，先露出来。
         session.selection = mark.id

@@ -45,13 +45,13 @@ struct PDFExportTarget: Sendable {
         replacing = PDFFileStamp(url)
     }
 
-    /// `source` 是原 PDF 现在的地址，`stamp` 是打开时它是磁盘上的哪个文件：刚改名、通知还没到时，只有后者认得出来。
-    /// 判断和写入是文件系统的同一步，中间插不进别的程序。
-    func write(_ data: Data, source: URL, stamp: PDFFileStamp?) throws {
+    /// `source` 是原 PDF 现在的地址；`bytes` 是打开时读进来的内容，`stamp` 是当时磁盘上的哪个文件：
+    /// 刚改名、通知还没到时地址对不上，只有后两样认得出来。判断和写入是文件系统的同一步，中间插不进别的程序。
+    func write(_ data: Data, source: URL, bytes: Data?, stamp: PDFFileStamp?) throws {
         var coordination: NSError?
         var result: Result<Void, any Error> = .failure(CocoaError(.fileWriteUnknown))
         NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordination) { target in
-            result = Result { try place(data, at: target, source: source, stamp: stamp) }
+            result = Result { try place(data, at: target, source: source, bytes: bytes, stamp: stamp) }
         }
         if let coordination { throw PDFExportTargetError.failed(coordination) }
         do { try result.get() } catch let error as PDFExportTargetError { throw error } catch let error as PDFExportError { throw error } catch {
@@ -59,9 +59,9 @@ struct PDFExportTarget: Sendable {
         }
     }
 
-    private func place(_ data: Data, at target: URL, source: URL, stamp: PDFFileStamp?) throws {
+    private func place(_ data: Data, at target: URL, source: URL, bytes: Data?, stamp: PDFFileStamp?) throws {
         func isSource(_ url: URL) -> Bool {
-            PDFExporter.isSource(url, source: source) || (PDFFileStamp(url)?.isSameFile(as: stamp) ?? false)
+            PDFExporter.isSource(url, source: source, bytes: bytes) || (PDFFileStamp(url)?.isSameFile(as: stamp) ?? false)
         }
         guard !isSource(target) else { throw PDFExportError.wouldReplaceSource }
         // 临时文件放在同一个文件夹里，才能一步换上去。

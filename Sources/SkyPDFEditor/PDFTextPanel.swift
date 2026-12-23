@@ -19,8 +19,7 @@ struct PDFTextPanel: View {
                 .background(FolioTheme.paper.color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(FolioTheme.rule.color) }
             Button(String(localized: "Done")) { session.finishEditing() }
-                .buttonStyle(.borderedProminent)
-                .tint(FolioTheme.accent.color)
+                .modifier(PDFProminentButton())
                 #if os(iOS)
                 .controlSize(isShort ? .regular : .large)
                 #endif

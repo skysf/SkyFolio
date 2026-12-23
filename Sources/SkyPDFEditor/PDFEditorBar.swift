@@ -76,8 +76,7 @@ struct PDFEditorBar: View {
             Button(action: export) {
                 Label(String(localized: "Export…"), systemImage: "square.and.arrow.up").font(.callout.weight(.semibold)).lineLimit(1)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(FolioTheme.accent.color)
+            .modifier(PDFProminentButton())
             .fixedSize()
             .help(String(localized: "Export a new PDF with your additions (⌘E)"))
             .accessibilityIdentifier("pdf-export")

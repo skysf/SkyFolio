@@ -427,7 +427,7 @@ private func pdfExportRaceChecks(_ folder: URL) async throws {
     target = PDFExportTarget(taken)
     try FileManager.default.moveItem(at: url, to: taken)
     do {
-        try target.write(Data("exported".utf8), source: url, stamp: stamp)
+        try target.write(Data("exported".utf8), source: url, bytes: nil, stamp: stamp)
         fail("the renamed original was replaced")
     } catch { checkEqual(error as? PDFExportError, .wouldReplaceSource) }
     checkEqual(try Data(contentsOf: taken), original, "the original is intact under its new name")
@@ -438,7 +438,7 @@ private func pdfExportRaceChecks(_ folder: URL) async throws {
     try FileManager.default.removeItem(at: old)
     try FileManager.default.moveItem(at: taken, to: old)
     do {
-        try target.write(Data("exported".utf8), source: url, stamp: stamp)
+        try target.write(Data("exported".utf8), source: url, bytes: original, stamp: nil)
         fail("the renamed original was replaced")
     } catch { checkEqual(error as? PDFExportError, .wouldReplaceSource) }
     checkEqual(try Data(contentsOf: old), original)

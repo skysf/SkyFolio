@@ -32,7 +32,7 @@ extension SkyPDFDocument {
         panel.canCreateDirectories = true
         panel.directoryURL = source.deletingLastPathComponent()
         panel.nameFieldStringValue = Self.exportName(for: source)
-        let guardian = ExportPanelGuard(source: { [weak self] in self?.fileURL ?? source })
+        let guardian = ExportPanelGuard(source: { [weak self] in self?.fileURL ?? source }, bytes: request.source)
         panel.delegate = guardian
         panel.beginSheetModal(for: window) { [weak self] answer in
             withExtendedLifetime(guardian) {}
@@ -63,7 +63,7 @@ extension SkyPDFDocument {
         }
         let stamp = snapshot?.pdf?.stamp
         let written = await Task.detached(priority: .userInitiated) {
-            Result { try target.write(drawn.get(), source: source, stamp: stamp) }
+            Result { try target.write(drawn.get(), source: source, bytes: request.source, stamp: stamp) }
         }.value
         tab.working = nil
         tab.exportResult = written.map { target.url }.mapError { PDFExportFailure(reason: $0.localizedDescription) }
@@ -104,9 +104,13 @@ extension SkyPDFDocument {
 private final class ExportPanelGuard: NSObject, NSOpenSavePanelDelegate {
     /// 面板开着时原文件可能改名，每次都问现在的。
     private let source: @MainActor () -> URL
-    init(source: @escaping @MainActor () -> URL) { self.source = source }
+    private let bytes: Data
+    init(source: @escaping @MainActor () -> URL, bytes: Data) {
+        self.source = source
+        self.bytes = bytes
+    }
 
     func panel(_ sender: Any, validate url: URL) throws {
-        guard !PDFExporter.isSource(url, source: MainActor.assumeIsolated { source() }) else { throw PDFExportError.wouldReplaceSource }
+        guard !PDFExporter.isSource(url, source: MainActor.assumeIsolated { source() }, bytes: bytes) else { throw PDFExportError.wouldReplaceSource }
     }
 }
