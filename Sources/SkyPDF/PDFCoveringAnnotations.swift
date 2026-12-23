@@ -16,7 +16,8 @@ struct PDFCoveringAnnotations {
         let geometry = PDFPageGeometry(page)
         let covering = page.annotations.filter { annotation in
             guard ["Widget", "FreeText", "Stamp"].contains(annotation.type), annotation.shouldDisplay else { return false }
-            let bounds = geometry.shownRect(annotation.bounds)
+            // 只看页面以内：框再大，看得见的也只有这么大。
+            let bounds = geometry.shownRect(annotation.bounds).intersection(CGRect(origin: .zero, size: geometry.size))
             let shared = markups.map { $0.frame.intersection(bounds) }.filter { !$0.isEmpty }
             return !shared.isEmpty && Self.isOpaque(annotation, on: page, in: bounds, at: shared)
         }
@@ -62,9 +63,10 @@ struct PDFCoveringAnnotations {
 
     /// 单独画出来，看它和标注重叠的地方有多少是不透明的。只有边框的栏重叠处大多是空的，不算。
     private static func isOpaque(_ annotation: PDFAnnotation, on page: PDFPage, in bounds: CGRect, at areas: [CGRect]) -> Bool {
-        let width = Int(bounds.width.rounded(.up)), height = Int(bounds.height.rounded(.up))
-        guard (1...5_000).contains(width), (1...5_000).contains(height),
-              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+        // 坏文件里的框可能大到超出 Int，先查范围再换成整数，不然 App 直接崩溃。
+        guard bounds.width.isFinite, bounds.height.isFinite, (0...5_000).contains(bounds.width), (0...5_000).contains(bounds.height) else { return false }
+        let width = max(1, Int(bounds.width.rounded(.up))), height = max(1, Int(bounds.height.rounded(.up)))
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
         context.translateBy(x: -bounds.minX, y: CGFloat(height) + bounds.minY)
         context.scaleBy(x: 1, y: -1)
