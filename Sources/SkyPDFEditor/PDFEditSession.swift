@@ -23,12 +23,15 @@ public enum PDFEditError: Error, LocalizedError, Equatable {
 ///
 /// 正在输入的文字先放在 `editing` 里，`finishEditing()` 才落进 `markups`、算一步撤销。
 /// 宿主在关闭、退出、进后台和导出之前都要调它，不然最后打的那几个字不在草稿里。
+/// 存草稿一律用 `draftMarkups`，不用 `markups`：打到一半的字、没确认过的原来位置都在那里面。
 @MainActor
 @Observable
 public final class PDFEditSession {
     public struct TextEditing: Equatable, Sendable {
         public let id: UUID
         public fileprivate(set) var string: String
+
+        var isBlank: Bool { string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
     public static let imageByteLimit = 64 * 1024 * 1024
@@ -46,7 +49,8 @@ public final class PDFEditSession {
         didSet { if let canvas, canvas.page != currentPage { canvas.show(page: currentPage) } }
     }
     @ObservationIgnored public let undoManager: UndoManager?
-    /// 每次改动（包括撤销、重做）之后调用，宿主在这里存草稿。拖动过程中不调，松手才算一次改动。
+    /// 草稿该存了，参数就是 `draftMarkups`。每次改动（包括撤销、重做）之后调；拖动过程中不调，松手才算一次改动。
+    /// 打字途中最多隔两秒也调一次：崩溃、断电时不丢刚打的字。这时 `markups` 还没变，也没有撤销步骤。
     @ObservationIgnored public var didChange: (([PDFMarkup]) -> Void)?
     /// 文字输入开始和结束时调用。宿主有事要等输入完再做（比如换成外面改过的新文件）时用。
     @ObservationIgnored public var editingChanged: ((Bool) -> Void)?
@@ -70,6 +74,17 @@ public final class PDFEditSession {
     @ObservationIgnored let images = PDFImageCache()
     @ObservationIgnored private var undoEvents: AnyCancellable?
     @ObservationIgnored private var lastColorChange: (id: UUID, date: ContinuousClock.Instant)?
+    /// 打字途中等着存的那一次草稿。
+    @ObservationIgnored private var typingDraft: Task<Void, Never>?
+    /// 草稿里已经有打到一半的字：打完又改回原样，也得再存一次。
+    @ObservationIgnored private var draftHasTyping = false
+    /// 原来的位置在现在这份 PDF 上放不下、只好挪过的标注，用户还没确认。
+    @ObservationIgnored private var displaced: [UUID: Displacement] = [:]
+
+    private struct Displacement {
+        let page: Int, origin: CGPoint
+        let shownPage: Int, shownOrigin: CGPoint
+    }
 
     /// 小文件用这个最省事。大文件、交叉引用表坏掉要重建的文件会卡住主线程：先 `await PDFEditSession.open(_:)`，
     /// 再用 `init(document:)`。
@@ -83,11 +98,19 @@ public final class PDFEditSession {
         let sizes = (0..<document.pageCount).map { document.page(at: $0).map { PDFPageGeometry($0).size } ?? CGSize(width: 612, height: 792) }
         pageSizes = sizes
         // 原文件后来变短、换了纸张：标注照旧留着，落在看得见的地方，由宿主提示用户核对位置。
-        self.markups = markups.map { markup in
-            var markup = markup
+        // 原来的页码和位置另外记着，确认之前草稿里仍是它们：原文件换回来时，标注能回到原处。
+        var displaced: [UUID: Displacement] = [:]
+        self.markups = markups.map { original in
+            var markup = original
             markup.page = min(max(0, markup.page), sizes.count - 1)
-            return PDFMarkupGeometry.clamped(markup, in: sizes[markup.page])
+            markup = PDFMarkupGeometry.clamped(markup, in: sizes[markup.page])
+            if markup.page != original.page || markup.frame.origin != original.frame.origin {
+                displaced[markup.id] = Displacement(page: original.page, origin: original.frame.origin,
+                                                    shownPage: markup.page, shownOrigin: markup.frame.origin)
+            }
+            return markup
         }
+        self.displaced = displaced
         self.undoManager = undoManager
         renderer = PDFPageRenderer(source: .init(document: document), pageSizes: sizes)
         observeUndo()
@@ -116,6 +139,24 @@ public final class PDFEditSession {
         live.content = .text(text)
         return PDFMarkupGeometry.clamped(PDFMarkupGeometry.fitted(live), in: pageSizes[markup.page])
     }
+
+    /// 该进草稿的标注。平常就是 `markups`，有两处不同：正在输入的字已经算上；原文件变了、用户还没确认位置时，
+    /// 被挪过的标注仍记原来的页码和位置。用户自己又动过的，以用户放的地方为准。
+    public var draftMarkups: [PDFMarkup] {
+        markups.map { markup in
+            var saved = markup
+            // 全删光了还没打完的，先留着原来的字，不在草稿里提前删掉这个框。
+            if let editing, editing.id == markup.id, !editing.isBlank { saved = displayed(markup) }
+            if let moved = displaced[markup.id], saved.page == moved.shownPage, saved.frame.origin == moved.shownOrigin {
+                saved.page = moved.page
+                saved.frame.origin = moved.origin
+            }
+            return saved
+        }
+    }
+
+    /// 用户核对过了：现在显示的位置就是对的，原来的页码和位置不用再留。宿主接着用 `draftMarkups` 和新的原文件存一次草稿。
+    public func confirmPositions() { displaced = [:] }
 
     /// 等看得见的页面都画清晰。离屏截图用，平常不用等。
     public func waitUntilDrawn() async {
@@ -213,8 +254,15 @@ public final class PDFEditSession {
     }
 
     /// 删掉选中的那一项。正在打字时不动：删除键这时是删字，不能把整个文字框删掉。
+    /// 选中以后翻到别处、已经看不见它时也不删，先把它露出来：用户看不到会删掉什么。再按一次才删。
     public func deleteSelection() {
-        guard !isLocked, !isEditingText, let selection, markups.contains(where: { $0.id == selection }) else { return }
+        guard !isLocked, !isEditingText, let selection, let markup = selectedMarkup else { return }
+        if let canvas, !canvas.shows(markup.frame, on: markup.page) {
+            canvas.adopt(page: markup.page)
+            page = markup.page
+            canvas.reveal(markup.frame, on: markup.page)
+            return
+        }
         change(markups.filter { $0.id != selection }, title: String(localized: "Delete"))
         self.selection = nil
     }
@@ -257,6 +305,20 @@ public final class PDFEditSession {
         guard editing != nil, editing?.string != string else { return }
         editing?.string = string
         followEditing()
+        saveTypingSoon()
+    }
+
+    /// 从这一下起最多两秒，把打到一半的字也交给宿主存草稿。一直打也是隔两秒一次，不是等停下来。
+    private func saveTypingSoon() {
+        guard typingDraft == nil else { return }
+        typingDraft = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, !Task.isCancelled else { return }
+            typingDraft = nil
+            guard editing != nil else { return }
+            draftHasTyping = true
+            didChange?(draftMarkups)
+        }
     }
 
     /// 把正在输入的字落进 markups，算一步撤销，照常调 didChange。没在输入时什么都不做。
@@ -266,11 +328,18 @@ public final class PDFEditSession {
         self.editing = nil
         followEditing()
         typingCanvas = nil
+        typingDraft?.cancel()
+        typingDraft = nil
+        let before = markups, drafted = draftHasTyping
+        draftHasTyping = false
         // 字先落进 markups，宿主再做等着的事。
-        defer { editingChanged?(false) }
+        defer {
+            if drafted, markups == before { didChange?(draftMarkups) }
+            editingChanged?(false)
+        }
         guard let index = markups.firstIndex(where: { $0.id == editing.id }),
               case .text(var text) = markups[index].content else { return }
-        if editing.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if editing.isBlank {
             change(markups.filter { $0.id != editing.id }, title: String(localized: "Delete"))
             if selection == editing.id { selection = nil }
             return
@@ -335,7 +404,7 @@ public final class PDFEditSession {
         preview = nil
         if editing != nil { followEditing() }
         refreshUndoState()
-        didChange?(next)
+        didChange?(draftMarkups)
     }
 
     private func restore(_ previous: [PDFMarkup], title: String) {
@@ -353,7 +422,7 @@ public final class PDFEditSession {
         }
         if let selection, !previous.contains(where: { $0.id == selection }) { self.selection = nil }
         if let changed { page = changed.page }
-        didChange?(previous)
+        didChange?(draftMarkups)
         if stopsEditing { editingChanged?(false) }
     }
 

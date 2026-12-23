@@ -17,12 +17,21 @@ struct MobilePDFEditor: View {
     @State private var photo: PhotosPickerItem?
     @State private var choosingPages = false
     @State private var request: ExportRequest?
-    @State private var saving: ExportFile?
-    @State private var exportedName: String?
+    /// 导出的结果属于这个窗口。同一份 PDF 开着两个窗口时，不能分享成另一个窗口导出的。
+    @State private var ready: ExportedPDF?
+    @State private var saved: Saved?
+    /// 上次存到的文件夹，这次还从那里开始。
+    @State private var lastFolder: URL?
     @State private var working: String?
     @State private var showClose = false
 
     private struct ExportRequest { let pages: [Int]? }
+
+    private struct Saved {
+        let file: ExportedPDF
+        let name: String
+        let folder: String
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -57,7 +66,7 @@ struct MobilePDFEditor: View {
             ToolbarItem(placement: .principal) { title }
         }
         .onChange(of: photo) { _, item in if let item { addPhoto(item) } }
-        // 等选项页收起来再导出：它还没收完时弹保存面板，系统会直接丢掉。
+        // 等选项页收起来再导出：它还没收完时再弹一页，系统会直接丢掉。
         .sheet(isPresented: $choosingPages, onDismiss: startExport) {
             PDFExportOptionsView(source: pdf.source, markups: pdf.session.markups, pageCount: pdf.session.pageSizes.count,
                                  cancel: { choosingPages = false }, export: { pages in
@@ -65,9 +74,12 @@ struct MobilePDFEditor: View {
                 choosingPages = false
             })
         }
-        .fileExporter(isPresented: Binding(get: { saving != nil }, set: { if !$0 { saving = nil } }), document: saving,
-                      contentTypes: [.pdf], defaultFilename: pdf.exportName, onCompletion: exportSaved,
-                      onCancellation: { Task { await pdf.saveFinished() } })
+        .sheet(item: $ready) { file in
+            MobilePDFExportSheet(file: file, startingFolder: lastFolder ?? pdf.access.url.deletingLastPathComponent()) { target, folder in
+                lastFolder = folder
+                saved = Saved(file: file, name: target.lastPathComponent, folder: WorkspaceStore.folderName(folder))
+            }
+        }
         .alert(String(localized: "PDF"), isPresented: Binding(get: { pdf.problem != nil }, set: { if !$0 { pdf.problem = nil } })) {
             Button(String(localized: "OK")) {}
         } message: { Text(pdf.problem ?? "") }
@@ -113,10 +125,10 @@ struct MobilePDFEditor: View {
                 Button(String(localized: "OK")) { pdf.acceptChangedSource() }.accessibilityIdentifier("pdf-accept-changed")
             }
         }
-        if let exportedName, let file = pdf.exported {
-            notice(String(localized: "Exported “\(exportedName)”"), id: "pdf-exported") {
-                ShareLink(item: file.url) { Label(String(localized: "Share"), systemImage: "square.and.arrow.up") }
-                Button(String(localized: "Dismiss"), systemImage: "xmark") { self.exportedName = nil }
+        if let saved {
+            notice(String(localized: "Saved “\(saved.name)” in \(saved.folder)"), id: "pdf-saved") {
+                ShareLink(item: saved.file.url) { Label(String(localized: "Share"), systemImage: "square.and.arrow.up") }
+                Button(String(localized: "Dismiss"), systemImage: "xmark") { self.saved = nil }
                     .labelStyle(.iconOnly)
             }
         }
@@ -173,7 +185,7 @@ struct MobilePDFEditor: View {
     // MARK: - 导出
 
     private func chooseExport() {
-        exportedName = nil
+        saved = nil
         pdf.session.finishEditing()
         choosingPages = true
     }
@@ -182,19 +194,7 @@ struct MobilePDFEditor: View {
         guard let request else { return }
         self.request = nil
         run(String(localized: "Exporting…")) {
-            try await pdf.export(pages: request.pages)
-            saving = pdf.exported.map(ExportFile.init)
-        }
-    }
-
-    private func exportSaved(_ result: Result<URL, Error>) {
-        Task {
-            let kept = await pdf.saveFinished()
-            switch result {
-            case .success(let url): if kept { exportedName = url.lastPathComponent }
-            case .failure(let error) where (error as? CocoaError)?.code == .userCancelled: break
-            case .failure(let error): pdf.problem = error.localizedDescription
-            }
+            ready = try await pdf.export(pages: request.pages)
         }
     }
 
@@ -206,17 +206,5 @@ struct MobilePDFEditor: View {
             catch where (error as? CocoaError)?.code == .userCancelled {}
             catch { pdf.problem = error.localizedDescription }
         }
-    }
-}
-
-private struct ExportFile: FileDocument {
-    static let readableContentTypes: [UTType] = [.pdf]
-    let file: ExportedPDF
-
-    init(_ file: ExportedPDF) { self.file = file }
-    init(configuration: ReadConfiguration) throws { throw CocoaError(.featureUnsupported) }
-
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        try FileWrapper(url: file.url, options: .immediate)
     }
 }

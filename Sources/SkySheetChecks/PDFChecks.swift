@@ -11,6 +11,7 @@ import SkySheetMCPKit
 @MainActor
 func pdfChecks() {
     pdfExportChecks()
+    pdfMarkupChecks()
     pdfFormChecks()
     pdfTextChecks()
     pdfDraftChecks()

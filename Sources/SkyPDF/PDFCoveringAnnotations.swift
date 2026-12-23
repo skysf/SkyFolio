@@ -1,11 +1,13 @@
 import CoreGraphics
 import PDFKit
 
-/// 会把标注遮住的注释。阅读器总把注释画在页面内容上面，标注导出后是页面内容；表单栏常有不透明的底色，
-/// 用户在栏上加的字屏幕上看得见，导出后却整个不见了（2026-12-24 实测）。只处理真的遮得住的，透明的一概不动。
+/// 会把标注遮住的注释。阅读器总把注释画在页面内容上面，标注导出后是页面内容；表单栏、方框、图章常有不透明的底色，
+/// 用户在上面加的字屏幕上看得见，导出后却整个不见了（2026-12-24 实测：Square、Circle、Line、Ink 和自带外观的水印都会）。
+/// 只处理真的遮得住的，透明的、正片叠底的高亮一概不动。
 ///
 /// - 表单栏：底色和边框画进页面、垫在标注下面，栏本身换成透明底留在原处，值还在，也还能填。
-/// - 文本注释（FreeText）和图章：照原样画进页面，不再是单独的注释。它们没有「透明底、内容照旧」这种状态。
+/// - 别的注释：照原样画进页面，不再是单独的注释。它们没有「透明底、内容照旧」这种状态；作者、日期和批注内容会丢，
+///   所以导出前要告诉用户（PDFExportLoss.annotations）。
 struct PDFCoveringAnnotations {
     private let page: PDFPage
     private let fields: [PDFAnnotation]
@@ -13,19 +15,18 @@ struct PDFCoveringAnnotations {
 
     init(on page: PDFPage, over markups: [PDFMarkup]) {
         self.page = page
-        let geometry = PDFPageGeometry(page)
         let covering = page.annotations.filter { annotation in
-            guard ["Widget", "FreeText", "Stamp"].contains(annotation.type), annotation.shouldDisplay else { return false }
-            // 只看页面以内：框再大，看得见的也只有这么大。
-            let bounds = geometry.shownRect(annotation.bounds).intersection(CGRect(origin: .zero, size: geometry.size))
-            let shared = markups.map { $0.frame.intersection(bounds) }.filter { !$0.isEmpty }
-            return !shared.isEmpty && Self.isOpaque(annotation, on: page, in: bounds, at: shared)
+            // 便签和附件的图标很小，里面的内容却画不出来：标注大半被它挡住了才动它。
+            let limit = ["Text", "FileAttachment", "Sound"].contains(annotation.type) ? 0.5 : 0.1
+            return Self.hiddenShare(of: markups, by: annotation, on: page) > limit
         }
         fields = covering.filter { $0.type == "Widget" }
         drawn = covering.filter { $0.type != "Widget" }
     }
 
     var isEmpty: Bool { fields.isEmpty && drawn.isEmpty }
+    /// 有注释要变成页面的一部分。
+    var flattens: Bool { !drawn.isEmpty }
 
     /// 已经画进页面、不用再搬到新页上的。
     func replaces(_ annotation: PDFAnnotation) -> Bool { drawn.contains { $0 === annotation } }
@@ -41,6 +42,12 @@ struct PDFCoveringAnnotations {
             field.removeValue(forAnnotationKey: PDFAnnotationKey(rawValue: "/AP"))
             field.backgroundColor = nil
         }
+    }
+
+    /// 导出以后还有没有哪一项标注几乎全被注释挡住。核对重画的页时不画注释，这一条单独看。
+    /// 栏里的值本来就画在标注上面，压住几笔不算。
+    static func hidesMarkup(on page: PDFPage, markups: [PDFMarkup]) -> Bool {
+        page.annotations.contains { annotation in markups.contains { hiddenShare(of: [$0], by: annotation, on: page) > 0.9 } }
     }
 
     private static func draw(_ annotation: PDFAnnotation, on page: PDFPage, in context: CGContext) {
@@ -61,28 +68,40 @@ struct PDFCoveringAnnotations {
         annotation.draw(with: .cropBox, in: context)
     }
 
-    /// 单独画出来，看它和标注重叠的地方有多少是不透明的。只有边框的栏重叠处大多是空的，不算。
-    private static func isOpaque(_ annotation: PDFAnnotation, on page: PDFPage, in bounds: CGRect, at areas: [CGRect]) -> Bool {
-        // 坏文件里的框可能大到超出 Int，先查范围再换成整数，不然 App 直接崩溃。
-        guard bounds.width.isFinite, bounds.height.isFinite, (0...5_000).contains(bounds.width), (0...5_000).contains(bounds.height) else { return false }
-        let width = max(1, Int(bounds.width.rounded(.up))), height = max(1, Int(bounds.height.rounded(.up)))
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-        context.translateBy(x: -bounds.minX, y: CGFloat(height) + bounds.minY)
-        context.scaleBy(x: 1, y: -1)
-        draw(annotation, on: page, in: context)
-        guard let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return false }
-        var opaque = 0, total = 0
-        for area in areas {
-            let local = area.offsetBy(dx: -bounds.minX, dy: -bounds.minY).integral.intersection(CGRect(x: 0, y: 0, width: width, height: height))
-            guard !local.isEmpty else { continue }
-            for y in Int(local.minY)..<Int(local.maxY) {
-                for x in Int(local.minX)..<Int(local.maxX) {
-                    total += 1
-                    if pixels[(y * width + x) * 4 + 3] > 128 { opaque += 1 }
-                }
-            }
+    /// 标注的笔画有多少被这个注释盖得看不出来，0 到 1。直接画出来比：注释画上去以后，有没有标注都一个样的地方就是被盖住了。
+    /// 不看注释的类型和透明度，混合方式（高亮是正片叠底）也照实算进去。
+    private static func hiddenShare(of markups: [PDFMarkup], by annotation: PDFAnnotation, on page: PDFPage) -> Double {
+        guard annotation.type != "Link", annotation.type != "Popup", annotation.shouldDisplay else { return 0 }
+        let geometry = PDFPageGeometry(page), paper = CGRect(origin: .zero, size: geometry.size)
+        // 坏文件里的框可能大到超出 Int，先裁到页面以内、查过范围，再换成整数。
+        let bounds = geometry.shownRect(annotation.bounds).intersection(paper)
+        let touched = markups.filter { $0.frame.intersects(bounds) }
+        let area = touched.reduce(CGRect.null) { $0.union($1.frame.intersection(paper)) }
+        guard !touched.isEmpty, !area.isEmpty, area.width.isFinite, area.height.isFinite, area.width < 1_000_000, area.height < 1_000_000 else { return 0 }
+        let scale = min(1, 600 / max(area.width, area.height)), width = max(1, Int(area.width * scale)), height = max(1, Int(area.height * scale))
+        func picture(markups: Bool, annotation covers: Bool) -> [UInt8]? {
+            guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+            // 中灰的底：深的浅的标注都看得出来。
+            context.setFillColor(CGColor(gray: 0.6, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            context.translateBy(x: 0, y: CGFloat(height))
+            context.scaleBy(x: scale, y: -scale)
+            context.translateBy(x: -area.minX, y: -area.minY)
+            if markups { for markup in touched { markup.draw(in: context) } }
+            if covers { draw(annotation, on: page, in: context) }
+            return context.data.map { Array(UnsafeRawBufferPointer(start: $0, count: width * height * 4)) }
         }
-        return opaque * 4 > total
+        guard let blank = picture(markups: false, annotation: false), let inked = picture(markups: true, annotation: false),
+              let covered = picture(markups: false, annotation: true), let both = picture(markups: true, annotation: true) else { return 0 }
+        func differs(_ one: [UInt8], _ other: [UInt8], _ index: Int) -> Bool {
+            (index..<(index + 3)).contains { abs(Int(one[$0]) - Int(other[$0])) > 40 }
+        }
+        var ink = 0, hidden = 0
+        for index in stride(from: 0, to: inked.count, by: 4) where differs(inked, blank, index) {
+            ink += 1
+            if !differs(both, covered, index) { hidden += 1 }
+        }
+        return ink == 0 ? 0 : Double(hidden) / Double(ink)
     }
 }

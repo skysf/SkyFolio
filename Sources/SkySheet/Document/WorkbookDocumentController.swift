@@ -51,8 +51,8 @@ final class WorkbookDocumentController: NSDocumentController {
         }
         openingPDFs[file] = [completionHandler]
         Task {
-            // 读不了的留给下面照常报错，说法和别的文件一样。
-            let prepared = await Task.detached(priority: .userInitiated) { try? SkyPDFDocument.Prepared(file) }.value
+            // 读不了的把原因带过去，由下面照常报错；不能再到主线程上重读一遍，损坏的大文件、没下载完的云盘文件会卡很久。
+            let prepared = await Task.detached(priority: .userInitiated) { Result { try SkyPDFDocument.Prepared(file) } }.value
             SkyPDFDocument.prepared[file.standardizedFileURL] = prepared
             super.openDocument(withContentsOf: file, display: display) { document, already, error in
                 SkyPDFDocument.prepared[file.standardizedFileURL] = nil

@@ -176,8 +176,8 @@ final class PDFStage {
         return image.cropping(to: crop.integral).flatMap { Raster($0, scale: pixels * canvas.zoom) }
     }
 
-    private func send(_ type: NSEvent.EventType, _ location: NSPoint, count: Int = 1) {
-        guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+    private func send(_ type: NSEvent.EventType, _ location: NSPoint, count: Int = 1, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: time, windowNumber: window.windowNumber,
                                              context: nil, eventNumber: 0, clickCount: count, pressure: type == .leftMouseUp ? 0 : 1) else { return }
         // 直接交给点中的视图：从不上屏的窗口，系统不替它分发鼠标事件，SwiftUI 的手势只从视图这一层收。
         guard let hit = window.contentView?.superview?.hitTest(location) else { return }
@@ -190,11 +190,12 @@ final class PDFStage {
 
     func click(page: Int, at point: CGPoint, count: Int = 1) async {
         guard let place = location(page: page, point) else { return }
+        // 两下之间不等：忙的机器上一等就过了双击的时限。事件自己带着真人点击的间隔。
+        let start = ProcessInfo.processInfo.systemUptime
         for click in 1...count {
-            send(.leftMouseDown, place, count: click)
-            try? await Task.sleep(for: .milliseconds(30))
-            send(.leftMouseUp, place, count: click)
-            try? await Task.sleep(for: .milliseconds(60))
+            let time = start + Double(click - 1) * 0.12
+            send(.leftMouseDown, place, count: click, at: time)
+            send(.leftMouseUp, place, count: click, at: time + 0.04)
         }
         await settle()
     }
