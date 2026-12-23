@@ -21,10 +21,11 @@ struct PDFMarkupView: View {
                 if selected { Rectangle().stroke(FolioTheme.accent.color, lineWidth: 1.5).padding(-1) }
             }
             .contentShape(PDFTouchArea())
-            // 单击不等双击超时：点下去马上选中，再点一下才进入输入。
-            .gesture(TapGesture(count: 2).onEnded { session.beginEditing(markup.id) })
-            .simultaneousGesture(TapGesture().onEnded { select() })
+            // 单击不等双击超时：点下去马上选中，再点一下才进入输入。拖动也不等双击：写成先后关系的话，
+            // 点选以后紧接着拖，机器一忙就整个拖不动（2026-12-24 在慢核上每次都能复现）。
             .gesture(drag, isEnabled: canDrag)
+            .simultaneousGesture(TapGesture(count: 2).onEnded { session.beginEditing(markup.id) })
+            .simultaneousGesture(TapGesture().onEnded { select() })
             .onChange(of: dragging) { _, now in if !now { session.preview = nil } }
             .accessibilityElement()
             .accessibilityLabel(label)

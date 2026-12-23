@@ -3,7 +3,7 @@ import CoreText
 import ImageIO
 import PDFKit
 import SkyPDF
-import SkyPDFEditor
+@testable import SkyPDFEditor
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -121,11 +121,24 @@ final class PDFStage {
         return true
     }
 
+    /// 出错时打印：滚动容器真在哪里，画布以为在哪里，还有没有没到的目标。
+    var scrollState: String {
+        "scroll view at \(canvasScrollView?.documentVisibleRect.minY ?? -1), canvas at \(canvas.visible.minY), page \(canvas.page), "
+            + "target \(canvas.request.map { "\($0.point.y) #\($0.id)" } ?? "none"), content \(canvas.layout.contentSize.height)"
+    }
+
     /// 像用户拖滚动条那样，直接把画布滚到这一页开头。
     func userScrolls(to page: Int) {
         guard let scroll = canvasScrollView else { return }
         scroll.contentView.scroll(to: NSPoint(x: 0, y: canvas.layout.frame(of: page).minY - 4))
         scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// 鼠标滚轮往下滚这么多点。
+    func wheel(by distance: Int32) {
+        guard let source = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -distance, wheel2: 0, wheel3: 0),
+              let event = NSEvent(cgEvent: source) else { return }
+        canvasScrollView?.scrollWheel(with: event)
     }
 
     /// 造一台慢机器：主线程整个停住，什么回调都送不到，到点的定时任务全堆在后面。
@@ -180,7 +193,7 @@ final class PDFStage {
     /// 辅助功能树里带这个标识的元素占的地方（屏幕坐标）。
     private func place(of wanted: String) -> NSRect? {
         // 没有辅助功能客户端时，SwiftUI 不建这棵树。告诉它有人在看。
-        NSApp.accessibilitySetValue(NSNumber(value: true), forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+        NSApp.perform(Selector(("accessibilitySetValue:forAttribute:")), with: NSNumber(value: true), with: "AXEnhancedUserInterface")
         var queue: [Any] = window.contentView.map { [$0] } ?? []
         while !queue.isEmpty {
             let next = queue.removeFirst()
