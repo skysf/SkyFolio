@@ -1,31 +1,319 @@
+import Combine
 import Foundation
 import Observation
 import PDFKit
 import SkyPDF
 
+public enum PDFEditError: Error, LocalizedError, Equatable {
+    case unreadableImage, imageTooLarge
+
+    public var errorDescription: String? {
+        switch self {
+        case .unreadableImage: String(localized: "SkyFolio couldn’t read this image.")
+        case .imageTooLarge: String(localized: "This image is too large. Choose one under 64 MB.")
+        }
+    }
+}
+
 /// 一份打开的 PDF 的编辑状态，三端共用。只管内存里的标注、选中项和撤销；
 /// 读写文件、草稿、选图片和导出面板由各端的宿主负责。
+///
+/// 正在输入的文字先放在 `editing` 里，`finishEditing()` 才落进 `markups`、算一步撤销。
+/// 宿主在关闭、退出、进后台和导出之前都要调它，不然最后打的那几个字不在草稿里。
 @MainActor
 @Observable
 public final class PDFEditSession {
+    public struct TextEditing: Equatable, Sendable {
+        public let id: UUID
+        public fileprivate(set) var string: String
+    }
+
+    public static let imageByteLimit = 64 * 1024 * 1024
+
     public let document: PDFDocument
+    /// 每页转正以后的大小（点）。打开时算一次：主线程此后不再碰 `document`，它只归后台的渲染用。
+    public let pageSizes: [CGSize]
     public private(set) var markups: [PDFMarkup]
-    public var selection: UUID?
-    /// 当前页，从 0 开始。新加的内容放在这一页。
+    public var selection: UUID? {
+        didSet { if let editing, editing.id != selection { finishEditing() } }
+    }
+    /// 当前页，从 0 开始。新加的内容放在这一页。画布滚动时跟着变；从外面改它，画布就跳到那一页。
     public var page = 0
     @ObservationIgnored public let undoManager: UndoManager?
     /// 每次改动（包括撤销、重做）之后调用，宿主在这里存草稿。拖动过程中不调，松手才算一次改动。
     @ObservationIgnored public var didChange: (([PDFMarkup]) -> Void)?
+    /// 文字输入开始和结束时调用。宿主有事要等输入完再做（比如换成外面改过的新文件）时用。
+    @ObservationIgnored public var editingChanged: ((Bool) -> Void)?
 
-    public init(bytes: Data, markups: [PDFMarkup] = [], undoManager: UndoManager?) throws {
-        document = try PDFSource.open(bytes)
-        self.markups = markups
-        self.undoManager = undoManager
+    public private(set) var editing: TextEditing?
+    public var isEditingText: Bool { editing != nil }
+    /// UndoManager 不可观察，按钮的可用状态从这两个值取。
+    public private(set) var canUndo = false
+    public private(set) var canRedo = false
+    /// 为真时什么都改不了（比如文件正在被移到废纸篓）。
+    public var isLocked = false
+    /// 正在拖动或缩放的那一项现在的样子。松手才写进 `markups`；手势被系统打断就丢掉，回到原位。
+    public internal(set) var preview: PDFMarkup?
+    /// 滚动、缩放和页面在屏幕上的位置。
+    @ObservationIgnored public let canvas: PDFCanvasModel
+    @ObservationIgnored let renderer: PDFPageRenderer
+    @ObservationIgnored let images = PDFImageCache()
+    @ObservationIgnored private var undoEvents: AnyCancellable?
+    @ObservationIgnored private var lastColorChange: (id: UUID, date: ContinuousClock.Instant)?
+
+    /// 小文件用这个最省事。大文件、交叉引用表坏掉要重建的文件会卡住主线程：先 `await PDFEditSession.open(_:)`，
+    /// 再用 `init(document:)`。
+    public convenience init(bytes: Data, markups: [PDFMarkup] = [], undoManager: UndoManager?) throws {
+        self.init(document: try PDFSource.open(bytes), markups: markups, undoManager: undoManager)
     }
 
-    // 契约占位：下面由共用界面那一路实现。每个方法是一步撤销。
-    public func addText() {}
-    public func addImage(_ data: Data) throws {}
-    public func update(_ markup: PDFMarkup) {}
-    public func deleteSelection() {}
+    /// 交进来的 document 从此归这个会话，别再在别的线程上用它。
+    public init(document: PDFDocument, markups: [PDFMarkup] = [], undoManager: UndoManager?) {
+        self.document = document
+        let sizes = (0..<document.pageCount).map { document.page(at: $0).map { PDFPageGeometry($0).size } ?? CGSize(width: 612, height: 792) }
+        pageSizes = sizes
+        // 原文件后来变短、换了纸张：标注照旧留着，落在看得见的地方，由宿主提示用户核对位置。
+        self.markups = markups.map { markup in
+            var markup = markup
+            markup.page = min(max(0, markup.page), sizes.count - 1)
+            return PDFMarkupGeometry.clamped(markup, in: sizes[markup.page])
+        }
+        self.undoManager = undoManager
+        canvas = PDFCanvasModel(pageSizes: sizes)
+        renderer = PDFPageRenderer(source: .init(document: document), pageSizes: sizes)
+        canvas.pageDidChange = { [weak self] page in self?.page = page }
+        observeUndo()
+    }
+
+    /// 在后台解析。顺手把每页的大小读一遍：几百页的文件第一次取页面也要时间，PDFKit 会记住结果。
+    public nonisolated static func open(_ bytes: Data) async throws -> sending PDFDocument {
+        try prepare(bytes)
+    }
+
+    /// 已经在后台线程上的宿主（比如 NSDocument 的并发读）用这个同步的。
+    public nonisolated static func prepare(_ bytes: Data) throws -> sending PDFDocument {
+        let document = try PDFSource.open(bytes)
+        for index in 0..<document.pageCount { _ = document.page(at: index).map { PDFPageGeometry($0).size } }
+        return document
+    }
+
+    public var selectedMarkup: PDFMarkup? { markups.first { $0.id == selection } }
+
+    /// 屏幕上该画成什么样：拖到一半的位置、正在输入的字都算上。
+    public func displayed(_ markup: PDFMarkup) -> PDFMarkup {
+        if let preview, preview.id == markup.id { return preview }
+        guard let editing, editing.id == markup.id, case .text(var text) = markup.content else { return markup }
+        text.string = editing.string
+        var live = markup
+        live.content = .text(text)
+        return PDFMarkupGeometry.clamped(PDFMarkupGeometry.fitted(live), in: pageSizes[markup.page])
+    }
+
+    // MARK: - 每个方法是一步撤销
+
+    /// 加一个文字框并开始输入。
+    public func addText() {
+        guard !isLocked else { return }
+        finishEditing()
+        let page = currentPage
+        let size = pageSizes[page]
+        let text = PDFMarkupText(string: String(localized: "Text"))
+        let width = min(220, max(PDFMarkupGeometry.minimumTextWidth, size.width * 0.6))
+        add(PDFMarkup(page: page, frame: CGRect(x: 0, y: 0, width: width, height: 0), content: .text(text)),
+            title: String(localized: "Add Text"))
+        beginEditing()
+    }
+
+    public func addImage(_ data: Data) throws {
+        guard data.count <= Self.imageByteLimit else { throw PDFEditError.imageTooLarge }
+        guard let pixels = PDFImageCache.pixelSize(data) else { throw PDFEditError.unreadableImage }
+        guard !isLocked else { return }
+        finishEditing()
+        let page = currentPage
+        let size = PDFMarkupGeometry.imageSize(pixels: pixels, page: pageSizes[page])
+        add(PDFMarkup(page: page, frame: CGRect(origin: .zero, size: size), content: .image(data)),
+            title: String(localized: "Add Image"))
+    }
+
+    /// 按 id 换掉一项。文字框的高度在这里重算，位置收回到页面里。
+    public func update(_ markup: PDFMarkup) {
+        update(markup, title: String(localized: "Edit"))
+    }
+
+    public func move(_ id: UUID, by translation: CGSize) {
+        guard let markup = markups.first(where: { $0.id == id }) else { return }
+        update(PDFMarkupGeometry.moved(markup, by: translation, in: pageSizes[markup.page]), title: String(localized: "Move"))
+    }
+
+    public func resize(_ id: UUID, by translation: CGSize) {
+        guard let markup = markups.first(where: { $0.id == id }) else { return }
+        update(PDFMarkupGeometry.resized(markup, by: translation, in: pageSizes[markup.page]), title: String(localized: "Resize"))
+    }
+
+    public func setFontSize(_ size: CGFloat) {
+        guard var markup = selectedMarkup, case .text(var text) = markup.content else { return }
+        text.fontSize = min(PDFMarkupText.fontSizes.upperBound, max(PDFMarkupText.fontSizes.lowerBound, size))
+        markup.content = .text(text)
+        update(markup, title: String(localized: "Change Font Size"))
+    }
+
+    /// 取色面板拖动时会连着报很多次。同一项一秒之内接着变的并成一步，撤销一次就回到拖动之前。
+    public func setColor(_ color: PDFMarkupColor) {
+        guard var markup = selectedMarkup, case .text(var text) = markup.content, text.color != color else { return }
+        text.color = color
+        markup.content = .text(text)
+        let continues = lastColorChange.map { $0.id == markup.id && $0.date.duration(to: .now) < .seconds(1) } ?? false
+        update(markup, title: String(localized: "Change Color"), joiningLastStep: continues)
+        lastColorChange = (markup.id, .now)
+    }
+
+    /// 删掉选中的那一项。正在打字时不动：删除键这时是删字，不能把整个文字框删掉。
+    public func deleteSelection() {
+        guard !isLocked, !isEditingText, let selection, markups.contains(where: { $0.id == selection }) else { return }
+        change(markups.filter { $0.id != selection }, title: String(localized: "Delete"))
+        self.selection = nil
+    }
+
+    // MARK: - 输入文字
+
+    /// 开始改一个文字框里的字，不给就是选中的那个。
+    public func beginEditing(_ id: UUID? = nil) {
+        guard !isLocked, let id = id ?? selection, editing?.id != id,
+              let markup = markups.first(where: { $0.id == id }), case .text(let text) = markup.content else { return }
+        finishEditing()
+        selection = id
+        page = markup.page
+        editing = TextEditing(id: id, string: text.string)
+        editingChanged?(true)
+    }
+
+    public func setEditingText(_ string: String) {
+        guard editing != nil, editing?.string != string else { return }
+        editing?.string = string
+    }
+
+    /// 把正在输入的字落进 markups，算一步撤销，照常调 didChange。没在输入时什么都不做。
+    /// 字全删光了就把这个文字框一起删掉，不留一个看不见的空框。
+    public func finishEditing() {
+        guard let editing, !isLocked else { return }
+        self.editing = nil
+        // 字先落进 markups，宿主再做等着的事。
+        defer { editingChanged?(false) }
+        guard let index = markups.firstIndex(where: { $0.id == editing.id }),
+              case .text(var text) = markups[index].content else { return }
+        if editing.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            change(markups.filter { $0.id != editing.id }, title: String(localized: "Delete"))
+            if selection == editing.id { selection = nil }
+            return
+        }
+        var markup = markups[index]
+        text.string = editing.string
+        markup.content = .text(text)
+        update(markup, title: String(localized: "Edit Text"))
+    }
+
+    // MARK: - 撤销
+
+    public func undo() {
+        guard !isLocked else { return }
+        finishEditing()
+        guard let undoManager, undoManager.canUndo else { return }
+        undoManager.undo()
+    }
+
+    public func redo() {
+        guard !isLocked else { return }
+        finishEditing()
+        guard let undoManager, undoManager.canRedo else { return }
+        undoManager.redo()
+    }
+
+    private var currentPage: Int { min(max(0, page), pageSizes.count - 1) }
+
+    private func add(_ markup: PDFMarkup, title: String) {
+        var placed = PDFMarkupGeometry.fitted(markup)
+        let size = pageSizes[markup.page]
+        // 放在眼前：放大以后，当前页的正中可能在屏幕外面。
+        let visible = canvas.visibleArea(of: markup.page) ?? CGRect(origin: .zero, size: size)
+        placed.frame.origin = CGPoint(x: visible.midX - placed.frame.width / 2, y: visible.midY - placed.frame.height / 2)
+        // 连着加几项时错开一点，不会正好叠在一起看着像只有一项。
+        while markups.contains(where: { $0.page == placed.page && abs($0.frame.minX - placed.frame.minX) < 1
+            && abs($0.frame.minY - placed.frame.minY) < 1 }) {
+            let shifted = PDFMarkupGeometry.moved(placed, by: CGSize(width: 14, height: 14), in: size)
+            guard shifted.frame.origin != placed.frame.origin else { break }
+            placed = shifted
+        }
+        placed = PDFMarkupGeometry.clamped(placed, in: size)
+        change(markups + [placed], title: title)
+        selection = placed.id
+    }
+
+    private func update(_ markup: PDFMarkup, title: String, joiningLastStep: Bool = false) {
+        guard !isLocked, let index = markups.firstIndex(where: { $0.id == markup.id }),
+              pageSizes.indices.contains(markup.page) else { return }
+        var next = markups
+        next[index] = PDFMarkupGeometry.clamped(PDFMarkupGeometry.fitted(markup), in: pageSizes[markup.page])
+        change(next, title: title, joiningLastStep: joiningLastStep)
+    }
+
+    private func change(_ next: [PDFMarkup], title: String, joiningLastStep: Bool = false) {
+        guard next != markups else { return }
+        if !joiningLastStep {
+            register(markups, title: title)
+            lastColorChange = nil
+        }
+        markups = next
+        preview = nil
+        refreshUndoState()
+        didChange?(next)
+    }
+
+    private func restore(_ previous: [PDFMarkup], title: String) {
+        register(markups, title: title)
+        lastColorChange = nil
+        // 撤销的那一项可能在别的页上，跳过去，不然看着像什么都没发生。
+        let changed = previous.first { !markups.contains($0) } ?? markups.first { !previous.contains($0) }
+        markups = previous
+        preview = nil
+        let stopsEditing = editing.map { editing in !previous.contains { $0.id == editing.id } } ?? false
+        if stopsEditing { editing = nil }
+        if let selection, !previous.contains(where: { $0.id == selection }) { self.selection = nil }
+        if let changed { page = changed.page }
+        didChange?(previous)
+        if stopsEditing { editingChanged?(false) }
+    }
+
+    /// 自己开一组、做完就关：按事件自动分组的话，同一个事件里的两步会并成一步，⌘Z 一按全退光
+    /// （道理和 Mac 的 AIUndoGrouping 一样）。撤销、重做进行中 UndoManager 自己管分组，不能再动它的设置。
+    private func register(_ previous: [PDFMarkup], title: String) {
+        guard let undoManager else { return }
+        let step = {
+            undoManager.registerUndo(withTarget: self) { session in
+                MainActor.assumeIsolated { session.restore(previous, title: title) }
+            }
+            undoManager.setActionName(title)
+        }
+        guard undoManager.groupingLevel == 0, !undoManager.isUndoing, !undoManager.isRedoing else { return step() }
+        let byEvent = undoManager.groupsByEvent
+        undoManager.groupsByEvent = false
+        undoManager.beginUndoGrouping()
+        step()
+        undoManager.endUndoGrouping()
+        undoManager.groupsByEvent = byEvent
+    }
+
+    private func refreshUndoState() {
+        let undo = undoManager?.canUndo ?? false, redo = undoManager?.canRedo ?? false
+        if canUndo != undo { canUndo = undo }
+        if canRedo != redo { canRedo = redo }
+    }
+
+    private func observeUndo() {
+        guard let undoManager else { return }
+        refreshUndoState()
+        // 菜单里的 ⌘Z、iPad 键盘和三指手势直接找 UndoManager，不经过这里的 undo()，所以听它的通知。
+        let names: [Notification.Name] = [.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange, .NSUndoManagerDidCloseUndoGroup]
+        undoEvents = Publishers.MergeMany(names.map { NotificationCenter.default.publisher(for: $0, object: undoManager) })
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.refreshUndoState() } }
+    }
 }
