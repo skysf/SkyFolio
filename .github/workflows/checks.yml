@@ -4,6 +4,8 @@ name: checks
 
 on:
   pull_request:
+    # 只管合向 main 的：合向别的分支的 PR 按那个分支比，少跑了也会在同一个提交上报出 check-all。
+    branches: [main]
     # 草稿 PR 只跑 Mac 自检，转成正式的时候（ready_for_review）跑全套。
     types: [opened, synchronize, reopened, ready_for_review]
   push:
@@ -30,7 +32,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      checks: read
+      actions: read
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
       check: ${{ steps.plan.outputs.check }}
@@ -59,7 +61,8 @@ jobs:
           ONLY: ${{ inputs.only }}
           BEFORE: ${{ github.event.before }}
           SLOTS: ${{ vars.MACOS_SLOTS }}
-          GH_TOKEN: ${{ github.token }}
+          # 只有合进 main 以后要查 PR 测没测过。
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: |
           python3 -m doctest scripts/ci.py
           python3 scripts/ci.py plan >> "$GITHUB_OUTPUT"
@@ -71,8 +74,9 @@ jobs:
     runs-on: ${{ matrix.host }}
     timeout-minutes: 45
     # 同一个编号全仓库同时只跑一份，别的排队：几轮一起跑，占的机器也不超过编号的个数。
+    # 重跑的都排到 0 号：只重跑没过的几份时，plan 不会再跑一遍，编号还是上次按多台排的。
     concurrency:
-      group: macos-${{ matrix.slot }}
+      group: macos-${{ github.run_attempt > 1 && '0' || matrix.slot }}
       queue: max
     strategy:
       fail-fast: false

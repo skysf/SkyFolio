@@ -40,8 +40,10 @@ mac_only='^(Sources/(SkySheet|SkySheetChecks|SkySheetMCP|SkySheetMCPKit)/|packag
 # 上面放行的目录里这几个例外：模拟器自检、决定跑什么的两个脚本，还有移动工程直接引用的图标素材（Mobile/SkyFolio.xcodeproj）。
 mobile_exceptions='^(scripts/(check-ios\.sh|ci-scope\.sh|ci\.py)$|packaging/Assets\.xcassets/)'
 
-code="$(grep -Ev "$documents" <<<"$changed" | sed '/^$/d' || true)"
-mobile="$( { grep -Ev "$mac_only" <<<"$code" || true; grep -E "$mobile_exceptions" <<<"$code" || true; } | sed '/^$/d')"
+# grep 没找到是 1，出错是 2：出错不能当成「没有」，那样会少跑。让脚本失败，这一轮就是红的。
+pick() { grep "$@" || [[ $? == 1 ]]; }
+code="$(pick -Ev "$documents" <<<"$changed" | sed '/^$/d')"
+mobile="$( { pick -Ev "$mac_only" <<<"$code" && pick -E "$mobile_exceptions" <<<"$code"; } | sed '/^$/d')"
 if [[ -z "$code" ]]; then
   decide none "只改了文档"
 elif [[ -z "$mobile" ]]; then
