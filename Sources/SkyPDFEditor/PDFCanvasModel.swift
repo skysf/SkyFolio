@@ -1,7 +1,6 @@
 import CoreGraphics
 import Foundation
 import Observation
-import SwiftUI
 
 /// 所有页面在画布上排在哪里。页面大小事先都知道，所以每一页的位置是算出来的，不靠滚动容器估算：
 /// 几百页里跳到任何一页都准，屏幕上也只建看得见的那几页。
@@ -74,7 +73,20 @@ public final class PDFCanvasModel {
     public private(set) var visiblePages: Range<Int>
     /// 看得见的瓦片（见 PDFTile）。
     private(set) var tiles: [PDFTile] = []
-    var position = ScrollPosition(edge: .top)
+    /// 要滚动容器滚到哪里。编号每次都变，滚到同一处也算新的一次。
+    /// 不把 ScrollPosition 直接放在这里：滚动容器每一轮都会往回写它，经过 @Observable 又触发下一轮，
+    /// 到不了的位置（比如半个像素）会让它没完没了（2026-12-24 离屏自检抓到，占满一个核）。
+    struct ScrollRequest: Equatable {
+        var id = 0
+        var point = CGPoint.zero
+    }
+    private(set) var request = ScrollRequest()
+    /// 滚动容器最近一次报来的位置。`visible` 会先按要去的地方算，这个是它真到了哪里。
+    @ObservationIgnored private var reported = CGRect.zero
+    @ObservationIgnored private var confirming: Task<Void, Never>?
+    @ObservationIgnored private var resizing = false
+    /// 「适合宽度」是按多宽算的。
+    @ObservationIgnored private var fittedWidth: CGFloat = 0
     /// nil 是「适合宽度」：窗口变宽变窄，页面跟着变。
     public private(set) var manualZoom: CGFloat?
     /// 屏幕上看得见的那块画布。
@@ -88,6 +100,8 @@ public final class PDFCanvasModel {
     /// 页面按这个缩放画清晰的图。缩放过程中不变（旧图先拉伸着用），停下来再重画。
     @ObservationIgnored private var sharpZoom: CGFloat = 0
     @ObservationIgnored private var sharpening: Task<Void, Never>?
+    /// 正在改的文字框。画布一变大小（键盘弹出、换输入法、转屏）就重新露出来。
+    @ObservationIgnored private var focus: (page: Int, rect: CGRect)?
 
     init(pageSizes: [CGSize]) {
         self.pageSizes = pageSizes
@@ -111,7 +125,19 @@ public final class PDFCanvasModel {
     /// 滚动容器报来新的位置或大小。
     func scrolled(to rect: CGRect) {
         guard rect.width > 1, rect.height > 1 else { return }
-        guard rect.size == visible.size else { return resize(to: rect) }
+        reported = rect
+        guard rect.size == visible.size else {
+            guard visible != .zero else { return resize(to: rect) }
+            // 这时正在排版中间，马上改页面大小会让系统再排一遍；来回几次 AppKit 就直接抛异常退出（2026-12-24 自检抓到）。
+            // 第一次以外都等这一遍排完再换。
+            guard !resizing else { return }
+            resizing = true
+            Task {
+                self.resizing = false
+                if self.reported.size != self.visible.size { self.resize(to: self.reported) }
+            }
+            return
+        }
         visible = rect
         refreshVisible()
         if let settledOffset {
@@ -135,17 +161,23 @@ public final class PDFCanvasModel {
             apply(zoom: manualZoom ?? fitZoom, keeping: nil, at: top)
             sharpZoom = layout.zoom
             if trackedPage != 0 { show(page: trackedPage) }
+            revealFocus()
             return refreshVisible()
         }
         let anchor = anchor(at: top)
-        visible.size = rect.size
+        visible = rect
         apply(zoom: manualZoom ?? fitZoom, keeping: anchor, at: top)
+        revealFocus()
     }
 
     private var fitZoom: CGFloat {
+        // 一直显示滚动条的 Mac 上，页面刚好占满高度时会绕圈：放大，冒出滚动条，变窄，缩小，滚动条没了，又放大。
+        // 只宽出一条滚动条的距离就不放大。
+        if manualZoom == nil, fittedWidth > 0, visible.width > fittedWidth, visible.width - fittedWidth <= 20 { return zoom }
+        fittedWidth = visible.width
         let widest = pageSizes.reduce(1) { max($0, $1.width) }
         // 宽屏上不把一张小票放大到满屏。
-        return min(max((visible.width - PDFCanvasLayout.spacing * 2) / widest, Self.zooms.lowerBound), 2)
+        return min(max((visible.width - PDFCanvasLayout.spacing * 2) / widest, Self.zooms.lowerBound), 1.5)
     }
 
     // MARK: - 缩放
@@ -160,6 +192,7 @@ public final class PDFCanvasModel {
     /// 屏幕上 `unit`（0 到 1）那一点对着的内容不动，别的往两边放大缩小。
     func setZoom(_ next: CGFloat?, at unit: CGPoint) {
         manualZoom = next.map { min(max($0, Self.zooms.lowerBound), Self.zooms.upperBound) }
+        fittedWidth = 0
         guard visible != .zero else { return }
         apply(zoom: manualZoom ?? fitZoom, keeping: anchor(at: unit), at: unit)
     }
@@ -203,15 +236,22 @@ public final class PDFCanvasModel {
         refreshVisible()
     }
 
-    /// 让页面上的这一块露出来，已经看得见就不动。键盘弹起来盖住正在改的文字框时用。
-    func reveal(_ rect: CGRect, on page: Int) {
-        guard visible != .zero, pageSizes.indices.contains(page) else { return }
+    /// 开始改一个文字框、框随着字变高时调；nil 是改完了。只在这时和画布变大小时露出它，用户自己滚开就不拉回来。
+    func follow(_ target: (page: Int, rect: CGRect)?) {
+        focus = target
+        revealFocus()
+    }
+
+    /// 已经看得见就不动。
+    private func revealFocus() {
+        guard visible != .zero, let (page, rect) = focus, pageSizes.indices.contains(page) else { return }
         let frame = layout.frame(of: page)
         let target = CGRect(x: frame.minX + rect.minX * zoom, y: frame.minY + rect.minY * zoom,
                             width: rect.width * zoom, height: rect.height * zoom).insetBy(dx: -12, dy: -12)
         func offset(_ low: CGFloat, _ high: CGFloat, _ start: CGFloat, _ length: CGFloat) -> CGFloat {
             if low >= start, high <= start + length { return start }
-            return high - low >= length || low < start ? low : high - length
+            // 比屏幕还高的露出末尾：字多半是接在后面打的。
+            return high - low < length && low < start ? low : high - length
         }
         let origin = CGPoint(x: offset(target.minX, target.maxX, visible.minX, visible.width),
                              y: offset(target.minY, target.maxY, visible.minY, visible.height))
@@ -223,8 +263,20 @@ public final class PDFCanvasModel {
 
     private func scroll(to point: CGPoint) {
         let most = CGPoint(x: max(0, layout.contentSize.width - visible.width), y: max(0, layout.contentSize.height - visible.height))
-        visible.origin = CGPoint(x: min(max(0, point.x), most.x), y: min(max(0, point.y), most.y))
-        position.scrollTo(point: visible.origin)
+        visible.origin = CGPoint(x: min(max(0, point.x.rounded()), most.x), y: min(max(0, point.y.rounded()), most.y))
+        request = ScrollRequest(id: request.id + 1, point: visible.origin)
+        // 画布同时在变大小时（输入框、键盘正好弹出来），滚动容器会丢掉这一次。没到就再说一遍，说三遍还不到就认它现在的位置。
+        confirming?.cancel()
+        confirming = Task { [weak self] in
+            for attempt in 1...4 {
+                try? await Task.sleep(for: .milliseconds(60))
+                guard let self, !Task.isCancelled else { return }
+                let target = request.point
+                if abs(reported.minX - target.x) < 1, abs(reported.minY - target.y) < 1 { return }
+                if attempt < 4 { request = ScrollRequest(id: request.id + 1, point: target) } else { visible = reported }
+                refreshVisible()
+            }
+        }
     }
 
     // MARK: - 看得见什么

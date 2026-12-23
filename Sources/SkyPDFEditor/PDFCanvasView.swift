@@ -7,11 +7,11 @@ struct PDFCanvasView: View {
     let session: PDFEditSession
     @Environment(\.displayScale) private var displayScale
     @State private var pinchStart: CGFloat?
+    @State private var position = ScrollPosition(edge: .top)
 
     private var canvas: PDFCanvasModel { session.canvas }
 
     var body: some View {
-        @Bindable var canvas = session.canvas
         ScrollView([.horizontal, .vertical]) {
             ZStack(alignment: .topLeading) {
                 Color.clear
@@ -26,7 +26,11 @@ struct PDFCanvasView: View {
                 }
             }
         }
-        .scrollPosition($canvas.position)
+        .scrollPosition($position)
+        // initial：视图重建（转屏、换标签）以后回到原来的位置。
+        .onChange(of: canvas.request, initial: true) { _, request in
+            if request.id > 0 { position.scrollTo(point: request.point) }
+        }
         .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, rect in canvas.scrolled(to: rect) }
         .simultaneousGesture(magnify)
         .background(FolioTheme.header.color)
@@ -39,15 +43,6 @@ struct PDFCanvasView: View {
         .onChange(of: session.page) { _, page in
             if page != canvas.trackedPage { canvas.show(page: page) }
         }
-        .onChange(of: session.editing?.id) { revealEditing() }
-        // 键盘弹出来以后画布变矮，正在改的文字框要还看得见。
-        .onGeometryChange(for: CGSize.self, of: \.size) { _ in revealEditing() }
-    }
-
-    private func revealEditing() {
-        guard let editing = session.editing, let markup = session.markups.first(where: { $0.id == editing.id }) else { return }
-        // 键盘带来的新高度要等这一轮排版以后才报给画布。
-        Task { @MainActor in canvas.reveal(session.displayed(markup).frame, on: markup.page) }
     }
 
     private var magnify: some Gesture {

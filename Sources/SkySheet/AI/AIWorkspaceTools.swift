@@ -434,10 +434,12 @@ enum AIWorkspaceTools {
         let affected = affectedOpenDocuments(under: postApproval.targetURL)
         let affectedWorkbooks = affected.compactMap { $0 as? WorkbookDocument }
         let affectedMarkdown = affected.compactMap { $0 as? MarkdownDocument }
+        let affectedPDFs = affected.compactMap { $0 as? SkyPDFDocument }
         // 在最后一次安全检查之前即暂停受影响工作簿的新编辑，防止后台文件协调等待期间产生未保存输入并在回收后丢失；
         // 只要检查或回收失败，立即恢复可编辑状态和 FilePresenter。
         for doc in affectedWorkbooks { doc.session?.isEditingLocked = true }
         for doc in affectedMarkdown { doc.lockEditing(true) }
+        for doc in affectedPDFs { doc.session?.isLocked = true }
 
         let targetStore = store
         let timeoutBudget = requestTimeoutSeconds
@@ -485,6 +487,7 @@ enum AIWorkspaceTools {
             }
             for doc in affectedWorkbooks { doc.session?.isEditingLocked = false }
             for doc in affectedMarkdown { doc.lockEditing(false) }
+            for doc in affectedPDFs { doc.session?.isLocked = false }
             throw error
         }
 
@@ -642,6 +645,16 @@ enum AIWorkspaceTools {
                 }
             } else if let markdown = document as? MarkdownDocument, markdown.editor?.textView.hasMarkedText() == true {
                 throw AIToolError("Refused: Finish the Markdown input before deleting this file.")
+            } else if let pdf = document as? SkyPDFDocument {
+                let name = pdf.fileURL?.lastPathComponent ?? "document"
+                // 没打完的字还没进草稿，不替用户收尾，和表格里的格内草稿一样。
+                guard pdf.session?.isEditingText != true else {
+                    throw AIToolError("Refused: The user is typing in \"\(name)\" in SkyFolio. Finish the text before deleting.")
+                }
+                // 没导出的标注存在本机草稿里，文件从废纸篓放回来还在；存不进去的才算会丢。
+                guard pdf.finishDraft() else {
+                    throw AIToolError("Refused: The user's additions to \"\(name)\" could not be saved. Export or close it in SkyFolio before deleting.")
+                }
             } else if document.isDocumentEdited {
                 let name = document.fileURL?.lastPathComponent ?? document.displayName ?? "document"
                 throw AIToolError("Refused: \"\(name)\" has unsaved changes. Save or close it in SkyFolio before deleting.")

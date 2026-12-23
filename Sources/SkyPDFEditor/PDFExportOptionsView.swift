@@ -5,18 +5,57 @@ import SwiftUI
 /// 选全部页面还是指定页码，并列出保不住的东西。可以直接放进 `.sheet`，取消和导出按钮都在里面。
 public struct PDFExportOptionsView: View {
     let pageCount: Int
-    let losses: [PDFExportLoss]
     let cancel: () -> Void
     let export: ([Int]?) -> Void
+    /// 选了哪些页会丢什么。nil 表示宿主已经查好，不随页码变。
+    private let findLosses: (@Sendable ([Int]?) -> [PDFExportLoss])?
+    @State private var losses: [PDFExportLoss]
+    /// 正在查。查完之前不让导出，不然用户还没看到提示就过去了。
+    @State private var checking: Bool
     @State private var allPages = true
     @State private var ranges = ""
     @FocusState private var typing: Bool
 
     public init(pageCount: Int, losses: [PDFExportLoss], cancel: @escaping () -> Void, export: @escaping ([Int]?) -> Void) {
         self.pageCount = pageCount
-        self.losses = losses
         self.cancel = cancel
         self.export = export
+        findLosses = nil
+        _losses = State(initialValue: losses)
+        _checking = State(initialValue: false)
+    }
+
+    /// 保不住什么由这里自己查，换了页码会重查。要把 PDF 解析一遍，在后台做，大文件不卡界面。
+    public init(source: Data, markups: [PDFMarkup], pageCount: Int, cancel: @escaping () -> Void, export: @escaping ([Int]?) -> Void) {
+        self.pageCount = pageCount
+        self.cancel = cancel
+        self.export = export
+        // 查不出来就不提示，照常让导出：真有问题，导出那一步会报。
+        findLosses = { pages in (try? PDFExporter.losses(exporting: source, markups: markups, pages: pages)) ?? [] }
+        _losses = State(initialValue: [])
+        _checking = State(initialValue: true)
+    }
+
+    /// 要导出哪些页。页码填错时没有答案。
+    private enum Choice: Equatable { case all, pages([Int]), invalid }
+    private var choice: Choice { allPages ? .all : pages.map(Choice.pages) ?? .invalid }
+
+    private func check() async {
+        guard let findLosses else { return }
+        let wanted: [Int]?
+        switch choice {
+        case .invalid: return losses = []
+        case .all: wanted = nil
+        case .pages(let pages): wanted = pages
+        }
+        checking = true
+        // 正在打页码：停一下再查，不为每个数字解析一遍。
+        if wanted != nil { try? await Task.sleep(for: .milliseconds(150)) }
+        guard !Task.isCancelled else { return }
+        let found = await Task.detached(priority: .userInitiated) { findLosses(wanted) }.value
+        guard !Task.isCancelled else { return }
+        losses = found
+        checking = false
     }
 
     private var pages: [Int]? { PDFPageRanges.parse(ranges, pageCount: pageCount) }
@@ -25,13 +64,13 @@ public struct PDFExportOptionsView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(String(localized: "Export PDF")).font(.headline).foregroundStyle(FolioTheme.ink.color)
             VStack(alignment: .leading, spacing: 10) {
-                choice(String(localized: "All pages (\(pageCount))"), selected: allPages) {
+                option(String(localized: "All pages (\(pageCount))"), selected: allPages) {
                     allPages = true
                     typing = false
                 }
                 .accessibilityIdentifier("pdf-export-all")
                 HStack(spacing: 8) {
-                    choice(String(localized: "Pages"), selected: !allPages) {
+                    option(String(localized: "Pages"), selected: !allPages) {
                         allPages = false
                         typing = true
                     }
@@ -72,7 +111,7 @@ public struct PDFExportOptionsView: View {
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
                     .tint(FolioTheme.accent.color)
-                    .disabled(!allPages && pages == nil)
+                    .disabled(choice == .invalid || checking)
                     .accessibilityIdentifier("pdf-export-confirm")
             }
             #if os(iOS)
@@ -88,6 +127,7 @@ public struct PDFExportOptionsView: View {
         .presentationDetents([.medium, .large])
         #endif
         .background(FolioTheme.paper.color)
+        .task(id: choice) { await check() }
     }
 
     private var isWrong: Bool { !allPages && !ranges.isEmpty && pages == nil }
@@ -103,10 +143,12 @@ public struct PDFExportOptionsView: View {
         switch loss {
         case .signature:
             String(localized: "This PDF is digitally signed. The signature won’t be valid in the exported file. The original keeps its signature.")
+        case .attachments:
+            String(localized: "Files attached to this PDF aren’t copied to the exported file. They stay in the original.")
         }
     }
 
-    private func choice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func option(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 7) {
                 Image(systemName: selected ? "largecircle.fill.circle" : "circle")

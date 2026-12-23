@@ -1,0 +1,288 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import PDFKit
+import SkyPDF
+
+private let magenta = PDFMarkupColor(red: 1, green: 0, blue: 1)
+
+private func textMarkup(_ page: Int, _ string: String, x: CGFloat = 40, y: CGFloat = 60, width: CGFloat = 200, size: CGFloat = 18) -> PDFMarkup {
+    let text = PDFMarkupText(string: string, fontSize: size, color: magenta)
+    return PDFMarkup(page: page, frame: CGRect(x: x, y: y, width: width, height: PDFTextLayout.height(of: text, width: width)), content: .text(text))
+}
+
+private func isMagenta(_ red: Int, _ green: Int, _ blue: Int) -> Bool { red > 180 && blue > 180 && green < 120 }
+
+/// 每一页一种框和旋转。原内容是一块灰底、右下角（转正以后的位置各不相同）一个蓝块和一行字。
+private func turnedPages() -> (data: Data, names: [String]) {
+    let boxes: [(String, String)] = [0, 90, 180, 270].map { ("rotate \($0), crop, origin off zero", "/MediaBox [50 100 450 700] /CropBox [70 130 430 650] /Rotate \($0)") }
+        + [("rotate -90", "/MediaBox [0 0 300 500] /Rotate -90"), ("rotate 450, negative origin", "/MediaBox [-100 -50 200 450] /Rotate 450"),
+           ("crop larger than the media box", "/MediaBox [0 0 400 600] /CropBox [-20 -20 380 700]"), ("small page", "/MediaBox [0 0 280 260]")]
+    var pdf = RawPDF()
+    let pages = pdf.reservePages(boxes.count)
+    for (page, box) in zip(pages, boxes) {
+        pdf.page(page, box.1, content: "0.9 g -200 -200 1200 1200 re f 0 0 0.8 rg 75 135 60 30 re f 0 g\n" + RawPDF.text("Harbor", x: 80, y: 200, size: 24))
+    }
+    return (pdf.finish(), boxes.map(\.0))
+}
+
+@MainActor
+func pdfExportChecks() {
+    group("pdf: markup lands where the user put it, for every rotation and box") {
+        let (source, names) = turnedPages()
+        let before = source
+        let image = cornerImage(type: "public.png", transparent: true)
+        let marks = names.indices.flatMap { page in
+            [textMarkup(page, "Pilot 港口引航 wraps here"),
+             PDFMarkup(page: page, frame: CGRect(x: 150, y: 150, width: 80, height: 40), content: .image(image))]
+        }
+        let result = try PDFExporter.export(source, markups: marks)
+        checkEqual(source, before, "source bytes")
+        let original = try PDFSource.open(source), exported = try PDFSource.open(result)
+        checkEqual(exported.pageCount, names.count)
+        for (index, name) in names.enumerated() {
+            guard let old = original.page(at: index), let new = exported.page(at: index),
+                  let was = ShownPicture(old), let now = ShownPicture(new), let content = new.pageRef else { fail(name); continue }
+            checkEqual(new.rotation, old.rotation, "\(name): rotation")
+            checkEqual(new.bounds(for: .mediaBox).size, old.bounds(for: .mediaBox).size, "\(name): media box")
+            checkEqual(new.bounds(for: .cropBox).size, old.bounds(for: .cropBox).size, "\(name): crop box")
+            let size = PDFPageGeometry(old).size
+            checkEqual(size, ShownPicture.size(content), "\(name): shown size")
+
+            let text = marks[index * 2], frame = text.frame
+            let ink = now.bounds(where: isMagenta)
+            check(frame.insetBy(dx: -1.5, dy: -1.5).contains(ink), "\(name): text ink \(ink) stays in \(frame)")
+            check(ink.minX < frame.minX + 4 && ink.minY < frame.minY + 8 && ink.maxY > frame.maxY - 10, "\(name): text fills its box \(ink)")
+            // 屏幕上怎么画（同一份排版直接画），导出的就该长什么样：换行、位置都一样。
+            func screen(shifted: CGFloat = 0) -> ShownPicture? {
+                ShownPicture(size: size) { context in
+                    context.saveGState()
+                    if let page = old.pageRef {
+                        context.concatenate(page.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: size), rotate: 0, preserveAspectRatio: true))
+                        context.drawPDFPage(page)
+                    }
+                    context.restoreGState()
+                    context.translateBy(x: shifted, y: size.height)
+                    context.scaleBy(x: 1, y: -1)
+                    marks[index * 2].draw(in: context)
+                    marks[index * 2 + 1].draw(in: context)
+                }
+            }
+            let different = screen()?.differences(from: now) ?? .max
+            check(different <= 30, "\(name): export matches the screen, \(different) pixels differ")
+            check(screen(shifted: 3)?.differences(from: now) ?? 0 > 200, "\(name): a 3 pt shift would be noticed")
+
+            check(now.isClose(170, 160, [255, 0, 0]) && now.isClose(210, 160, [0, 200, 0]) && now.isClose(170, 180, [0, 0, 255]),
+                  "\(name): image upright \([now.color(170, 160), now.color(210, 160), now.color(170, 180)])")
+            checkEqual(now.color(210, 180), was.color(210, 180), "\(name): transparent corner shows the page")
+
+            // 搜得到，选区落在文字框里。
+            for word in ["Pilot", "港口"] {
+                let found = exported.findString(word, withOptions: []).first { $0.pages.first === new }
+                let area = found.map { PDFPageGeometry(new).shownRect($0.bounds(for: new)) } ?? .null
+                check(frame.insetBy(dx: -4, dy: -6).contains(area), "\(name): \(word) is found at \(area)")
+            }
+            check(new.string?.contains("Harbor") == true, "\(name): original text still there")
+        }
+    }
+
+    group("pdf: photos follow their EXIF orientation") {
+        var pdf = RawPDF()
+        let page = pdf.reservePages(1)
+        pdf.page(page[0], "/MediaBox [0 0 420 260]", content: "")
+        let source = pdf.finish()
+        let marks = (1...8).map { orientation in
+            PDFMarkup(page: 0, frame: CGRect(x: 10 + CGFloat((orientation - 1) % 4) * 100, y: orientation > 4 ? 120 : 20, width: 80, height: 40),
+                      content: .image(cornerImage(type: "public.jpeg", orientation: UInt32(orientation))))
+        }
+        let exported = try PDFSource.open(PDFExporter.export(source, markups: marks))
+        guard let picture = exported.page(at: 0).flatMap(ShownPicture.init) else { return fail("cannot draw") }
+        for (index, mark) in marks.enumerated() {
+            guard case .image(let data) = mark.content else { continue }
+            checkEqual(PDFMarkupImage(data)?.size, CGSize(width: 80, height: 40), "orientation \(index + 1): upright size")
+            let left = mark.frame.minX + 20, right = mark.frame.minX + 60, top = mark.frame.minY + 10, bottom = mark.frame.minY + 30
+            check(picture.isClose(left, top, [255, 0, 0]) && picture.isClose(right, top, [0, 200, 0])
+                && picture.isClose(left, bottom, [0, 0, 255]) && picture.isClose(right, bottom, [255, 220, 0]), "orientation \(index + 1)")
+        }
+    }
+
+    group("pdf: links, form values and outline survive a full export") {
+        let url = fixtureURL("Documents/HarborGuide.pdf")
+        let source = try Data(contentsOf: url)
+        let result = try PDFExporter.export(source, markups: (0..<4).map { textMarkup($0, "Checked 已核对") })
+        checkEqual(try Data(contentsOf: url), source, "sample file bytes")
+        let exported = try PDFSource.open(result)
+        checkEqual(outline(exported), ["Cover>0", "Berth schedule>1", "Signal stations>2", " Fog signals>2", "Harbor chart>3"])
+        checkEqual(links(exported), ["0:https://example.com/harbor", "0:>2", "2:>0"])
+        // 第 3 页的原点不在 0：链接的框、目标点都要跟着内容走，还在页面上原来的地方。
+        func places(_ document: PDFDocument) -> [CGRect] {
+            guard let first = document.page(at: 0), let third = document.page(at: 2) else { return [] }
+            let points = [document.outlineRoot?.child(at: 2)?.destination, first.annotations.first { $0.type == "Link" && $0.url == nil }?.destination]
+                .compactMap { $0.map { CGRect(origin: $0.point, size: .zero) } }
+            return (points + third.annotations.map(\.bounds)).map(PDFPageGeometry(third).shownRect)
+        }
+        checkEqual(places(exported), [CGRect(x: 0, y: 0, width: 0, height: 0), CGRect(x: 0, y: 0, width: 0, height: 0),
+                                      CGRect(x: 30, y: 252, width: 140, height: 18)], "destinations and links stay put on a page with an offset origin")
+        let annotations = exported.page(at: 0)?.annotations ?? []
+        checkEqual(annotations.first { $0.type == "Widget" }?.widgetStringValue, "MV Lantern", "form value")
+        checkEqual(annotations.first { $0.type == "Widget" }?.fieldName, "vessel", "form field name")
+        check(annotations.contains { $0.type == "Text" && $0.contents == "Check the tide table before printing." }, "comment")
+        checkEqual(exported.findString("已核对", withOptions: []).count, 4, "Chinese markup is searchable on every page")
+        checkEqual((0..<4).map { exported.page(at: $0)?.rotation }, [0, 90, 0, 0])
+        let original = try PDFSource.open(source)
+        for index in 0..<4 {
+            guard let old = original.page(at: index).flatMap(ShownPicture.init), let new = exported.page(at: index).flatMap(ShownPicture.init) else {
+                fail("page \(index + 1)"); continue
+            }
+            let frame = textMarkup(index, "Checked 已核对").frame.insetBy(dx: -2, dy: -2)
+            let different = old.differences(from: new, outside: frame)
+            check(different <= 20, "page \(index + 1) looks the same outside the markup, \(different) pixels differ")
+        }
+    }
+
+    group("pdf: exporting some pages never leaves a link or outline entry on the wrong page") {
+        let source = try Data(contentsOf: fixtureURL("Documents/HarborGuide.pdf"))
+        let marks = [textMarkup(1, "Moved"), textMarkup(3, "Chart")]
+        func export(_ pages: [Int], _ markups: [PDFMarkup]) throws -> PDFDocument {
+            try PDFSource.open(PDFExporter.export(source, markups: markups, pages: pages))
+        }
+        for markups in [[], marks] {
+            let tail = try export([1, 2, 3], markups)
+            checkEqual(tail.pageCount, 3)
+            checkEqual((0..<3).map { tail.page(at: $0)?.rotation }, [90, 0, 0])
+            checkEqual(outline(tail), ["Berth schedule>0", "Signal stations>1", " Fog signals>1", "Harbor chart>2"], "first page dropped")
+            checkEqual(links(tail), [], "the link back to the dropped cover is gone")
+            let ends = try export([3, 0], markups)
+            checkEqual(outline(ends), ["Cover>0", "Harbor chart>1"], "middle pages dropped, order kept")
+            checkEqual(links(ends), ["0:https://example.com/harbor"], "the web link stays")
+            checkEqual(ends.page(at: 0)?.annotations.first { $0.type == "Widget" }?.widgetStringValue, "MV Lantern")
+            checkEqual(outline(try export([1], markups)), ["Berth schedule>0"], "one page")
+        }
+        let onlyChart = try export([3], marks)
+        check(onlyChart.findString("Chart", withOptions: []).count == 1 && onlyChart.findString("Moved", withOptions: []).isEmpty,
+              "only this page's markup")
+    }
+
+    group("pdf: a chapter whose first page is dropped points at its first kept section") {
+        var pdf = RawPDF()
+        let pages = pdf.reservePages(3)
+        for page in pages { pdf.page(page, "/MediaBox [0 0 200 200]", content: "") }
+        let root = pdf.add(), items = (0..<4).map { _ in pdf.add() }
+        pdf.set(root, "<< /Type /Outlines /First \(items[0]) 0 R /Last \(items[2]) 0 R /Count 3 >>")
+        pdf.set(items[0], "<< /Title (Quay) /Parent \(root) 0 R /Next \(items[2]) 0 R /First \(items[1]) 0 R /Last \(items[1]) 0 R /Count 1 /Dest [\(pages[0]) 0 R /Fit] >>")
+        pdf.set(items[1], "<< /Title (Cranes) /Parent \(items[0]) 0 R /Dest [\(pages[2]) 0 R /Fit] >>")
+        pdf.set(items[2], "<< /Title (Part) /Parent \(root) 0 R /Prev \(items[0]) 0 R /First \(items[3]) 0 R /Last \(items[3]) 0 R /Count 1 >>")
+        pdf.set(items[3], "<< /Title (Gone) /Parent \(items[2]) 0 R /Dest [\(pages[1]) 0 R /Fit] >>")
+        let source = pdf.finish(catalog: "/Outlines \(root) 0 R")
+        checkEqual(outline(try PDFSource.open(PDFExporter.export(source, markups: [], pages: [2]))), ["Quay>0", " Cranes>0"])
+        checkEqual(try PDFSource.open(PDFExporter.export(source, markups: [], pages: [0])).outlineRoot?.numberOfChildren, 1, "empty headings go away")
+    }
+
+    group("pdf: nothing to change hands back the original bytes; bad input says why") {
+        let source = try Data(contentsOf: fixtureURL("Documents/HarborGuide.pdf"))
+        checkEqual(try PDFExporter.export(source, markups: []), source, "no markup")
+        checkEqual(try PDFExporter.export(source, markups: [textMarkup(0, "  \n"), textMarkup(99, "Nowhere")], pages: [0, 1, 2, 3]), source,
+                   "blank text and pages that don't exist draw nothing")
+        checkThrows(PDFExportError.noPages) { try PDFExporter.export(source, markups: [], pages: []) }
+        checkThrows(PDFExportError.noPages) { try PDFExporter.export(source, markups: [], pages: [9]) }
+        checkThrows(PDFExportError.renderFailed(page: 2)) {
+            try PDFExporter.export(source, markups: [PDFMarkup(page: 1, frame: CGRect(x: 0, y: 0, width: 9, height: 9), content: .image(Data("no".utf8)))])
+        }
+        checkThrows(PDFSourceError.unreadable) { try PDFExporter.export(Data("not a pdf".utf8), markups: []) }
+        checkThrows(PDFSourceError.passwordProtected) { try PDFSource.open(lockedPDF(user: "tide", owner: "quay")) }
+        // 只限制了权限、不要密码就能打开的，照样能加标注。
+        let restricted = lockedPDF(user: nil, owner: "quay")
+        let opened = try PDFSource.open(PDFExporter.export(restricted, markups: [textMarkup(0, "Allowed")]))
+        checkEqual(opened.findString("Allowed", withOptions: []).count, 1, "owner-restricted PDF")
+    }
+
+    group("pdf: signatures and attachments are reported only when an export would lose them") {
+        func form(_ fields: String) -> Data {
+            var pdf = RawPDF()
+            let page = pdf.reservePages(1)
+            pdf.page(page[0], "/MediaBox [0 0 200 200]", content: "")
+            return pdf.finish(catalog: "/AcroForm << /SigFlags 3 /Fields [\(fields)] >>")
+        }
+        let value = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 0 0 0] /Contents <00> >>"
+        let signed = form("<< /FT /Sig /T (Approval) /V \(value) >>")
+        let mark = [textMarkup(0, "After signing", x: 5, y: 5, width: 150)]
+        checkEqual(try PDFExporter.losses(exporting: signed, markups: mark), [.signature])
+        checkEqual(try PDFExporter.losses(exporting: signed, markups: []), [], "an untouched copy keeps its signature")
+        checkEqual(try PDFExporter.losses(exporting: form("<< /T (Group) /FT /Sig /Kids [<< /T (Inner) /V \(value) >>] >>"), markups: mark), [.signature],
+                   "type inherited from the parent field")
+        checkEqual(try PDFExporter.losses(exporting: form("<< /FT /Sig /T (Empty) >>"), markups: mark), [], "an unsigned field")
+        checkEqual(try PDFExporter.losses(exporting: form("<< /FT /Tx /T (Name) /V (MV Lantern) >>"), markups: mark), [], "a text field")
+        check(try PDFSource.open(PDFExporter.export(signed, markups: mark)).pageCount == 1, "a signed PDF still exports")
+
+        var pdf = RawPDF()
+        let page = pdf.reservePages(1), file = pdf.stream(Data("tide".utf8), "/Type /EmbeddedFile")
+        pdf.page(page[0], "/MediaBox [0 0 200 200]", content: "")
+        let attached = pdf.finish(catalog: "/Names << /EmbeddedFiles << /Names [(tide.txt) << /Type /Filespec /F (tide.txt) /EF << /F \(file) 0 R >> >>] >> >>")
+        checkEqual(try PDFExporter.losses(exporting: attached, markups: mark), [.attachments])
+        checkEqual(try PDFExporter.losses(exporting: attached, markups: []), [], "an untouched copy keeps its attachments")
+        checkEqual(try PDFExporter.losses(exporting: attached, markups: [], pages: [0]), [], "picking every page changes nothing")
+    }
+
+    group("pdf: writing refuses to replace the original") {
+        let folder = try makeTemporaryDirectory(), source = folder.appendingPathComponent("Guide.pdf")
+        let bytes = Data("original".utf8), other = folder.appendingPathComponent("Copy.pdf")
+        try bytes.write(to: source)
+        let link = folder.appendingPathComponent("Link.pdf"), twin = folder.appendingPathComponent("Twin.pdf")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+        try FileManager.default.linkItem(at: source, to: twin)
+        for target in [source, link, twin, folder.appendingPathComponent("sub/../Guide.pdf"), folder.appendingPathComponent("guide.PDF")] {
+            check(PDFExporter.isSource(target, source: source), "\(target.lastPathComponent) is the original")
+            checkThrows(PDFExportError.wouldReplaceSource) { try PDFExporter.write(Data("new".utf8), to: target, source: source) }
+        }
+        check(!PDFExporter.isSource(other, source: source), "a new name is fine")
+        checkEqual(try Data(contentsOf: source), bytes)
+        try PDFExporter.write(Data("new".utf8), to: other, source: source)
+        checkEqual(try Data(contentsOf: other), Data("new".utf8))
+        checkThrows(PDFExportError.writeFailed) { try PDFExporter.write(bytes, to: folder.appendingPathComponent("missing/Out.pdf"), source: source) }
+    }
+}
+
+@MainActor
+func checkThrows<E: Error & Equatable, T>(_ expected: E, file: StaticString = #fileID, line: UInt = #line, _ body: () throws -> T) {
+    do {
+        _ = try body()
+        fail("expected \(expected)", file: file, line: line)
+    } catch {
+        checkEqual(error as? E, expected, "threw \(error);", file: file, line: line)
+    }
+}
+
+/// 「标题>页码」，每深一层多一个空格。没有目标的写成 >-。
+private func outline(_ document: PDFDocument) -> [String] {
+    func walk(_ item: PDFOutline, _ depth: Int) -> [String] {
+        (0..<item.numberOfChildren).compactMap(item.child(at:)).flatMap { child in
+            let page = child.destination?.page.map { String(document.index(for: $0)) } ?? "-"
+            return [String(repeating: " ", count: depth) + (child.label ?? "") + ">" + page] + walk(child, depth + 1)
+        }
+    }
+    return document.outlineRoot.map { walk($0, 0) } ?? []
+}
+
+/// 「所在页:网址」或「所在页:>目标页」。
+private func links(_ document: PDFDocument) -> [String] {
+    (0..<document.pageCount).flatMap { index in
+        (document.page(at: index)?.annotations ?? []).filter { $0.type == "Link" }.map { link in
+            if let url = link.url { return "\(index):\(url.absoluteString)" }
+            let destination = link.destination ?? (link.action as? PDFActionGoTo)?.destination
+            return "\(index):>" + (destination?.page.map { String(document.index(for: $0)) } ?? "-")
+        }
+    }
+}
+
+private func lockedPDF(user: String?, owner: String) -> Data {
+    let output = NSMutableData()
+    var box = CGRect(x: 0, y: 0, width: 300, height: 300)
+    var options: [CFString: Any] = [kCGPDFContextOwnerPassword: owner, kCGPDFContextAllowsCopying: false, kCGPDFContextAllowsPrinting: false]
+    options[kCGPDFContextUserPassword] = user
+    let context = CGContext(consumer: CGDataConsumer(data: output)!, mediaBox: &box, options as CFDictionary)!
+    context.beginPDFPage(nil)
+    context.fill(CGRect(x: 200, y: 20, width: 40, height: 40))
+    context.endPDFPage()
+    context.closePDF()
+    return output as Data
+}
