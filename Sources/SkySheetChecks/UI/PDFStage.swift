@@ -128,6 +128,9 @@ final class PDFStage {
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
+    /// 造一台慢机器：主线程整个停住，什么回调都送不到，到点的定时任务全堆在后面。
+    func blockMainThread(for seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
+
     /// 滚动容器真的停在这一页开头附近。
     func rests(at page: Int) -> Bool {
         guard let scroll = canvasScrollView else { return false }
@@ -164,6 +167,38 @@ final class PDFStage {
         let shown = CGPoint(x: frame.minX + point.x * canvas.zoom - canvas.visible.minX, y: frame.minY + point.y * canvas.zoom - canvas.visible.minY)
         let area = scroll.convert(scroll.bounds, to: nil)
         return NSPoint(x: area.minX + shown.x, y: area.maxY - shown.y)
+    }
+
+    /// 辅助功能树里带这个标识的元素。
+    func element(_ identifier: String) -> (any NSAccessibilityProtocol)? {
+        var queue: [Any] = window.contentView.map { [$0] } ?? []
+        while !queue.isEmpty {
+            guard let next = queue.removeFirst() as? any NSAccessibilityProtocol else { continue }
+            if next.accessibilityIdentifier() == identifier { return next }
+            queue += next.accessibilityChildren() ?? []
+        }
+        return nil
+    }
+
+    /// VoiceOver 在这个元素正中摸到的是不是它自己（或它里面的东西）。
+    func isReachable(_ identifier: String) -> Bool {
+        guard let wanted = element(identifier) else { return false }
+        let frame = wanted.accessibilityFrame()
+        var found = window.accessibilityHitTest(NSPoint(x: frame.midX, y: frame.midY)) as? any NSAccessibilityProtocol
+        while let current = found {
+            if current.accessibilityIdentifier() == identifier { return true }
+            found = current.accessibilityParent() as? any NSAccessibilityProtocol
+        }
+        return false
+    }
+
+    /// 在元素正中点一下。
+    func click(on identifier: String) async {
+        guard let frame = element(identifier)?.accessibilityFrame() else { return }
+        let place = window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
+        send(.leftMouseDown, place)
+        send(.leftMouseUp, place)
+        await settle()
     }
 
     /// 从整窗位图里裁出这一页，按页面坐标取像素。页面要整页看得见。
