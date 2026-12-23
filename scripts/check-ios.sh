@@ -115,6 +115,9 @@ history = pathlib.Path(sys.argv[1]) / "Library/Application Support/ai.skylu.skyf
 for version in sorted(history.glob("*/*.json")):
     print("Simulator history", version.parent.name, json.loads(version.read_bytes())["title"])
 PY
+    fi
+    # 重跑才过的也留日志：不然只知道第一次没过，永远查不出为什么。
+    if [[ $status == 1 ]] || grep -q "^Test Case .* failed (" "$tests"; then
       xcrun simctl spawn "$device" log show --last 12m --info --style compact \
         --predicate '(subsystem BEGINSWITH "com.apple.FileProvider" OR subsystem BEGINSWITH "com.apple.DocumentManager") AND (messageType == error OR eventMessage CONTAINS[c] "pick" OR eventMessage CONTAINS[c] "materializ")' \
         > "$results/$family-files.log" || true
