@@ -150,9 +150,6 @@ final class PDFStage {
         canvasScrollView?.scrollWheel(with: event)
     }
 
-    /// 造一台慢机器：主线程整个停住，什么回调都送不到，到点的定时任务全堆在后面。
-    func blockMainThread(for seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
-
     /// 滚动容器真的停在这一页开头附近。
     func rests(at page: Int) -> Bool {
         guard let scroll = canvasScrollView else { return false }
