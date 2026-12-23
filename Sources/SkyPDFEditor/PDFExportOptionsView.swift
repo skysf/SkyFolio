@@ -188,6 +188,8 @@ public struct PDFExportOptionsView: View {
             String(localized: "Notes, stamps and shapes under your markup become part of the page and can’t be edited.")
         case .forms:
             String(localized: "Form fields may not be fillable in other apps.")
+        case .text:
+            String(localized: "Some text may not be searchable or copy correctly in the exported file. It looks the same.")
         }
     }
 
