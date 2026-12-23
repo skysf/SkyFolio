@@ -132,7 +132,7 @@ public final class PDFEditSession {
 
     public func addImage(_ data: Data) throws {
         guard data.count <= Self.imageByteLimit else { throw PDFEditError.imageTooLarge }
-        guard let pixels = PDFImageCache.pixelSize(data) else { throw PDFEditError.unreadableImage }
+        guard let pixels = PDFMarkupImage(data)?.size, pixels.width > 0, pixels.height > 0 else { throw PDFEditError.unreadableImage }
         guard !isLocked else { return }
         finishEditing()
         let page = currentPage

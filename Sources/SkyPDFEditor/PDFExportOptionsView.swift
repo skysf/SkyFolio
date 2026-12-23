@@ -143,6 +143,8 @@ public struct PDFExportOptionsView: View {
         switch loss {
         case .signature:
             String(localized: "This PDF is digitally signed. The signature won’t be valid in the exported file. The original keeps its signature.")
+        case .attachments:
+            String(localized: "Files attached to this PDF aren’t copied to the exported file. They stay in the original.")
         }
     }
 

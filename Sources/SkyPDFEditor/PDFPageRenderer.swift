@@ -123,7 +123,8 @@ actor PDFPageRenderer {
     }
 }
 
-/// 标注里的图片。显示用缩小过的一份：手机拍的一张照片整张解开要几十 MB。
+/// 标注里的图片。显示用缩小过的一份：手机拍的一张照片整张解开要几十 MB，拖动时每一帧都重画会卡。
+/// 位置和方向与导出一致，由像素对照的自检看着（PDFPixelChecks）。
 actor PDFImageCache {
     /// 同一个 id 的图片内容不会变，可以放心按 id 存。
     private nonisolated let images = PDFRasterCache<UUID>(megabytes: 64)
@@ -135,18 +136,8 @@ actor PDFImageCache {
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 2048,
                                         kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true]
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+              let image = CGImageSourceCreateThumbnailAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), options as CFDictionary) else { return nil }
         images[id] = image
         return image
-    }
-
-    /// 按拍摄方向转正以后的像素大小。读不出来就不是图片。
-    nonisolated static func pixelSize(_ data: Data) -> CGSize? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
-              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = info[kCGImagePropertyPixelWidth] as? CGFloat, let height = info[kCGImagePropertyPixelHeight] as? CGFloat,
-              width > 0, height > 0 else { return nil }
-        let turned = (info[kCGImagePropertyOrientation] as? Int ?? 1) > 4
-        return turned ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
     }
 }
