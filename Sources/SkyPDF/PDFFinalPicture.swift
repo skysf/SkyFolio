@@ -29,6 +29,8 @@ struct PDFFinalPicture {
         return pixels.withUnsafeMutableBytes { bytes in
             guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            // 见 PDFExportCheck.Picture：不写明的话，PDFKit 重写过的图缩小以后不一样。
+            context.interpolationQuality = .low
             context.translateBy(x: 0, y: CGFloat(height))
             context.scaleBy(x: scale, y: -scale)
             body(context)

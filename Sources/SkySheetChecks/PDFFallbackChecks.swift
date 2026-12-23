@@ -72,10 +72,17 @@ func pdfFallbackChecks() {
         func page(_ picture: String, text: Bool = false, box: String = "/MediaBox [0 0 400 600]") throws -> PDFDocument {
             var pdf = RawPDF()
             var shades = Data(), lines = ""
+            // 颗粒多的照片：缩小时平不平滑，出来差很多。
+            var seed: UInt64 = 7, grain = Data()
+            for _ in 0..<120_000 {
+                seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                grain.append(UInt8(truncatingIfNeeded: seed >> 40))
+            }
             for index in 0..<3_000 { shades.append(UInt8(225 + (index / 60 + index % 60) % 26)) }
             for row in 0..<40 where text { lines += RawPDF.text("Pilots board at the outer buoy one hour before high water", x: 30.4, y: 20.7 + Double(row) * 14, size: 12) }
             let pages = pdf.reservePages(1), scan = pdf.stream(shades, "/Type /XObject /Subtype /Image /Width 60 /Height 50 /ColorSpace /DeviceGray /BitsPerComponent 8")
-            pdf.page(pages[0], box, content: lines + picture, resources: "/XObject << /P \(scan) 0 R >>")
+            let photo = pdf.stream(grain, "/Type /XObject /Subtype /Image /Width 400 /Height 300 /ColorSpace /DeviceGray /BitsPerComponent 8")
+            pdf.page(pages[0], box, content: lines + picture, resources: "/XObject << /P \(scan) 0 R /G \(photo) 0 R >>")
             return try PDFSource.open(pdf.finish())
         }
         let scan = "q 400 0 0 600 0 0 cm /P Do Q ", mirrored = "q -400 0 0 600 400 0 cm /P Do Q ", moved = "q 400 0 0 600 0 40 cm /P Do Q ", logo = "0.2 g 340 560 24 24 re f "
@@ -90,7 +97,7 @@ func pdfFallbackChecks() {
         }
         // PDFKit 正常重写的，尺寸、方向、原点再怪也要认得是一样的，不然用户就导不出来了。
         for box in ["/MediaBox [0 0 595.2756 841.8898]", "/MediaBox [50.3 100.7 450.123 700.456] /CropBox [70.11 130.22 430.33 650.44]", "/MediaBox [-100 -50 200.5 450] /Rotate 90", "/MediaBox [0 0 300 500] /Rotate 270", "/MediaBox [0 0 3.3 7.7]", "/MediaBox [0 0 5000 7]"] {
-            let before = try page(scan, text: true, box: box), after = try PDFSource.open(before.dataRepresentation() ?? Data())
+            let before = try page(scan + "q 200 0 0 150 60 60 cm /G Do Q", text: true, box: box), after = try PDFSource.open(before.dataRepresentation() ?? Data())
             guard let one = before.page(at: 0), let other = after.page(at: 0) else { fail("\(box): test setup"); continue }
             check(PDFExportCheck.keepsPicture(other, original: one), box)
         }

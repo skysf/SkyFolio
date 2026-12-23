@@ -88,8 +88,10 @@ func pdfFormChecks() {
                     let result = try registered(source, marks, [page], expected: ["tide": chosen == own ? [own] : []], name)
                     let widget = try PDFSource.open(result).allWidgets.first
                     checkEqual(widget?.buttonWidgetState, chosen == own ? .onState : .offState, "\(name): the button itself")
-                    // 另一页的按钮叫什么、选没选，都不该留下。
-                    check(result.range(of: Data((own == "High" ? "Low" : "High").utf8)) == nil, "\(name): nothing about the other page")
+                    // 另一页的按钮叫什么、选没选，都不该留下。没登记过表单的文件也一样。
+                    let other = Data((own == "High" ? "Low" : "High").utf8), loose = source.replacingBytes("/AcroForm", with: "/AcroGone")
+                    check(result.range(of: other) == nil, "\(name): nothing about the other page")
+                    check(try PDFExporter.export(loose, markups: marks, pages: [page]).range(of: other) == nil, "\(name), never registered: nothing about the other page")
                 }
             }
         }
@@ -200,6 +202,15 @@ private func systemWritesClassicLayout() -> Bool {
           let start = text.matches(of: /startxref\s+(\d+)/).last.flatMap({ Int($0.1) }) else { return false }
     return data.dropFirst(start).starts(with: Data("xref".utf8)) && text.contains("trailer")
         && !["/ObjStm", "/XRef", "/Prev", "/Encrypt"].contains(where: text.contains)
+}
+
+private extension Data {
+    /// 换成一样长的，后面的位置不用改。
+    func replacingBytes(_ old: String, with new: String) -> Data {
+        var copy = self
+        while let place = copy.range(of: Data(old.utf8)) { copy.replaceSubrange(place, with: Data(new.utf8)) }
+        return copy
+    }
 }
 
 private extension PDFDocument {

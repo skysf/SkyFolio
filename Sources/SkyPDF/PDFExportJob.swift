@@ -47,10 +47,12 @@ struct PDFExportJob {
                 return map.originals[number].annotations.filter { $0.type == "Widget" && $0.fieldName != nil }
             }
         }
-        let hasForm = !registered.isEmpty || form.isTruncated, kept = hasForm ? try widgets(map.kept) : []
+        // 没登记过的栏也会带着值，挑页导出时一样要看。
+        let hasForm = !registered.isEmpty || form.isTruncated, leavesPages = map.kept.count < map.originals.count
+        let kept = hasForm || leavesPages ? try widgets(map.kept) : []
         hasFields = !kept.isEmpty
         fieldNames = Set(kept.compactMap(\.fieldName)).filter { registered[$0] != nil }
-        let left = hasForm && map.kept.count < map.originals.count ? try widgets(map.originals.indices.filter { map.newNumbers[$0] == nil }) : []
+        let left = leavesPages && hasFields ? try widgets(map.originals.indices.filter { map.newNumbers[$0] == nil }) : []
         let split = Set(left.filter { $0.widgetFieldType == .button }.compactMap(\.fieldName)).intersection(kept.compactMap(\.fieldName))
         splitChoices = Dictionary(uniqueKeysWithValues: split.map { name in
             (name, kept.filter { $0.fieldName == name && $0.buttonWidgetState == .onState }.prefix(1).map(\.buttonWidgetStateString))

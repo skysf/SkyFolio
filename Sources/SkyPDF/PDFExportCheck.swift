@@ -137,6 +137,8 @@ package enum PDFExportCheck {
             height = other?.height ?? max(1, Int(geometry.size.height * scale))
             guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
                                           space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+            // 写明怎么缩小图片。不写就听图自己的，PDFKit 重写时会给每张图加上「要平滑」，颗粒多的照片缩小以后就和原来差很多。
+            context.interpolationQuality = .low
             context.setFillColor(gray: 1, alpha: 1)
             context.fill(CGRect(x: 0, y: 0, width: width, height: height))
             // 换成用户看到的坐标：左上角原点、y 向下。

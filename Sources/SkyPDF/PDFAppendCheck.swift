@@ -35,8 +35,8 @@ enum PDFAppendCheck {
         for number in stride(from: 0, to: untouched.count, by: step).map({ untouched[$0] }) {
             try Task.checkCancellation()
             let isSame = autoreleasepool { () -> Bool in
-                guard let page = exported.page(at: number), let expected = PDFExportCheck.Picture(pages[number]) else { return false }
-                return PDFExportCheck.looksRight(page, expected: expected, markups: []) && PDFTextLayer.keeps(pages[number], in: page)
+                guard let page = exported.page(at: number) else { return false }
+                return PDFExportCheck.keepsPicture(page, original: pages[number]) && PDFTextLayer.keeps(pages[number], in: page)
             }
             guard isSame else { return false }
         }
