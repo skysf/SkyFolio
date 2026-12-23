@@ -10,21 +10,36 @@ struct PDFExportJob {
     private let markups: [Int: [PDFMarkup]]
     /// 有标注落在原文件里已经不存在的页上：原 PDF 被别的程序换成了页数更少的一份。用户没选的页不算。
     let hasMissingPages: Bool
+    /// 原文件登记的表单，和其中留在导出的页面上的栏。
+    private let form: PDFFormTree
+    private let fieldNames: Set<String>
 
     init(_ document: PDFDocument, markups: [PDFMarkup], pages: [Int]?) throws {
         self.document = document
         let all = 0..<document.pageCount, chosen = pages.map(Set.init)
-        map = try PDFPageMap(document, keeping: all.filter { chosen?.contains($0) ?? true })
-        let visible = markups.filter(\.isVisible)
-        hasMissingPages = visible.contains { !all.contains($0.page) }
-        let exported = Set(map.kept)
+        let map = try PDFPageMap(document, keeping: all.filter { chosen?.contains($0) ?? true })
+        self.map = map
+        let visible = markups.filter(\.isVisible), exported = Set(map.kept)
         self.markups = Dictionary(grouping: visible.filter { exported.contains($0.page) }, by: \.page)
+        hasMissingPages = visible.contains { !all.contains($0.page) }
+        let form = PDFFormTree(document), registered = form.fields
+        self.form = form
+        fieldNames = registered.isEmpty ? [] : Set(map.kept.flatMap { map.originals[$0].annotations }
+            .filter { $0.type == "Widget" }.compactMap(\.fieldName).filter { registered[$0] != nil })
     }
 
     /// 什么都没加、也没挑页：原样交出原文件的字节，签名这些全都还在。
     var changesAnything: Bool { !markups.isEmpty || map.kept.count < map.originals.count }
 
-    func run() throws -> Data {
+    var hasForm: Bool { !fieldNames.isEmpty }
+
+    struct Outcome {
+        let data: Data
+        /// 表单登记和原文件一致。没有表单也算。
+        let keepsForm: Bool
+    }
+
+    func run() throws -> Outcome {
         // 该是什么样全在动手之前按原文件算好，写完拿它核对；拿改完的内存去比，改错了也会一致。
         let outline = PDFExportOutline(document, map: map)
         let expected = try PDFExportCheck.Expectation(map: map, outline: outline)
@@ -62,7 +77,23 @@ struct PDFExportJob {
                   let picture = pictures[number] ?? PDFExportCheck.Picture(map.originals[number], markups: added),
                   PDFExportCheck.looksRight(page, expected: picture, markups: added) else { throw PDFExportError.verificationFailed }
         }
-        return result
+        guard hasForm else { return Outcome(data: result, keepsForm: true) }
+        guard let registered = try registeringForm(in: result, expected: expected) else { return Outcome(data: result, keepsForm: false) }
+        return Outcome(data: registered, keepsForm: true)
+    }
+
+    /// 补好表单登记，重新打开核对。补不成或对不上就返回 nil。
+    private func registeringForm(in result: Data, expected: PDFExportCheck.Expectation) throws -> Data? {
+        try Task.checkCancellation()
+        var form: CGPDFDictionaryRef?, redrawsAll: CGPDFBoolean = 0
+        if let catalog = document.documentRef?.catalog, CGPDFDictionaryGetDictionary(catalog, "AcroForm", &form), let form {
+            CGPDFDictionaryGetBoolean(form, "NeedAppearances", &redrawsAll)
+        }
+        // 原来的登记没看完，就没法保证补得全。
+        guard !self.form.isTruncated, let registered = PDFFormRepair.register(result, original: self.form, names: fieldNames, needsAppearances: redrawsAll != 0),
+              let reopened = try? PDFSource.open(registered), try expected.matches(reopened) else { return nil }
+        let fields = PDFFormTree(reopened).fields
+        return fieldNames.allSatisfy { fields[$0].map(PDFExportCheck.plain) == self.form.fields[$0].map(PDFExportCheck.plain) } ? registered : nil
     }
 
     private func redirectLinks(_ redrawn: [Int: PDFPage]) throws {

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// 导出时保不住的东西，导出前告诉用户。
 public enum PDFExportLoss: String, CaseIterable, Sendable {
@@ -8,6 +9,8 @@ public enum PDFExportLoss: String, CaseIterable, Sendable {
     case attachments
     /// 有标注落在原 PDF 里已经没有的页上，画不上去。
     case missingPages
+    /// 表单没能重新登记好：PDFKit 自己照样能填，别的阅读器可能不当它是表单。
+    case forms
 }
 
 public enum PDFExportError: Error, LocalizedError, Equatable {
@@ -31,14 +34,26 @@ public enum PDFExporter {
     /// 指到没导出的页的链接和目录项会去掉，不留点了没反应、或者跳错页的。
     public static func export(_ source: Data, markups: [PDFMarkup], pages: [Int]? = nil) throws -> Data {
         try Task.checkCancellation()
+        // 导出前问过 losses，表单文件那时已经真导过一遍，直接用。
+        if let ready = PDFExportCache.take(source, markups: markups, pages: pages) { return ready }
         let job = try PDFExportJob(PDFSource.open(source), markups: markups, pages: pages)
-        return job.changesAnything ? try job.run() : source
+        return job.changesAnything ? try job.run().data : source
     }
 
+    /// 有表单的文件要真导一遍才知道登记补不补得成，和 export 一样慢；结果留给紧接着的 export 用，不会算两遍。
     public static func losses(exporting source: Data, markups: [PDFMarkup], pages: [Int]? = nil) throws -> [PDFExportLoss] {
         try Task.checkCancellation()
         let document = try PDFSource.open(source), job = try PDFExportJob(document, markups: markups, pages: pages)
-        return (job.changesAnything ? PDFExportLosses.find(in: document) : []) + (job.hasMissingPages ? [.missingPages] : [])
+        var losses: Set<PDFExportLoss> = job.hasMissingPages ? [.missingPages] : []
+        if job.changesAnything {
+            losses.formUnion(PDFExportLosses.find(in: document))
+            if job.hasForm {
+                let outcome = try job.run()
+                PDFExportCache.keep(outcome.data, for: source, markups: markups, pages: pages)
+                if !outcome.keepsForm { losses.insert(.forms) }
+            }
+        }
+        return PDFExportLoss.allCases.filter(losses.contains)
     }
 
     /// 写到 target 会不会盖掉原 PDF。保存面板先问它，`write` 再用同一段判断兜底。
@@ -48,5 +63,25 @@ public enum PDFExporter {
     public static func write(_ pdf: Data, to destination: URL, source: URL) throws {
         guard !isSource(destination, source: source) else { throw PDFExportError.wouldReplaceSource }
         do { try pdf.write(to: destination, options: .atomic) } catch { throw PDFExportError.writeFailed }
+    }
+}
+
+/// losses 算好的那一份，只留最近一次，被 export 取走就清掉。原文件、标注、页码有一样不同就不用。
+private enum PDFExportCache {
+    private struct Entry {
+        let source: Data, markups: [PDFMarkup], pages: [Int]?
+        let result: Data
+    }
+
+    private static let last = Mutex<Entry?>(nil)
+
+    static func keep(_ result: Data, for source: Data, markups: [PDFMarkup], pages: [Int]?) {
+        last.withLock { $0 = Entry(source: source, markups: markups, pages: pages, result: result) }
+    }
+
+    static func take(_ source: Data, markups: [PDFMarkup], pages: [Int]?) -> Data? {
+        let entry = last.withLock { entry in defer { entry = nil }; return entry }
+        guard let entry, entry.pages == pages, entry.markups == markups, entry.source == source else { return nil }
+        return entry.result
     }
 }

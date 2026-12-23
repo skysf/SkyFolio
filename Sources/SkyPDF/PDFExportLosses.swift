@@ -18,26 +18,10 @@ enum PDFExportLosses {
         return false
     }
 
-    /// 类型是 Sig、而且真的签了（有 V）的表单字段。留着没签的签名栏不算：导出以后它没有什么可失效的。
+    /// 类型是 Sig、而且真的签了（有值）的表单字段。留着没签的签名栏不算：导出以后它没有什么可失效的。
+    /// 字段多到没看完时当作有：宁可多说一句，不能让签名悄悄失效。
     private static func hasSignature(_ document: PDFDocument) -> Bool {
-        guard let catalog = document.documentRef?.catalog else { return false }
-        var form: CGPDFDictionaryRef?, fields: CGPDFArrayRef?
-        guard CGPDFDictionaryGetDictionary(catalog, "AcroForm", &form), let form,
-              CGPDFDictionaryGetArray(form, "Fields", &fields), let fields else { return false }
-        // 坏文件里子项可能指回自己，限定看多少个。
-        var budget = 100_000
-        func signed(_ fields: CGPDFArrayRef, inheritedType: String?, depth: Int) -> Bool {
-            for index in 0..<CGPDFArrayGetCount(fields) {
-                var field: CGPDFDictionaryRef?
-                budget -= 1
-                guard budget > 0, depth < 32, CGPDFArrayGetDictionary(fields, index, &field), let field else { continue }
-                var name: UnsafePointer<CChar>?, value: CGPDFDictionaryRef?, kids: CGPDFArrayRef?
-                let type = CGPDFDictionaryGetName(field, "FT", &name) ? name.map { String(cString: $0) } : inheritedType
-                if type == "Sig", CGPDFDictionaryGetDictionary(field, "V", &value) { return true }
-                if CGPDFDictionaryGetArray(field, "Kids", &kids), let kids, signed(kids, inheritedType: type, depth: depth + 1) { return true }
-            }
-            return false
-        }
-        return signed(fields, inheritedType: nil, depth: 0)
+        let tree = PDFFormTree(document)
+        return tree.isTruncated || tree.fields.values.contains { $0.type == "Sig" && !$0.values.isEmpty }
     }
 }
