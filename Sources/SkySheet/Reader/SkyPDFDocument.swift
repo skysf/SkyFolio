@@ -9,8 +9,7 @@ import SkySheetFiles
 /// 名字带 Sky 是为了和 PDFKit 的 PDFDocument 分开。
 @objc(SkyPDFDocument)
 final class SkyPDFDocument: ReadOnlyDocument {
-    // 读文件时在后台线程上写一次，之后只在主线程上用。
-    private nonisolated(unsafe) var loadedDraft: Result<PDFDraftStore.Draft?, any Error> = .success(nil)
+    private var loadedDraft: Result<PDFDraftStore.Draft?, any Error> = .success(nil)
     private(set) var tab: PDFTabModel?
     var session: PDFEditSession? { tab?.session }
     private var writer: PDFDraftWriter?
@@ -29,24 +28,59 @@ final class SkyPDFDocument: ReadOnlyDocument {
 
     override var kind: DocumentKind { .pdf }
 
-    /// 大文件、交叉引用表坏掉的文件解析要好几秒，放到后台线程上读，界面不卡。
-    override class func canConcurrentlyReadDocuments(ofType typeName: String) -> Bool { true }
-
     nonisolated static var draftStore: PDFDraftStore {
         PDFDraftStore(root: SafetyFolders.applicationSupport.appendingPathComponent("PDF Drafts", isDirectory: true))
     }
 
-    nonisolated override func load(_ url: URL) throws -> Snapshot {
+    nonisolated override func load(_ url: URL) throws -> Snapshot { try Self.parse(url) }
+
+    private nonisolated static func parse(_ url: URL) throws -> Snapshot {
         let bytes = try DocumentBytes.read(url, limit: PDFSource.byteLimit)
         return Snapshot(bytes: bytes, model: DocumentModel(blocks: []), markdown: nil,
                         pdf: ParsedPDF(document: try PDFEditSession.prepare(bytes)))
     }
 
     override func read(from url: URL, ofType typeName: String) throws {
-        let snapshot = try load(url)
-        loadedDraft = Result { try Self.draftStore.load(for: url, source: snapshot.bytes) }
-        self.snapshot = snapshot
+        // NSDocument 在主线程上同步读。平常 WorkbookDocumentController 已经在后台读好了；
+        // 没有准备好的，或者准备好以后文件又变了，才在这里现读。
+        try MainActor.assumeIsolated {
+            let ready = Self.prepared.removeValue(forKey: url.standardizedFileURL)
+            let current = ready.flatMap { $0.stamp == Prepared.stamp(of: url) ? $0 : nil }
+            let opened: Prepared
+            do { opened = try current ?? Prepared(url) } catch {
+                // 系统报的是「某某文件打不开」，只会接上 failureReason；不给的话用户不知道是因为有密码。
+                throw NSError(domain: NSCocoaErrorDomain, code: NSFileReadUnknownError,
+                              userInfo: [NSLocalizedFailureReasonErrorKey: error.localizedDescription, NSUnderlyingErrorKey: error])
+            }
+            loadedDraft = opened.draft
+            snapshot = opened.snapshot
+        }
     }
+
+    /// 读一份 PDF 的全部重活：读字节、解析、算哈希找草稿。大文件、交叉引用表坏掉的文件要好几秒。
+    struct Prepared: Sendable {
+        fileprivate let stamp: Stamp?
+        fileprivate let snapshot: Snapshot
+        fileprivate let draft: Result<PDFDraftStore.Draft?, any Error>
+
+        struct Stamp: Equatable, Sendable { let date: Date?, size: Int? }
+
+        fileprivate static func stamp(of url: URL) -> Stamp? {
+            // 新建一个 URL：URL 会记住以前查过的结果。
+            let values = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            return values.map { Stamp(date: $0.contentModificationDate, size: $0.fileSize) }
+        }
+
+        nonisolated init(_ url: URL) throws {
+            stamp = Self.stamp(of: url)
+            let snapshot = try SkyPDFDocument.parse(url)
+            self.snapshot = snapshot
+            draft = Result { try SkyPDFDocument.draftStore.load(for: url, source: snapshot.bytes) }
+        }
+    }
+
+    /// 后台读好、等着马上被 read(from:ofType:) 取走的。
+    static var prepared: [URL: Prepared] = [:]
 
     override func makeWindowControllers() {
         guard prepareSession(savingDrafts: true), let tab else { return }

@@ -87,13 +87,19 @@ final class PDFStage {
         self.init(session, controller: NSHostingController(rootView: PDFEditorView(session: session, chooseImage: {}, export: {})), size: size)
     }
 
-    init(_ session: PDFEditSession, controller: NSViewController, size: NSSize = NSSize(width: 1000, height: 760)) {
+    private init(_ session: PDFEditSession, controller: NSViewController, size: NSSize) {
         self.session = session
         // 不用 OffscreenWindow.make 的 defer：那样的窗口没有编号，事件认不出是给谁的。这个窗口同样从不放上屏幕。
         window = PDFGhostWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentViewController = controller
         window.setContentSize(size)
+    }
+
+    /// 文档自己的窗口。一个会话只能有一个视图：两个窗口同时显示它，会抢着改缩放和位置。
+    init(_ session: PDFEditSession, window: NSWindow) {
+        self.session = session
+        self.window = window
     }
 
     /// 没排进窗口列表的窗口，系统不把鼠标事件交给里面的手势。要点、要拖的自检先调它：窗口全透明、放在屏幕外很远的地方、
@@ -160,9 +166,6 @@ final class PDFStage {
         time += 0.02
         guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: time, windowNumber: window.windowNumber,
                                              context: nil, eventNumber: 0, clickCount: count, pressure: type == .leftMouseUp ? 0 : 1) else { return }
-        if ProcessInfo.processInfo.environment["PDF_TRACE"] != nil, type != .leftMouseDragged {
-            print("trace \(type.rawValue) at \(location) window \(window.windowNumber) \(event.window === window) hit \(String(describing: window.contentView?.superview?.hitTest(location)))")
-        }
         window.sendEvent(event)
     }
 

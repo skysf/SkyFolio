@@ -84,6 +84,9 @@ public final class PDFCanvasModel {
     /// 滚动容器最近一次报来的位置。`visible` 会先按要去的地方算，这个是它真到了哪里。
     @ObservationIgnored private var reported = CGRect.zero
     @ObservationIgnored private var confirming: Task<Void, Never>?
+    @ObservationIgnored private var resizing = false
+    /// 「适合宽度」是按多宽算的。
+    @ObservationIgnored private var fittedWidth: CGFloat = 0
     /// nil 是「适合宽度」：窗口变宽变窄，页面跟着变。
     public private(set) var manualZoom: CGFloat?
     /// 屏幕上看得见的那块画布。
@@ -123,7 +126,18 @@ public final class PDFCanvasModel {
     func scrolled(to rect: CGRect) {
         guard rect.width > 1, rect.height > 1 else { return }
         reported = rect
-        guard rect.size == visible.size else { return resize(to: rect) }
+        guard rect.size == visible.size else {
+            guard visible != .zero else { return resize(to: rect) }
+            // 这时正在排版中间，马上改页面大小会让系统再排一遍；来回几次 AppKit 就直接抛异常退出（2026-12-24 自检抓到）。
+            // 第一次以外都等这一遍排完再换。
+            guard !resizing else { return }
+            resizing = true
+            Task {
+                self.resizing = false
+                if self.reported.size != self.visible.size { self.resize(to: self.reported) }
+            }
+            return
+        }
         visible = rect
         refreshVisible()
         if let settledOffset {
@@ -157,6 +171,10 @@ public final class PDFCanvasModel {
     }
 
     private var fitZoom: CGFloat {
+        // 一直显示滚动条的 Mac 上，页面刚好占满高度时会绕圈：放大，冒出滚动条，变窄，缩小，滚动条没了，又放大。
+        // 只宽出一条滚动条的距离就不放大。
+        if manualZoom == nil, fittedWidth > 0, visible.width > fittedWidth, visible.width - fittedWidth <= 20 { return zoom }
+        fittedWidth = visible.width
         let widest = pageSizes.reduce(1) { max($0, $1.width) }
         // 宽屏上不把一张小票放大到满屏。
         return min(max((visible.width - PDFCanvasLayout.spacing * 2) / widest, Self.zooms.lowerBound), 1.5)
@@ -174,6 +192,7 @@ public final class PDFCanvasModel {
     /// 屏幕上 `unit`（0 到 1）那一点对着的内容不动，别的往两边放大缩小。
     func setZoom(_ next: CGFloat?, at unit: CGPoint) {
         manualZoom = next.map { min(max($0, Self.zooms.lowerBound), Self.zooms.upperBound) }
+        fittedWidth = 0
         guard visible != .zero else { return }
         apply(zoom: manualZoom ?? fitZoom, keeping: anchor(at: unit), at: unit)
     }

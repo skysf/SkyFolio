@@ -32,6 +32,7 @@ struct PDFTextPanel: View {
 
 #if os(macOS)
 import AppKit
+import Combine
 
 private struct PDFTextInput: NSViewRepresentable {
     @Binding var text: String
@@ -40,7 +41,7 @@ private struct PDFTextInput: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSTextView.scrollableTextView()
+        let scroll = PDFTypingView.scrollableTextView()
         scroll.drawsBackground = false
         guard let view = scroll.documentView as? NSTextView else { return scroll }
         view.isRichText = false
@@ -55,7 +56,7 @@ private struct PDFTextInput: NSViewRepresentable {
         view.delegate = context.coordinator
         view.string = text
         view.setAccessibilityIdentifier("pdf-text-editor")
-        context.coordinator.focus(view)
+        context.coordinator.watch(view)
         return scroll
     }
 
@@ -70,14 +71,13 @@ private struct PDFTextInput: NSViewRepresentable {
         var parent: PDFTextInput?
         /// 打字的撤销单独放：混进文档的撤销栈，输入框没了以后 ⌘Z 还会去撤那几个字。
         private let typing = UndoManager()
+        private var undone: AnyCancellable?
 
-        /// 出现就能打字，而且全选着：新文字框里的占位字直接被替换掉。
-        func focus(_ view: NSTextView) {
-            Task { @MainActor in
-                guard let window = view.window else { return }
-                window.makeFirstResponder(view)
-                view.selectAll(nil)
-            }
+        /// 撤销、重做改了字，NSTextView 不一定通知代理（2026-12-24 自检实测没有），页面上会还是旧的字。
+        func watch(_ view: NSTextView) {
+            let events = [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange]
+            undone = Publishers.MergeMany(events.map { NotificationCenter.default.publisher(for: $0, object: typing) })
+                .sink { [weak self, weak view] _ in MainActor.assumeIsolated { if let view { self?.parent?.text = view.string } } }
         }
 
         func undoManager(for view: NSTextView) -> UndoManager? { typing }
@@ -94,6 +94,19 @@ private struct PDFTextInput: NSViewRepresentable {
         }
     }
 }
+
+/// 一放进窗口就能打字，而且全选着：新文字框里的占位字直接被替换掉。
+private final class PDFTypingView: NSTextView {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // 这时窗口还在摆视图，等它摆完再要键盘。
+        Task { @MainActor [weak self] in
+            guard let self, let window, window.firstResponder !== self else { return }
+            window.makeFirstResponder(self)
+            selectAll(nil)
+        }
+    }
+}
 #else
 import UIKit
 
@@ -104,7 +117,7 @@ private struct PDFTextInput: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+        let view = PDFTypingView()
         view.backgroundColor = .clear
         view.font = .preferredFont(forTextStyle: .body)
         view.adjustsFontForContentSizeCategory = true
@@ -113,7 +126,6 @@ private struct PDFTextInput: UIViewRepresentable {
         view.delegate = context.coordinator
         view.text = text
         view.accessibilityIdentifier = "pdf-text-editor"
-        context.coordinator.focus(view)
         return view
     }
 
@@ -127,16 +139,20 @@ private struct PDFTextInput: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: PDFTextInput?
 
-        /// 出现就弹键盘，而且全选着：新文字框里的占位字直接被替换掉。
-        func focus(_ view: UITextView) {
-            Task { @MainActor in
-                guard view.window != nil else { return }
-                view.becomeFirstResponder()
-                view.selectAll(nil)
-            }
-        }
-
         func textViewDidChange(_ view: UITextView) { parent?.text = view.text }
+    }
+}
+
+/// 一放进窗口就弹键盘，而且全选着：新文字框里的占位字直接被替换掉。
+private final class PDFTypingView: UITextView {
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // 这时窗口还在摆视图，等它摆完再要键盘。
+        Task { @MainActor [weak self] in
+            guard let self, window != nil, !isFirstResponder else { return }
+            becomeFirstResponder()
+            selectAll(nil)
+        }
     }
 }
 #endif

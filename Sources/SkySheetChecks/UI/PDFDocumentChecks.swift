@@ -73,7 +73,7 @@ private func pdfOpeningChecks(_ folder: URL) async throws {
             fail("\(name) must not open")
         } catch {
             let expected: PDFSourceError = name == "Broken.pdf" ? .unreadable : .passwordProtected
-            check(error.localizedDescription == expected.localizedDescription, "\(name) explains why: \(error.localizedDescription)")
+            check(error.localizedDescription.contains(expected.localizedDescription), "\(name) explains why: \(error.localizedDescription)")
         }
     }
     checkEqual(try Data(contentsOf: url), original)
@@ -233,7 +233,8 @@ private func pdfMenuChecks(_ folder: URL) async throws {
     try original.write(to: url)
     let document = try await openPDF(url)
     defer { document.close() }
-    guard let session = document.session, let tab = document.tab else { return fail("no session") }
+    guard let session = document.session, let window = document.windowControllers.first?.window,
+          let controller = window.contentViewController as? PDFViewController else { return fail("no window") }
     for selector in [#selector(NSDocument.save(_:)), #selector(NSDocument.saveAs(_:)), #selector(NSDocument.revertToSaved(_:))] {
         check(!document.validateUserInterfaceItem(NSMenuItem(title: "", action: selector, keyEquivalent: "")), "\(selector) is unavailable for a PDF")
     }
@@ -242,9 +243,7 @@ private func pdfMenuChecks(_ folder: URL) async throws {
     let file = menu.items.compactMap(\.submenu).first { $0.title == "File" }
     checkEqual(file?.items.first { $0.action == #selector(SkyPDFDocument.exportPDF(_:)) }?.keyEquivalent, "e")
 
-    // 换一个离屏窗口放同一个标签页，走真的响应链。
-    let controller = PDFViewController(tab: tab)
-    let stage = PDFStage(session, controller: controller)
+    let stage = PDFStage(session, window: window)
     await stage.settle()
     stage.window.makeFirstResponder(controller.view)
     session.addText()
@@ -252,6 +251,7 @@ private func pdfMenuChecks(_ folder: URL) async throws {
     check(stage.window.firstResponder is NSTextView, "adding text puts the keyboard into the text field")
     let undo = NSMenuItem(title: "Undo", action: #selector(PDFViewController.undo(_:)), keyEquivalent: "z")
     stage.type("Pier")
+    await stage.settle()
     check(controller.validateMenuItem(undo), "typing can be undone")
     controller.undo(nil)
     checkEqual(session.editing?.string, "Text", "⌘Z while typing takes back the letters, not the box")

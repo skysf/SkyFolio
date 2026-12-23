@@ -65,14 +65,22 @@ func pdfPixelChecks() async {
                 }
             }
         }
-        // 没有标注的地方，画布上的页面就是原来那一页：旋转和裁剪框都对。
-        let blank = CGRect(x: 40, y: 0, width: 300, height: 50)
-        for page in session.pageSizes.indices {
-            session.page = page
-            await stage.settle(500)
-            guard let screen = stage.picture(ofPage: page), let paper = original.page(at: page).flatMap({ Raster(page: $0, scale: screen.scale) }) else { continue }
-            let difference = screen.difference(from: paper, in: blank)
-            check(difference < 0.02, "page \(page + 1) looks like the original (\(difference) of the pixels differ)")
+        // 不加标注时，画布上的页面就是原来那一页：旋转和裁剪框都对。
+        let bare = try PDFEditSession(bytes: source, undoManager: nil)
+        let bareStage = PDFStage(bare, size: NSSize(width: 1100, height: 1000))
+        await bareStage.settle()
+        bare.canvas.actualSize()
+        for page in bare.pageSizes.indices {
+            bare.page = page
+            await bareStage.settle(500)
+            guard let screen = bareStage.picture(ofPage: page), let paper = original.page(at: page).flatMap({ Raster(page: $0, scale: screen.scale) }) else {
+                fail("page \(page + 1) could not be drawn")
+                continue
+            }
+            let whole = CGRect(origin: .zero, size: bare.pageSizes[page]).insetBy(dx: 2, dy: 2)
+            check(paper.ink(in: whole) > 0.004, "page \(page + 1) has something to compare")
+            let difference = screen.difference(from: paper, in: whole)
+            check(difference < 0.004, "page \(page + 1) looks like the original (\(difference) of the pixels differ)")
         }
     } catch { fail("unexpected error: \(error)") }
 }
@@ -145,6 +153,18 @@ struct Raster {
             if let last = merged.last, line.minY - last.maxY < 1.5 || last.height < 3 { merged[merged.count - 1] = last.union(line) }
             else { merged.append(line) }
         }
+    }
+
+    /// 深色像素的比例。
+    func ink(in area: CGRect) -> Double {
+        var dark = 0, total = 0
+        for y in Int(area.minY * scale)..<Int(area.maxY * scale) {
+            for x in Int(area.minX * scale)..<Int(area.maxX * scale) {
+                total += 1
+                if pixel(x, y).reduce(0, +) < 380 { dark += 1 }
+            }
+        }
+        return Double(dark) / Double(max(total, 1))
     }
 
     func difference(from other: Raster, in area: CGRect) -> Double {
