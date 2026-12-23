@@ -63,7 +63,7 @@ final class PDFDraftWriter: Sendable {
     private func write() -> (any Error)? {
         let (file, source, pending, change, failure) = state.withLock { ($0.file, $0.source, $0.pending, $0.change, $0.failure) }
         guard let pending else { return failure }
-        let result = Result { try store.save(pending, for: file, source: source ?? Data()) }
+        let result = Result { try store.save(pending, for: file, source: source) }
         return state.withLock { state in
             switch result {
             case .success:

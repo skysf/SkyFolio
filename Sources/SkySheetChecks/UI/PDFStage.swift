@@ -169,35 +169,46 @@ final class PDFStage {
         return NSPoint(x: area.minX + shown.x, y: area.maxY - shown.y)
     }
 
-    /// 辅助功能树里带这个标识的元素。
-    func element(_ identifier: String) -> (any NSAccessibilityProtocol)? {
+    /// SwiftUI 的辅助功能节点不声明 NSAccessibilityProtocol，只是有同名的方法，所以按名字取。
+    private func accessibility(_ item: Any, _ name: String) -> Any? {
+        guard let object = item as? NSObject, object.responds(to: Selector((name))) else { return nil }
+        return object.value(forKey: name)
+    }
+
+    private func identifier(_ item: Any) -> String? { accessibility(item, "accessibilityIdentifier") as? String }
+
+    /// 辅助功能树里带这个标识的元素占的地方（屏幕坐标）。
+    private func place(of wanted: String) -> NSRect? {
+        // 没有辅助功能客户端时，SwiftUI 不建这棵树。告诉它有人在看。
+        NSApp.accessibilitySetValue(NSNumber(value: true), forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
         var queue: [Any] = window.contentView.map { [$0] } ?? []
         while !queue.isEmpty {
-            guard let next = queue.removeFirst() as? any NSAccessibilityProtocol else { continue }
-            if next.accessibilityIdentifier() == identifier { return next }
-            queue += next.accessibilityChildren() ?? []
+            let next = queue.removeFirst()
+            if identifier(next) == wanted { return (accessibility(next, "accessibilityFrame") as? NSValue)?.rectValue }
+            queue += accessibility(next, "accessibilityChildren") as? [Any] ?? []
         }
         return nil
     }
 
-    /// VoiceOver 在这个元素正中摸到的是不是它自己（或它里面的东西）。
-    func isReachable(_ identifier: String) -> Bool {
-        guard let wanted = element(identifier) else { return false }
-        let frame = wanted.accessibilityFrame()
-        var found = window.accessibilityHitTest(NSPoint(x: frame.midX, y: frame.midY)) as? any NSAccessibilityProtocol
-        while let current = found {
-            if current.accessibilityIdentifier() == identifier { return true }
-            found = current.accessibilityParent() as? any NSAccessibilityProtocol
+    /// 在这个元素正中摸到的是不是它自己（或它里面的东西）。问的是装 SwiftUI 的那个视图：从窗口问起，
+    /// AppKit 遇到滚动视图就停在它那里，任何 SwiftUI 的滚动列表都这样，看不出有没有被别的东西挡住。
+    func isReachable(_ wanted: String) -> Bool {
+        guard let frame = place(of: wanted) else { return false }
+        var found: Any? = window.contentView?.accessibilityHitTest(NSPoint(x: frame.midX, y: frame.midY))
+        for _ in 0..<20 {
+            guard let current = found else { return false }
+            if identifier(current) == wanted { return true }
+            found = accessibility(current, "accessibilityParent")
         }
         return false
     }
 
     /// 在元素正中点一下。
     func click(on identifier: String) async {
-        guard let frame = element(identifier)?.accessibilityFrame() else { return }
-        let place = window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
-        send(.leftMouseDown, place)
-        send(.leftMouseUp, place)
+        guard let frame = place(of: identifier) else { return }
+        let point = window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
+        send(.leftMouseDown, point)
+        send(.leftMouseUp, point)
         await settle()
     }
 
@@ -242,7 +253,8 @@ final class PDFStage {
         for step in 1...8 {
             let share = CGFloat(step) / 8
             send(.leftMouseDragged, NSPoint(x: place.x + distance.width * zoom * share, y: place.y - distance.height * zoom * share))
-            await Task.yield()
+            // 每挪一下都让界面跟上一次：真人拖动也是一帧一帧的。
+            try? await Task.sleep(for: .milliseconds(10))
         }
         send(.leftMouseUp, NSPoint(x: place.x + distance.width * zoom, y: place.y - distance.height * zoom))
         await settle()

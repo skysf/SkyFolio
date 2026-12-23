@@ -74,8 +74,8 @@ private struct PDFEditorContent: View {
             }
             HStack(spacing: 0) {
                 if showsSidebar, !barAtBottom {
-                    // 压在画布上面：页面排得比画布宽时，画布的内容会伸到侧边栏底下。手指点得中，可 VoiceOver 和 XCTest
-                    // 按上下顺序找，会先碰到画布那一层（iPad 上报「点不到」，2026-12-24 CI）。
+                    // 压在画布上面。iPad 上 XCTest 报这里的缩略图「点不到」，手指点却有反应（2026-12-24 CI）；
+                    // 推测是辅助功能按上下顺序找，先碰到了后画的画布。Mac 上复现不出来。
                     PDFThumbnails(session: session, canvas: canvas).frame(width: 132).zIndex(1)
                     FolioTheme.rule.color.frame(width: 0.5).zIndex(1)
                 }
