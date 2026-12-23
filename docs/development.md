@@ -37,6 +37,8 @@
   MCP、共用 OPC/XML 影响的工作簿读写。Mac 离屏预览和实际 MCP 分派用 `nice -n 10 scripts/check-ui.sh reader`。
 - PDF：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --pdf`，覆盖导出（旋转、裁剪框、图片方向、链接、表单、目录、只导出部分页、数字签名）、
   文字排版、草稿、给 AI 的文字；`--readers` 也带上它。样例 `HarborGuide.pdf` 由代码生成，怎么重新生成见 `Fixtures/Documents/SOURCE.md`。
+- PDF 编辑器：`nice -n 10 scripts/check-ui.sh pdf`，含点选、拖动、打字，以及屏幕和导出的像素对照。鼠标事件直接交给从不上屏的
+  窗口里的视图，不碰系统鼠标。加 `SKYSHEET_PDF_PICTURES=文件夹`，会把宽、中、窄三种窗口的几种样子存成 PNG 给人看。
 - 移动端：iPhone 和 iPad 共用 `Mobile/SkyFolio.xcodeproj` 里的应用目标，CI 用 `scripts/check-ios.sh` 构建并跑模拟器。
   CI 的机器还没有 iOS 27（2026-12-19），送审包却是用 iOS 27 的 SDK 编的：传商店构建之前，在本机用 iOS 27 的模拟器跑一遍这个脚本。
   三端图标取同一张母图（作者选的朱红文档袋），配色在 `SkyFolioTheme`。
@@ -48,7 +50,7 @@
 - 拍整个工作区窗口（给 App Store、官网做截图）：
   `.build/arm64-apple-macosx/debug/SkySheet --snapshot-workspace 项目文件夹 --snapshot-output 图.png [参数]`。
   把文件夹登记成项目，拍出左边项目栏、上面多标签、表格、Markdown、Word 和分屏；和上面一样不上屏幕、不抢焦点、只写新文件。
-  - `--open "a.xlsx,b.md,c.docx"`：按顺序打开成标签，写文件夹里的名字或绝对路径。不给就停在主页（列出项目里的文件）。
+  - `--open "a.xlsx,b.md,c.docx,d.pdf"`：按顺序打开成标签，写文件夹里的名字或绝对路径。不给就停在主页（列出项目里的文件）。
   - `--active b.md`：前台标签，默认最后打开的那个；写 `Home` 是主页。
   - `--split "a.xlsx|b.md"`：两个文件分屏，左边是前台标签，没在 `--open` 里的自动打开。
     `--split-position 0.5` 把分隔条放到这个比例（0 到 1），相当于拖了分隔条；不给就是 App 自己排的样子（新建分屏两边各一半，PR #51）。

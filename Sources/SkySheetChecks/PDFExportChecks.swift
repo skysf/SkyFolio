@@ -301,11 +301,88 @@ func pdfExportChecks() {
         checkEqual(try PDFSource.open(PDFExporter.export(source, markups: [], pages: [0])).outlineRoot?.numberOfChildren, 1, "empty headings go away")
     }
 
+    group("pdf: a kept section is found anywhere below a dropped chapter") {
+        // 第一章 → 第 1 页；它的第一个子项只是分组，下面才有留下来的；另有一个子项指向第 3 页。
+        var pdf = RawPDF()
+        let pages = pdf.reservePages(3)
+        for page in pages { pdf.page(page, "/MediaBox [0 0 200 200]", content: "") }
+        let root = pdf.add(), chapter = pdf.add(), section = pdf.add(), steps = pdf.add(), care = pdf.add(), web = pdf.add(), site = pdf.add()
+        pdf.set(root, "<< /Type /Outlines /First \(chapter) 0 R /Last \(web) 0 R /Count 6 >>")
+        pdf.set(chapter, "<< /Title (Chapter) /Parent \(root) 0 R /Next \(web) 0 R /First \(section) 0 R /Last \(care) 0 R /Count 3 /Dest [\(pages[0]) 0 R /Fit] >>")
+        pdf.set(section, "<< /Title (Section) /Parent \(chapter) 0 R /Next \(care) 0 R /First \(steps) 0 R /Last \(steps) 0 R /Count 1 >>")
+        pdf.set(steps, "<< /Title (Steps) /Parent \(section) 0 R /Dest [\(pages[1]) 0 R /XYZ 10 150 0] >>")
+        pdf.set(care, "<< /Title (Care) /Parent \(chapter) 0 R /Prev \(section) 0 R /Dest [\(pages[2]) 0 R /Fit] >>")
+        pdf.set(web, "<< /Title (Links) /Parent \(root) 0 R /Prev \(chapter) 0 R /First \(site) 0 R /Last \(site) 0 R /Count 1 /Dest [\(pages[0]) 0 R /Fit] >>")
+        pdf.set(site, "<< /Title (Site) /Parent \(web) 0 R /A << /S /URI /URI (https://example.com) >> >>")
+        let source = pdf.finish(catalog: "/Outlines \(root) 0 R")
+        for marks in [[], [textMarkup(1, "Ink", x: 5, y: 5, width: 90)]] {
+            func result(_ pages: [Int]) throws -> [String] { outline(try PDFSource.open(PDFExporter.export(source, markups: marks, pages: pages))) }
+            checkEqual(try result([1, 2]), ["Chapter>0", " Section>-", "  Steps>0", " Care>1", "Links>-", " Site>-"], "two pages kept")
+            checkEqual(try result([2]), ["Chapter>0", " Care>0", "Links>-", " Site>-"], "the empty group goes, its sibling stays")
+            checkEqual(try result([0]), ["Chapter>0", "Links>0", " Site>-"], "only the chapter's own page")
+        }
+    }
+
+    group("pdf: broken outlines and boxes neither crash nor stop an export") {
+        func nested(_ levels: Int, looping: Bool) -> Data {
+            var pdf = RawPDF()
+            let pages = pdf.reservePages(2)
+            for page in pages { pdf.page(page, "/MediaBox [0 0 200 200]", content: "") }
+            let root = pdf.add(), items = (0..<levels).map { _ in pdf.add() }
+            pdf.set(root, "<< /Type /Outlines /First \(items[0]) 0 R /Last \(items[0]) 0 R /Count 1 >>")
+            for (index, item) in items.enumerated() {
+                let child = index + 1 < levels ? items[index + 1] : looping ? items[0] : nil
+                pdf.set(item, "<< /Title (Level \(index)) /Parent \(index == 0 ? root : items[index - 1]) 0 R /Dest [\(pages[1]) 0 R /Fit] "
+                    + (child.map { "/First \($0) 0 R /Last \($0) 0 R /Count 1" } ?? "") + " >>")
+            }
+            return pdf.finish(catalog: "/Outlines \(root) 0 R")
+        }
+        for (name, source) in [("20,000 levels", nested(20_000, looping: false)), ("a loop", nested(3, looping: true))] {
+            for pages in [[0, 1], [1]] {
+                let exported = try PDFSource.open(PDFExporter.export(source, markups: [textMarkup(1, "Ink", x: 5, y: 5, width: 90)], pages: pages))
+                checkEqual(exported.outlineRoot?.child(at: 0)?.label, "Level 0", "\(name), pages \(pages)")
+            }
+        }
+
+        var pdf = RawPDF()
+        let page = pdf.reservePages(1), huge = "1" + String(repeating: "0", count: 30)
+        let look = pdf.stream(Data("1 g 0 0 10 10 re f".utf8), "/Type /XObject /Subtype /Form /BBox [0 0 10 10]")
+        let boxes = ["-\(huge) -\(huge) \(huge) \(huge)", "0 0 \(huge) 50", "10 10 10 10", "50 90 10 20"].enumerated().map { index, box in
+            pdf.add("<< /Type /Annot /Subtype /\(index % 2 == 0 ? "Widget /FT /Tx /T (f\(index)) /DA (/F1 9 Tf 0 g)" : "Stamp") /F 4 /Rect [\(box)] /AP << /N \(look) 0 R >> >>")
+        }
+        pdf.page(page[0], "/MediaBox [0 0 200 200]", content: "", annotations: boxes)
+        let exported = try PDFSource.open(PDFExporter.export(pdf.finish(), markups: [textMarkup(0, "Ink", x: 5, y: 120, width: 90)]))
+        checkEqual(exported.pageCount, 1, "boxes far beyond the page")
+    }
+
+    group("pdf: a cancelled export stops, whatever there is to do") {
+        let source = try Data(contentsOf: fixtureURL("Documents/HarborGuide.pdf")), mark = textMarkup(0, "Ink")
+        let jobs: [(String, @Sendable () throws -> Void)] = [
+            ("nothing to change", { _ = try PDFExporter.export(source, markups: []) }), ("pages only", { _ = try PDFExporter.export(source, markups: [], pages: [1]) }),
+            ("markup", { _ = try PDFExporter.export(source, markups: [mark]) }), ("losses", { _ = try PDFExporter.losses(exporting: source, markups: [mark]) })
+        ]
+        for (name, job) in jobs {
+            let done = DispatchSemaphore(value: 0), stopped = Flag()
+            Task.detached {
+                withUnsafeCurrentTask { $0?.cancel() }
+                do { try job() } catch { stopped.value = error is CancellationError }
+                done.signal()
+            }
+            check(done.wait(timeout: .now() + 20) == .success && stopped.value, name)
+        }
+    }
+
     group("pdf: nothing to change hands back the original bytes; bad input says why") {
         let source = try Data(contentsOf: fixtureURL("Documents/HarborGuide.pdf"))
         checkEqual(try PDFExporter.export(source, markups: []), source, "no markup")
-        checkEqual(try PDFExporter.export(source, markups: [textMarkup(0, "  \n"), textMarkup(99, "Nowhere")], pages: [0, 1, 2, 3]), source,
-                   "blank text and pages that don't exist draw nothing")
+        checkEqual(try PDFExporter.export(source, markups: [textMarkup(0, "  \n")], pages: [0, 1, 2, 3]), source, "blank text draws nothing")
+        // 原 PDF 被换成页数更少的一份：画不上去，但不能不说。
+        checkEqual(try PDFExporter.export(source, markups: [textMarkup(99, "Nowhere")]), source, "markup on a page that is gone cannot be drawn")
+        checkEqual(try PDFExporter.losses(exporting: source, markups: [textMarkup(99, "Nowhere")]), [.missingPages], "and the user is told")
+        checkEqual(try PDFExporter.losses(exporting: source, markups: [textMarkup(0, "Here"), textMarkup(4, "Nowhere")], pages: [0]), [.missingPages])
+        checkEqual(try PDFExporter.losses(exporting: source, markups: [textMarkup(0, "Here"), textMarkup(3, "Not chosen")], pages: [0]), [],
+                   "pages the user left out are not missing")
+        checkEqual(try PDFExporter.losses(exporting: source, markups: [textMarkup(99, " ")]), [], "blank text is not markup")
         checkThrows(PDFExportError.noPages) { try PDFExporter.export(source, markups: [], pages: []) }
         checkThrows(PDFExportError.noPages) { try PDFExporter.export(source, markups: [], pages: [9]) }
         checkThrows(PDFExportError.renderFailed(page: 2)) {
@@ -396,6 +473,9 @@ private func links(_ document: PDFDocument) -> [String] {
         }
     }
 }
+
+/// 只在后台写一次，等信号量以后才读。
+private final class Flag: @unchecked Sendable { var value = false }
 
 private func lockedPDF(user: String?, owner: String) -> Data {
     let output = NSMutableData()
