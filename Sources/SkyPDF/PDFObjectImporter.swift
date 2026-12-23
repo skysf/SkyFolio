@@ -52,6 +52,7 @@ struct PDFObjectImporter {
                 update.set(new, value: bytes)
             }
         }
-        return result
+        // 用户取消了的话，后面那些是当成空对象搬的。
+        return source.isSpent ? nil : result
     }
 }

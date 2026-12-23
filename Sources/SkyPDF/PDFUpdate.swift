@@ -34,8 +34,9 @@ package struct PDFUpdate {
     }
 
     /// 原文件加上追加的一段。xref 用原文件最后一段的写法；写完逐个核对新的 xref 指得准。
-    package func written() -> Data? {
-        guard !objects.isEmpty else { return nil }
+    package func written() throws -> Data? {
+        // 原文件没读完就停了的话，要改的那几样可能不全。
+        guard !objects.isEmpty, !reader.isSpent else { return nil }
         var output = reader.data, offsets: [(reference: PDFSyntax.Reference, offset: Int)] = []
         let added = objects.values.reduce(0) { size, body in
             switch body { case .value(let value): size + value.count; case .stream(_, let bytes): size + bytes.count }
@@ -43,6 +44,7 @@ package struct PDFUpdate {
         output.reserveCapacity(output.count + added + objects.count * 160 + 4_096)
         if output.last != 10 { output.append(10) }
         for (reference, body) in objects.sorted(by: { $0.key.number < $1.key.number }) {
+            try Task.checkCancellation()
             offsets.append((reference, output.count))
             output += Data("\(reference.number) \(reference.generation) obj\n".utf8)
             switch body {
@@ -62,7 +64,10 @@ package struct PDFUpdate {
             output += Data("xref\n".utf8)
             for run in Self.runs(offsets) {
                 output += Data("\(run[0].reference.number) \(run.count)\n".utf8)
-                for entry in run { output += Data(String(format: "%010d %05d n \n", entry.offset, entry.reference.generation).utf8) }
+                for entry in run {
+                    guard let line = Self.line(offset: entry.offset, generation: entry.reference.generation) else { return nil }
+                    output += line
+                }
             }
             output += Data("trailer\n".utf8) + trailer.bytes + Data("\n".utf8)
         case .stream:
@@ -90,6 +95,13 @@ package struct PDFUpdate {
             guard scanner.integer() == entry.reference.number, scanner.integer() == entry.reference.generation, scanner.take("obj") else { return nil }
         }
         return output
+    }
+
+    /// 普通 xref 表里的一条，正好 20 个字节。位置只有十位数的地方，写不下就返回 nil。
+    package static func line(offset: Int, generation: Int) -> Data? {
+        guard (0...9_999_999_999).contains(offset), (0...99_999).contains(generation) else { return nil }
+        // %d 只看低 32 位，2 GB 以后会写成负数。
+        return Data(String(format: "%010lld %05lld n \n", Int64(offset), Int64(generation)).utf8)
     }
 
     /// 号码连着的写成一段。

@@ -142,7 +142,7 @@ struct PDFExportJob {
                 }
             }
             guard !update.isEmpty else { return result }
-            guard let data = update.written(), let reopened = try? PDFSource.open(data), try expected.matches(reopened) else { return nil }
+            guard let data = try update.written(), let reopened = try? PDFSource.open(data), try expected.matches(reopened) else { return nil }
             guard includesForm else { return data }
             let fields = PDFFormTree(reopened).fields
             return fieldNames.allSatisfy { fields[$0].map(PDFExportCheck.plain) == self.form.fields[$0].map(PDFExportCheck.plain) } ? data : nil

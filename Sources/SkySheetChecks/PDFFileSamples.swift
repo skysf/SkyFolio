@@ -9,12 +9,14 @@ extension RawPDF {
         case stream
         /// xref 流加对象流，不是数据流的对象都压在里面。Word、Acrobat 现在多半这么写。
         case packed
-        /// 混着写：表里列得出来的写在表里，压起来的那些在 XRefStm 指的 xref 流里。
+        /// 混着写：压起来的对象在表里写成空着，真正的位置在 XRefStm 指的 xref 流里。
         case hybrid
         /// 更新过三次，每次都在末尾追加一段，改掉前一次写的。
         case updated
-        /// 为网上看优化过的：最后的 startxref 指到文件开头那一段，再用 Prev 指到后面。
-        case linearized
+        /// 有两个对象删掉过，号码又拿来重新用：现在的是第 1 代，写成「12 1 obj」。
+        case reused
+        /// 最后的 startxref 指到文件开头那一段，再用 Prev 指到后面。为网上看优化过的文件就是这样排的，真的那种由系统写（见 PDFFileChecks）。
+        case forward
     }
 
     mutating func write(_ layout: Layout, catalog: String = "", info: String = "") -> Data {
@@ -40,7 +42,7 @@ extension RawPDF {
         case .hybrid:
             // 页面压起来，老软件读到的是「没有这个对象」。
             let hidden = plain.filter { !Self.isStream($0.body) && $0.body.range(of: Data("/Type /Page ".utf8)) != nil }, names = Set(hidden.map(\.number))
-            let places = plain.filter { !names.contains($0.number) }.map { (number: $0.number, place: file.object($0.number, $0.body)) }
+            let places = plain.map { (number: $0.number, place: names.contains($0.number) ? .free(65_535) : file.object($0.number, $0.body)) }
             let packed = file.pack(hidden, number: objects.count + 1), extra = file.output.count
             file.stream(packed, number: objects.count + 2, "", ends: false)
             file.table(places, size: objects.count + 3, trailer + " /XRefStm \(extra)")
@@ -54,7 +56,22 @@ extension RawPDF {
                 let place = (number: page.number, place: file.object(page.number, body))
                 previous = file.table([place], size: objects.count + 1, trailer + " /Prev \(previous)")
             }
-        case .linearized:
+        case .reused:
+            // 第一版里这两个号是别的东西；第二版删掉；第三版拿来写第一页和它的内容。
+            let taken = reusedNumbers
+            let bodies = plain.map { object in
+                (number: object.number, body: Data(String(decoding: object.body, as: UTF8.self).replacing(/(\d+) 0 R/) { taken.contains(Int($0.1) ?? 0) ? "\($0.1) 1 R" : String($0.0) }.utf8))
+            }
+            let places = bodies.map { object in
+                (number: object.number, place: file.object(object.number, taken.contains(object.number) ? Data("(an older one)".utf8) : Self.isStream(object.body) ? plain[object.number - 1].body : object.body))
+            }
+            var previous = file.table(places, size: objects.count + 1, trailer)
+            previous = file.table(taken.map { ($0, .free(1)) }, size: objects.count + 1, trailer + " /Prev \(previous)")
+            let new = taken.map { number in
+                (number: number, place: file.object(number, Self.isStream(plain[number - 1].body) ? plain[number - 1].body : bodies[number - 1].body, generation: 1))
+            }
+            file.table(new, size: objects.count + 1, trailer + " /Prev \(previous)")
+        case .forward:
             // 前一段的 xref 里要写后面对象的位置，先按同样长度占好位子，排完再填。
             let first = Array(plain.prefix(5)), later = Array(plain.dropFirst(5)), head = file.output.count
             var trial = file
@@ -70,16 +87,27 @@ extension RawPDF {
         return file.output
     }
 
+    /// `.reused` 里换过一代的两个号：第一页，和它的内容。
+    var reusedNumbers: [Int] {
+        guard let page = objects.firstIndex(where: { $0.range(of: Data("/Type /Page ".utf8)) != nil }),
+              let contents = String(decoding: objects[page], as: UTF8.self).firstMatch(of: /\/Contents (\d+) 0 R/).flatMap({ Int($0.1) }) else { return [] }
+        return [page + 1, contents]
+    }
+
     private static func isStream(_ body: Data) -> Bool { body.range(of: Data("\nstream\n".utf8)) != nil }
 
-    enum Place { case offset(Int), packed(Int, Int) }
+    enum Place {
+        case offset(Int, generation: Int = 0), packed(Int, Int)
+        /// 空着；再拿来用时该是第几代。
+        case free(Int)
+    }
 
     struct FileWriter {
         private(set) var output = Data("%PDF-1.6\n%".utf8) + Data([0xE2, 0xE3, 0xCF, 0xD3, 0x0A])
 
-        mutating func object(_ number: Int, _ body: Data) -> Place {
-            defer { output += Data("\(number) 0 obj\n".utf8) + body + Data("\nendobj\n".utf8) }
-            return .offset(output.count)
+        mutating func object(_ number: Int, _ body: Data, generation: Int = 0) -> Place {
+            defer { output += Data("\(number) \(generation) obj\n".utf8) + body + Data("\nendobj\n".utf8) }
+            return .offset(output.count, generation: generation)
         }
 
         mutating func pack(_ objects: [(number: Int, body: Data)], number: Int) -> [(number: Int, place: Place)] {
@@ -95,14 +123,22 @@ extension RawPDF {
             return [(number, own)] + objects.enumerated().map { ($0.element.number, .packed(number, $0.offset)) }
         }
 
+        mutating func append(_ text: String) { output += Data(text.utf8) }
+
+        /// 文件的结尾：最后一段 xref 在哪。
+        mutating func end(at start: Int) { append("startxref\n\(start)\n%%EOF\n") }
+
         /// 返回这一段从哪开始。start 是 startxref 要写的数，不给就是这一段自己。
         @discardableResult
         mutating func table(_ places: [(number: Int, place: Place)], size: Int, _ trailer: String, start: Int? = nil) -> Int {
             let own = output.count
             var text = "xref\n0 1\n0000000000 65535 f \n"
             for place in places {
-                guard case .offset(let offset) = place.place else { continue }
-                text += "\(place.number) 1\n" + String(format: "%010d 00000 n \n", offset)
+                switch place.place {
+                case .offset(let offset, let generation): text += "\(place.number) 1\n" + String(format: "%010d %05d n \n", offset, generation)
+                case .free(let generation): text += "\(place.number) 1\n" + String(format: "0000000000 %05d f \n", generation)
+                case .packed: continue
+                }
             }
             output += Data((text + "trailer\n<< /Size \(size) \(trailer) >>\nstartxref\n\(start ?? own)\n%%EOF\n").utf8)
             return own
@@ -113,7 +149,8 @@ extension RawPDF {
             let own = output.count
             var rows: [(number: Int, bytes: [UInt8])] = places.map { place in
                 switch place.place {
-                case .offset(let offset): (place.number, [1, UInt8(offset >> 16 & 255), UInt8(offset >> 8 & 255), UInt8(offset & 255), 0])
+                case .free: (place.number, [0, 0, 0, 0, 0])
+                case .offset(let offset, _): (place.number, [1, UInt8(offset >> 16 & 255), UInt8(offset >> 8 & 255), UInt8(offset & 255), 0])
                 case .packed(let stream, let index): (place.number, [2, UInt8(stream >> 16 & 255), UInt8(stream >> 8 & 255), UInt8(stream & 255), UInt8(index)])
                 }
             }

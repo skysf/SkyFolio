@@ -94,7 +94,11 @@ package enum PDFSyntax {
         Data(("<FEFF" + text.utf16.map { String(format: "%04X", $0) }.joined() + ">").utf8)
     }
 
-    package static func list(_ items: [Data]) -> Data { items.reduce(Data("[".utf8)) { $0 + Data(" ".utf8) + $1 } + Data(" ]".utf8) }
+    package static func list(_ items: [Data]) -> Data {
+        var output = Data("[".utf8)
+        for item in items { output += Data(" ".utf8) + item }
+        return output + Data(" ]".utf8)
+    }
 
     /// 一段值里提到的全部引用。读不通返回 nil。
     package static func references(in value: Data) -> [Reference]? {
@@ -124,11 +128,16 @@ package enum PDFSyntax {
     package struct Scanner {
         let data: Data
         package var position: Int
+        private var steps = 0
+        private let budget: PDFReadBudget?
 
         /// data 要从 0 开始编号；切出来的一段会先复制成新的。
-        package init(_ data: Data, at position: Int = 0) {
+        package init(_ data: Data, at position: Int = 0) { self.init(data, at: position, budget: nil) }
+
+        init(_ data: Data, at position: Int, budget: PDFReadBudget?) {
             self.data = data.startIndex == 0 ? data : Data(data)
             self.position = position
+            self.budget = budget
         }
 
         private var byte: UInt8? { position >= 0 && position < data.count ? data[position] : nil }
@@ -142,8 +151,10 @@ package enum PDFSyntax {
         }
         private static func isDigit(_ byte: UInt8) -> Bool { (0x30...0x39).contains(byte) }
 
-        /// 空白和注释。
+        /// 空白和注释。正常只有一两个字节；一大片的要记账，正常文件里没有，所以往重里算：几十万个对象可以都指着同一片空白。
         package mutating func skipSpace() {
+            let begin = position
+            defer { if position - begin > 64 { _ = budget?.spend((position - begin) * 64) } }
             while let byte {
                 if Self.isSpace(byte) { position += 1 } else if byte == UInt8(ascii: "%") {
                     while let byte = self.byte, byte != 10, byte != 13 { position += 1 }
@@ -182,38 +193,60 @@ package enum PDFSyntax {
             return digits > 0 ? value : nil
         }
 
-        /// 读过一个值，原样给出它的字节。depth 挡住套了几万层的坏东西。
-        package mutating func value(depth: Int = 0) -> Data? {
+        /// 每隔几千步看一眼用户有没有取消：一个值可以有几十 MB。
+        private mutating func isCancelled() -> Bool {
+            steps &+= 1
+            return steps & 4_095 == 0 && Task.isCancelled
+        }
+
+        /// 读过一个值，原样给出它的字节。
+        package mutating func value() -> Data? {
             skipSpace()
             let begin = position
-            guard depth < 64, let first = byte else { return nil }
+            return skip(depth: 0) ? Data(data[begin..<position]) : nil
+        }
+
+        /// 走过一个值，不抄它的字节：一层一层都抄的话，套得深的大字典要抄几十遍。depth 挡住套了几万层的坏东西。
+        private mutating func skip(depth: Int) -> Bool {
+            skipSpace()
+            guard depth < 64, let first = byte, !isCancelled() else { return false }
             switch first {
             case UInt8(ascii: "["):
                 position += 1
-                while !take("]") { guard skipValue(depth: depth + 1) else { return nil } }
+                while !take("]") { guard skip(depth: depth + 1) else { return false } }
+                return true
             case UInt8(ascii: "<"):
-                guard position + 1 < data.count else { return nil }
-                if data[position + 1] == first { guard dictionary(depth: depth + 1) != nil else { return nil } } else { guard string() != nil else { return nil } }
-            case UInt8(ascii: "("): guard string() != nil else { return nil }
-            case UInt8(ascii: "/"): guard name() != nil else { return nil }
-            case let byte where Self.isDelimiter(byte): return nil
-            default: _ = numberOrWord()
+                guard position + 1 < data.count else { return false }
+                return data[position + 1] == first ? entries(depth: depth + 1) { _, _ in } : string() != nil
+            case UInt8(ascii: "("): return string() != nil
+            case UInt8(ascii: "/"): return name() != nil
+            case let byte where Self.isDelimiter(byte): return false
+            default:
+                _ = numberOrWord()
+                return true
             }
-            return Data(data[begin..<position])
         }
 
-        private mutating func skipValue(depth: Int) -> Bool { value(depth: depth) != nil }
-
-        package mutating func dictionary(depth: Int = 0) -> Dictionary? {
-            guard take("<<") else { return nil }
-            var dictionary = Dictionary(), seen: Set<String> = []
-            while !take(">>") {
-                skipSpace()
-                // 同一个键写了两遍，以哪个为准各家不一样：当作读不懂。
-                guard let key = name(), seen.insert(key.text).inserted, let value = value(depth: depth + 1) else { return nil }
-                dictionary.entries.append((key.text, key.raw, value))
-            }
+        package mutating func dictionary() -> Dictionary? {
+            var dictionary = Dictionary()
+            let data = data
+            guard entries(depth: 0, { key, range in dictionary.entries.append((key.text, key.raw, Data(data[range]))) }) else { return nil }
             return dictionary
+        }
+
+        /// 一个字典里的每一项：键，和值占哪一段。
+        private mutating func entries(depth: Int, _ found: ((text: String, raw: Data), Range<Int>) -> Void) -> Bool {
+            guard take("<<") else { return false }
+            var seen: Set<String> = []
+            while !take(">>") {
+                // 同一个键写了两遍，以哪个为准各家不一样：当作读不懂。
+                guard let key = name(), seen.insert(key.text).inserted else { return false }
+                skipSpace()
+                let begin = position
+                guard skip(depth: depth + 1) else { return false }
+                found(key, begin..<position)
+            }
+            return true
         }
 
         private mutating func word() { while let byte, !Self.isSpace(byte), !Self.isDelimiter(byte) { position += 1 } }
@@ -236,7 +269,7 @@ package enum PDFSyntax {
         mutating func nextToken() -> (Range<Int>, Reference?)? {
             skipSpace()
             let begin = position
-            guard let first = byte else { return nil }
+            guard let first = byte, !isCancelled() else { return nil }
             var reference: Reference?
             switch first {
             case UInt8(ascii: "("): guard string() != nil else { return nil }
@@ -280,6 +313,7 @@ package enum PDFSyntax {
             if first == UInt8(ascii: "<") {
                 var digits: [UInt8] = []
                 while let byte, byte != UInt8(ascii: ">") {
+                    guard !isCancelled() else { return nil }
                     position += 1
                     if Self.isSpace(byte) { continue }
                     guard let digit = Self.digit(byte) else { return nil }
@@ -293,6 +327,7 @@ package enum PDFSyntax {
             guard first == UInt8(ascii: "(") else { return nil }
             var nesting = 1
             while let byte {
+                guard !isCancelled() else { return nil }
                 position += 1
                 switch byte {
                 case UInt8(ascii: "("): nesting += 1

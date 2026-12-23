@@ -19,8 +19,6 @@ struct PDFPageAppender {
     func run() throws -> Data? {
         guard let reader = PDFObjectReader(source), let raw = reader.pages(), raw.count == pages.count else { return nil }
         let numbers = markups.keys.sorted()
-        // 同一个页面对象出现两次的话，改一页另一页跟着变。
-        guard Set(raw.map(\.reference)).count == raw.count else { return nil }
 
         // 每页一层画在页面内容上；被原来的注释挡住的标注，另外各画一层，放到最上面。
         var layers: [PDFOverlay.Layer] = [], plans: [(number: Int, closing: String, covering: PDFCoveringAnnotations, raised: [PDFMarkup])] = []
@@ -74,7 +72,7 @@ struct PDFPageAppender {
         let marked = Dictionary(uniqueKeysWithValues: plans.map { plan in
             (plan.number, PDFAppendCheck.Marked(markups: markups[plan.number] ?? [], raised: Set(plan.raised.map(\.id)), covering: plan.covering))
         })
-        guard let result = update.written(), try PDFAppendCheck.accepts(result, source: source, original: document, pages: pages, marked: marked) else { return nil }
+        guard let result = try update.written(), try PDFAppendCheck.accepts(result, source: source, original: document, pages: pages, marked: marked) else { return nil }
         return result
     }
 
@@ -150,7 +148,7 @@ struct PDFPageAppender {
             PDFCoveringAnnotations.clearBackground(of: field)
             blank.addAnnotation(field)
         }
-        guard let drawn = paper.dataRepresentation().flatMap(PDFObjectReader.init), let sheet = drawn.pages()?.first,
+        guard let drawn = paper.dataRepresentation().flatMap({ PDFObjectReader($0, trusted: true) }), let sheet = drawn.pages()?.first,
               let looks = PDFSyntax.items(drawn.resolved(sheet.value("Annots"))),
               looks.count == fields.count else { return false }
         var importer = PDFObjectImporter(drawn, pages: [sheet]), changed: Set<PDFSyntax.Reference> = []
