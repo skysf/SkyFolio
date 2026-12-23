@@ -325,6 +325,15 @@ func pdfExportChecks() {
         checkThrows(PDFExportError.renderFailed(page: 2)) {
             try PDFExporter.export(source, markups: [PDFMarkup(page: 1, frame: CGRect(x: 0, y: 0, width: 9, height: 9), content: .image(Data("no".utf8)))])
         }
+        // 主人不许改的加密文件（银行账单常见）：打得开，导不出来要说清楚是文件不许，不能说成「和原文件对不上」。
+        let permissions: [PDFDocumentWriteOption: Any] = [
+            .ownerPasswordOption: "quay", .accessPermissionsOption: PDFAccessPermissions.allowsLowQualityPrinting.rawValue
+        ]
+        let unchangeable = PDFDocument(data: source)?.dataRepresentation(options: permissions) ?? Data()
+        checkEqual(PDFDocument(data: unchangeable)?.isLocked, false, "the protected sample opens without a password")
+        checkThrows(PDFExportError.restricted) { try PDFExporter.export(unchangeable, markups: [textMarkup(0, "Note")]) }
+        checkThrows(PDFExportError.restricted) { try PDFExporter.losses(exporting: unchangeable, markups: [textMarkup(0, "Note")]) }
+        checkThrows(PDFExportError.restricted) { try PDFExporter.export(unchangeable, markups: [], pages: [0]) }
         // 只导出后面几页时，说的也是原来的页码。
         checkThrows(PDFExportError.renderFailed(page: 3)) {
             try PDFExporter.export(source, markups: [PDFMarkup(page: 2, frame: CGRect(x: 0, y: 0, width: 9, height: 9), content: .image(Data("no".utf8)))], pages: [1, 2])

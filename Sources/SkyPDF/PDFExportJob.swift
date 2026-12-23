@@ -100,6 +100,8 @@ struct PDFExportJob {
 
     /// 让 PDFKit 重写整份文件：加标注的页重画内容，再把注释、链接、目录搬过去，最后在它写的文件后面补几处它写不对的。
     private func rewrite() throws -> Outcome {
+        // 不许「拆分合并」的文件，PDFKit 不让换页也不让去掉页，写出来还是原样。要说清楚是文件不许，不能说成对不上。
+        guard document.allowsDocumentAssembly else { throw PDFExportError.restricted }
         guard hasReadableInfo else { throw PDFExportError.writeFailed }
         var losses = PDFExportLosses.find(in: document)
         if try PDFSharedContent.isCutOff(in: map) { losses.insert(.leftOutContent) }

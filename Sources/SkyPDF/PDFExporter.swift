@@ -23,6 +23,8 @@ public enum PDFExportLoss: String, CaseIterable, Sendable {
 
 public enum PDFExportError: Error, LocalizedError, Equatable {
     case noPages, renderFailed(page: Int), verificationFailed, writeFailed, wouldReplaceSource
+    /// 加密的文件，主人不许改动（PDF 的「拆分合并」权限）。不用密码就能打开看，银行账单常是这样。
+    case restricted
 
     public var errorDescription: String? {
         switch self {
@@ -31,6 +33,7 @@ public enum PDFExportError: Error, LocalizedError, Equatable {
         case .verificationFailed: String(localized: "The exported PDF didn’t match the original, so nothing was saved.")
         case .writeFailed: String(localized: "SkyFolio couldn’t save the exported PDF.")
         case .wouldReplaceSource: String(localized: "Choose a different name. SkyFolio doesn’t replace the original PDF.")
+        case .restricted: String(localized: "This PDF is protected, and its owner doesn’t allow changes to it. SkyFolio can’t export it.")
         }
     }
 }
