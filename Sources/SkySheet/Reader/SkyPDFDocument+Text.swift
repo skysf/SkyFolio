@@ -8,8 +8,14 @@ extension SkyPDFDocument {
     /// 已经读好的文字。没读完是 nil，get_status 用它，不等。
     var text: DocumentModel? { if case .ready(let model) = textState { model } else { nil } }
 
+    /// 上一次没读出来的原因。
+    var textError: (any Error)? { if case .failed(let error) = textState { error } else { nil } }
+
+    /// 关掉时 textState 也退回 idle，和「还没开始读」分不出来，所以另外看文档还在不在。
+    private var isOpen: Bool { NSDocumentController.shared.documents.contains { $0 === self } }
+
     func startReadingText() {
-        guard case .idle = textState, let bytes = snapshot?.bytes else { return }
+        guard case .idle = textState, isOpen, let bytes = snapshot?.bytes else { return }
         let task = Task.detached(priority: .userInitiated) { try PDFTextReader.read(bytes) }
         textState = .reading(task)
         Task { @MainActor [weak self] in
@@ -29,11 +35,12 @@ extension SkyPDFDocument {
         textState = .idle
     }
 
-    /// MCP 要用文字时等它读完。等太久先回一句，MCP 小程序那边两分钟就断了；读的活接着做，再问就有。
-    func readText(waiting limit: Duration = .seconds(80)) async throws -> DocumentModel {
+    /// MCP 要用文字时等它读完。到点先回一句，读的活接着做，再问就有。上次没读出来的再读一次。
+    func readText(until deadline: ContinuousClock.Instant) async throws -> DocumentModel {
         if case .failed = textState { textState = .idle }
-        let deadline = ContinuousClock.now + limit
         while true {
+            // 等的时候用户关掉了：不重新读，也不把已经关掉的内容交出去。
+            guard isOpen else { throw PDFTextClosed() }
             switch textState {
             case .ready(let model): return model
             case .failed(let error): throw error
@@ -64,6 +71,7 @@ extension SkyPDFDocument {
 }
 
 struct PDFTextStillReading: Error {}
+struct PDFTextClosed: Error {}
 
 enum PDFTextState {
     case idle
