@@ -39,21 +39,31 @@ struct PDFExportJob {
         let keepsForm: Bool
     }
 
-    func run() throws -> Outcome {
-        // 该是什么样全在动手之前按原文件算好，写完拿它核对；拿改完的内存去比，改错了也会一致。
-        let outline = PDFExportOutline(document, map: map)
-        let expected = try PDFExportCheck.Expectation(map: map, outline: outline)
-        let covering = try markups.reduce(into: [Int: PDFCoveringAnnotations]()) { result, item in
+    /// 哪些页上有注释会挡住标注。
+    func covering() throws -> [Int: PDFCoveringAnnotations] {
+        try markups.reduce(into: [:]) { result, item in
             try Task.checkCancellation()
             let found = PDFCoveringAnnotations(on: map.originals[item.key], over: item.value)
             if !found.isEmpty { result[item.key] = found }
         }
+    }
+
+    func run(_ covering: [Int: PDFCoveringAnnotations]) throws -> Outcome {
+        // 该是什么样全在动手之前按原文件算好，写完拿它核对；拿改完的内存去比，改错了也会一致。
+        let outline = PDFExportOutline(document, map: map)
+        let expected = try PDFExportCheck.Expectation(map: map, outline: outline)
         let redrawn = try redraw(covering)
-        // 有遮挡的页，栏一改就画不出原来的样子了，先留一张。别的页到核对时再画，几百页的图不用都占着内存。
-        let pictures = covering.reduce(into: [:]) { result, item in
-            result[item.key] = PDFExportCheck.Picture(map.originals[item.key], covering: item.value, markups: markups[item.key] ?? [])
+        // 有遮挡的页，栏一改就画不出原来的样子了，所以现在就拿重画的页去比；写完以后再拿写出来的和重画的比。
+        // 不把图留到最后：几千页都有遮挡时，光这些图就要一个多 GB。
+        for (number, item) in covering {
+            try Task.checkCancellation()
+            try autoreleasepool {
+                let added = markups[number] ?? []
+                guard let page = redrawn[number], let expected = PDFExportCheck.Picture(map.originals[number], covering: item, markups: added),
+                      PDFExportCheck.looksRight(page, expected: expected, markups: added) else { throw PDFExportError.verificationFailed }
+            }
+            item.clearFieldBackgrounds()
         }
-        covering.values.forEach { $0.clearFieldBackgrounds() }
 
         try redirectLinks(redrawn)
         outline.apply { destination, page, point in
@@ -73,9 +83,12 @@ struct PDFExportJob {
         for (index, number) in map.kept.enumerated() {
             try Task.checkCancellation()
             guard let added = markups[number] else { continue }
-            guard let page = exported.page(at: index),
-                  let picture = pictures[number] ?? PDFExportCheck.Picture(map.originals[number], markups: added),
-                  PDFExportCheck.looksRight(page, expected: picture, markups: added) else { throw PDFExportError.verificationFailed }
+            try autoreleasepool {
+                let expected = covering[number] == nil ? PDFExportCheck.Picture(map.originals[number], markups: added)
+                    : redrawn[number].flatMap { PDFExportCheck.Picture($0) }
+                guard let page = exported.page(at: index), let expected, PDFExportCheck.looksRight(page, expected: expected, markups: added),
+                      !PDFCoveringAnnotations.hidesMarkup(on: page, markups: added) else { throw PDFExportError.verificationFailed }
+            }
         }
         guard hasForm else { return Outcome(data: result, keepsForm: true) }
         guard let registered = try registeringForm(in: result, expected: expected) else { return Outcome(data: result, keepsForm: false) }
@@ -160,7 +173,10 @@ struct PDFExportJob {
             context.concatenate(PDFPageGeometry(map.originals[number]).toPage)
             covering[number]?.draw(in: context)
             for var markup in markups[number] ?? [] {
-                if case .image(let data) = markup.content { markup.content = .image(PDFMarkupImage.forExport(data)) }
+                if case .image(let data) = markup.content {
+                    guard let safe = PDFMarkupImage.forExport(data) else { throw PDFExportError.renderFailed(page: number + 1) }
+                    markup.content = .image(safe)
+                }
                 guard markup.draw(in: context) else { throw PDFExportError.renderFailed(page: number + 1) }
             }
             context.endPDFPage()

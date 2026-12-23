@@ -34,31 +34,44 @@ public struct PDFMarkupImage {
         context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
     }
 
-    /// 导出前换成适合放进 PDF 的字节，方向照样带着。别的格式、带透明的 HEIC，还有哪一步没做成的，都原样返回。
+    /// 导出前换成适合放进 PDF 的字节，方向照样带着。解不开、或者去不掉拍摄地点时返回 nil，不能把带地点的原图交出去。
     ///
-    /// - JPEG 会连同 EXIF 整份嵌进 PDF。拍摄地点、相机这些不该跟着导出的文件发给别人，所以去掉；像素不重新压缩。
+    /// - JPEG 会连同 EXIF 整份嵌进 PDF。拍摄地点、相机这些不该跟着导出的文件发给别人，所以去掉；像素不重新压缩，
+    ///   这一步做不成才重新编码。
     /// - PDF 里没有 HEIC 这种压缩，系统会改成无损存：一张 3.6 MB 的照片让文件大 18 MB，换成高质量 JPEG 是 4 MB（2026-12-24 实测）。
-    static func forExport(_ data: Data) -> Data {
+    /// - PNG 这类系统只取像素，照片信息本来就进不去，原样返回；带透明的 HEIC 也是。
+    static func forExport(_ data: Data) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil), let type = CGImageSourceGetType(source) as String?,
-              let photo = PDFMarkupImage(data) else { return data }
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(output, "public.jpeg" as CFString, 1, nil) else { return data }
-        if type == "public.jpeg" {
-            // 照片信息整个换成只有方向的一份。系统另有「只去掉位置」的选项，但方向会跟着丢；两个选项一起给，位置又留下了。
-            let details = CGImageMetadataCreateMutable()
-            CGImageMetadataSetValueMatchingImageProperty(details, kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFOrientation,
-                                                         photo.orientation.rawValue as CFNumber)
-            let copied = CGImageDestinationCopyImageSource(destination, source, [
-                kCGImageDestinationMetadata: details, kCGImageDestinationMergeMetadata: false
-            ] as CFDictionary, nil)
-            return copied ? output as Data : data
-        }
-        guard ["public.heic", "public.heif", "public.heics", "public.avif"].contains(type),
+              let photo = PDFMarkupImage(data) else { return nil }
+        if type == "public.jpeg" { return photo.withoutDetails(source) ?? photo.encodedAsJPEG() }
+        guard ["public.heic", "public.heif", "public.heics", "public.avif", "public.jpeg-2000"].contains(type),
               [.none, .noneSkipFirst, .noneSkipLast].contains(photo.image.alphaInfo) else { return data }
-        CGImageDestinationAddImage(destination, photo.image, [
-            kCGImagePropertyOrientation: photo.orientation.rawValue, kCGImageDestinationLossyCompressionQuality: 0.9
+        return photo.encodedAsJPEG() ?? data
+    }
+
+    /// 照片信息整个换成只有方向的一份，像素照抄。系统另有「只去掉位置」的选项，但方向会跟着丢；两个选项一起给，位置又留下了。
+    private func withoutDetails(_ source: CGImageSource) -> Data? {
+        let output = NSMutableData(), details = CGImageMetadataCreateMutable()
+        guard let destination = CGImageDestinationCreateWithData(output, "public.jpeg" as CFString, 1, nil),
+              CGImageMetadataSetValueMatchingImageProperty(details, kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFOrientation,
+                                                           orientation.rawValue as CFNumber),
+              CGImageDestinationCopyImageSource(destination, source, [
+                  kCGImageDestinationMetadata: details, kCGImageDestinationMergeMetadata: false
+              ] as CFDictionary, nil) else { return nil }
+        // 说做成了也看一眼。
+        guard let copy = CGImageSourceCreateWithData(output as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(copy, 0, nil) as? [CFString: Any],
+              properties[kCGImagePropertyGPSDictionary] == nil else { return nil }
+        return output as Data
+    }
+
+    private func encodedAsJPEG() -> Data? {
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, [
+            kCGImagePropertyOrientation: orientation.rawValue, kCGImageDestinationLossyCompressionQuality: 0.9
         ] as CFDictionary)
-        return CGImageDestinationFinalize(destination) ? output as Data : data
+        return CGImageDestinationFinalize(destination) ? output as Data : nil
     }
 
     /// 单位方格里，存着的图转到该有的样子。
