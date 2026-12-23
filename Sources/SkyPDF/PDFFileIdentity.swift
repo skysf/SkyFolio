@@ -27,4 +27,11 @@ enum PDFFileIdentity {
         }
         return realPath(first).caseInsensitiveCompare(realPath(second)) == .orderedSame
     }
+
+    /// 这个地址上的文件内容是不是就是 bytes。先比大小，多半不用读。
+    static func holds(_ bytes: Data, at url: URL) -> Bool {
+        var info = stat()
+        guard stat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, Int(info.st_size) == bytes.count else { return false }
+        return (try? Data(contentsOf: url, options: .mappedIfSafe)) == bytes
+    }
 }
