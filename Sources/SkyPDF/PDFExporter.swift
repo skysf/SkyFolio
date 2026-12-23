@@ -13,6 +13,8 @@ public enum PDFExportLoss: String, CaseIterable, Sendable {
     case forms
     /// 挡在标注上面的注释（图章、方框、文本注释等）会变成页面的一部分，不再是单独的注释。
     case annotations
+    /// 原来的文字导出以后搜不到、复制不对。画面没有变化，用户自己发现不了。
+    case text
 }
 
 public enum PDFExportError: Error, LocalizedError, Equatable {
@@ -29,33 +31,28 @@ public enum PDFExportError: Error, LocalizedError, Equatable {
     }
 }
 
-/// 把标注画进一份新 PDF。没加标注的页由 PDFKit 照搬；加了标注的页重画页面内容，再把链接、表单、旋转和目录指向搬过去
-/// （做法和实测见 docs/plans/2026-12-23-pdf.md 第三节）。放在后台调；外面的 Task 取消时抛 CancellationError。
+/// 把标注画进一份新 PDF。导出全部页时在原文件后面追加，原来的内容一个字节都不动；加密的、读不懂的、只导出部分页的，
+/// 才由 PDFKit 重写整份文件（做法和实测见 docs/plans/2026-12-23-pdf.md 第三节）。放在后台调；外面的 Task 取消时抛 CancellationError。
 public enum PDFExporter {
     /// pages 是从 0 开始的页码，nil 表示全部；导出的页总是按原来的先后排。返回的是读回来核对过的 PDF 字节。
     /// 指到没导出的页的链接和目录项会去掉，不留点了没反应、或者跳错页的。
     public static func export(_ source: Data, markups: [PDFMarkup], pages: [Int]? = nil) throws -> Data {
         try Task.checkCancellation()
-        // 导出前问过 losses，表单文件那时已经真导过一遍，直接用。
+        // 导出前问过 losses，那时已经真导过一遍，直接用。
         if let ready = PDFExportCache.take(source, markups: markups, pages: pages) { return ready }
-        let job = try PDFExportJob(PDFSource.open(source), markups: markups, pages: pages)
-        return job.changesAnything ? try job.run(job.covering()).data : source
+        let job = try PDFExportJob(source, markups: markups, pages: pages)
+        return job.changesAnything ? try job.run().data : source
     }
 
-    /// 有表单的文件要真导一遍才知道登记补不补得成，和 export 一样慢；结果留给紧接着的 export 用，不会算两遍。
+    /// 走哪条路、保不保得住，要真导一遍才知道，所以和 export 一样慢；结果留给紧接着的 export 用，不会算两遍。
     public static func losses(exporting source: Data, markups: [PDFMarkup], pages: [Int]? = nil) throws -> [PDFExportLoss] {
         try Task.checkCancellation()
-        let document = try PDFSource.open(source), job = try PDFExportJob(document, markups: markups, pages: pages)
+        let job = try PDFExportJob(source, markups: markups, pages: pages)
         var losses: Set<PDFExportLoss> = job.hasMissingPages ? [.missingPages] : []
         if job.changesAnything {
-            losses.formUnion(PDFExportLosses.find(in: document))
-            let covering = try job.covering()
-            if covering.values.contains(where: \.flattens) { losses.insert(.annotations) }
-            if job.hasForm {
-                let outcome = try job.run(covering)
-                PDFExportCache.keep(outcome.data, for: source, markups: markups, pages: pages)
-                if !outcome.keepsForm { losses.insert(.forms) }
-            }
+            let outcome = try job.run()
+            PDFExportCache.keep(outcome.data, for: source, markups: markups, pages: pages)
+            losses.formUnion(outcome.losses)
         }
         return PDFExportLoss.allCases.filter(losses.contains)
     }

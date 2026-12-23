@@ -89,17 +89,21 @@ func pdfMarkupChecks() {
         for (name, entries, covers) in kinds {
             for rotation in name == "square" ? [0, 90] : [0] {
                 var pdf = RawPDF()
-                let pages = pdf.reservePages(1), look = pdf.stream(Data(white.utf8), "/Type /XObject /Subtype /Form /BBox [0 0 120 80]")
+                let pages = pdf.reservePages(2), look = pdf.stream(Data(white.utf8), "/Type /XObject /Subtype /Form /BBox [0 0 120 80]")
                 let note = pdf.add("<< /Type /Annot /F 4 /Rect [40 60 160 140] /T (Harbor Office) /Contents (Reviewed) "
                     + entries.replacingOccurrences(of: "AP", with: "/AP << /N \(look) 0 R >>") + " >>")
                 pdf.page(pages[0], "/MediaBox [0 0 200 200] /Rotate \(rotation)", content: "", annotations: [note])
+                pdf.page(pages[1], "/MediaBox [0 0 200 200]", content: "")
                 let source = pdf.finish(), mark = textMarkup(0, "Ink", x: 80, y: 88, width: 60)
-                checkEqual(try PDFExporter.losses(exporting: source, markups: [mark]), covers ? [.annotations] : [], "\(name), \(rotation): what the user is told")
-                guard let page = try PDFSource.open(PDFExporter.export(source, markups: [mark])).page(at: 0),
-                      let seen = ShownPicture(size: PDFPageGeometry(page).size, draw: { page.draw(with: .cropBox, to: $0) }) else { fail(name); continue }
-                check(seen.count(in: mark.frame, where: { $0 > 150 && $2 < 256 && $1 < 120 }) > 60, "\(name), \(rotation): the markup shows")
-                checkEqual(page.annotations.contains { $0.type != "Popup" }, !covers, "\(name), \(rotation): stays an annotation unless it was in the way")
-                if !covers { checkEqual(page.annotations.first { $0.type != "Popup" }?.contents, "Reviewed", "\(name), \(rotation): with its comment") }
+                // 全部导出时原来的注释一个不动；只导出这一页、要由 PDFKit 重写时，挡着的才画进页面，并且告诉用户。
+                for chosen in [nil, [0]] as [[Int]?] {
+                    let case_ = "\(name), \(rotation), \(chosen == nil ? "whole" : "one page")", stays = chosen == nil || !covers
+                    checkEqual(try PDFExporter.losses(exporting: source, markups: [mark], pages: chosen), stays ? [] : [.annotations], "\(case_): what the user is told")
+                    guard let page = try PDFSource.open(PDFExporter.export(source, markups: [mark], pages: chosen)).page(at: 0), let shown = seen(page) else { fail(case_); continue }
+                    check(shown.count(in: mark.frame, where: { $0 > 150 && $2 < 256 && $1 < 120 }) > 60, "\(case_): the markup shows")
+                    check(page.string?.contains("Ink") == true, "\(case_): and is searchable")
+                    checkEqual(page.annotations.contains { $0.contents == "Reviewed" && $0.type != "Popup" }, stays, "\(case_): the note with its comment")
+                }
             }
         }
         // 旁边没压着的，一个都不动。
@@ -114,9 +118,11 @@ func pdfMarkupChecks() {
     }
 
     group("pdf: markup over a form field stays visible, and the field stays a field") {
-        for (rotation, box, origin) in [(0, "[0 0 300 300]", 0), (90, "[0 0 300 300]", 0), (270, "[40 40 340 340]", 40)] {
+        for (rotation, box, origin, chosen) in [(0, "[0 0 300 300]", 0, nil), (90, "[0 0 300 300]", 0, nil), (270, "[40 40 340 340]", 40, nil),
+                                                (0, "[0 0 300 300]", 0, [0]), (270, "[40 40 340 340]", 40, [0])] as [(Int, String, Int, [Int]?)] {
             var pdf = RawPDF()
-            let pages = pdf.reservePages(1)
+            let pages = pdf.reservePages(2)
+            pdf.page(pages[1], "/MediaBox [0 0 300 300]", content: "")
             func look(_ body: String) -> Int { pdf.stream(Data(body.utf8), "/Type /XObject /Subtype /Form /BBox [0 0 80 60]") }
             func place(_ x: Int, _ y: Int) -> String { "/Rect [\(x + origin) \(y + origin) \(x + origin + 80) \(y + origin + 60)]" }
             func text(_ name: String, _ x: Int, _ y: Int, value: String, body: String) -> Int {
@@ -135,7 +141,9 @@ func pdfMarkupChecks() {
             guard let page = try PDFSource.open(source).page(at: 0) else { fail("setup"); continue }
             let spots = Dictionary(uniqueKeysWithValues: page.annotations.map { ($0.fieldName ?? "", PDFPageGeometry(page).shownRect($0.bounds)) })
             let marks = ["empty", "filled", "clear", "aboard"].map { textMarkup(0, "Ink", x: spots[$0]!.minX + 30, y: spots[$0]!.minY + 34, width: 26, size: 14) }
-            let exported = try PDFSource.open(PDFExporter.export(source, markups: marks))
+            checkEqual(try PDFExporter.losses(exporting: source, markups: marks, pages: chosen), [], "rotate \(rotation): nothing is lost")
+            let result = try PDFExporter.export(source, markups: marks, pages: chosen), exported = try PDFSource.open(result)
+            checkEqual(result.starts(with: source), chosen == nil, "rotate \(rotation): route")
             guard let new = exported.page(at: 0), let content = ShownPicture(new),
                   // 连注释一起画，和阅读器里看到的一样。
                   let seen = ShownPicture(size: PDFPageGeometry(new).size, draw: { new.draw(with: .cropBox, to: $0) }) else { fail("no page"); continue }

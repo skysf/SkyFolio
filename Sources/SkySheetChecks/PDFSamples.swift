@@ -3,7 +3,7 @@ import Foundation
 /// 直接写 PDF 语法。样例和自检要的东西（命名目标、签名栏、原点不在 0 的 mediaBox、各种旋转写法）
 /// 用系统的画图接口造不出来；手写还有一个好处：每次生成的字节都一样，样例可以逐字节核对。
 struct RawPDF {
-    private var objects: [Data] = []
+    private(set) var objects: [Data] = []
     let pageTree: Int
     private var pages: [Int] = []
     /// 字体资源：F1 Helvetica、F2 粗体、F3 中文。都不内嵌字体文件，由系统替换。
@@ -52,9 +52,7 @@ struct RawPDF {
     }
 
     mutating func finish(catalog: String = "", info: String = "") -> Data {
-        set(pageTree, "<< /Type /Pages /Kids [\(pages.map { "\($0) 0 R" }.joined(separator: " "))] /Count \(pages.count) >>")
-        let root = add("<< /Type /Catalog /Pages \(pageTree) 0 R \(catalog) >>")
-        let information = add("<< \(info) >>")
+        let (root, information) = close(catalog: catalog, info: info)
         var output = Data("%PDF-1.6\n%".utf8) + Data([0xE2, 0xE3, 0xCF, 0xD3, 0x0A])
         var offsets: [Int] = []
         for (index, object) in objects.enumerated() {
@@ -66,6 +64,12 @@ struct RawPDF {
         for offset in offsets { output += Data(String(format: "%010d 00000 n \n", offset).utf8) }
         output += Data("trailer\n<< /Size \(objects.count + 1) /Root \(root) 0 R /Info \(information) 0 R >>\nstartxref\n\(table)\n%%EOF\n".utf8)
         return output
+    }
+
+    /// 补上页树、目录对象和文件信息，返回后两个的号。
+    mutating func close(catalog: String = "", info: String = "") -> (root: Int, info: Int) {
+        set(pageTree, "<< /Type /Pages /Kids [\(pages.map { "\($0) 0 R" }.joined(separator: " "))] /Count \(pages.count) >>")
+        return (add("<< /Type /Catalog /Pages \(pageTree) 0 R \(catalog) >>"), add("<< \(info) >>"))
     }
 
     /// 一行字。matrix 默认正着放；转过的页要配上转的方向，才是用户看到的正字。
@@ -82,6 +86,12 @@ struct RawPDF {
 /// `Fixtures/Documents/HarborGuide.pdf` 就是这里生成的（`SkySheetChecks --write-pdf-sample <路径>`），自检逐字节核对两边一致。
 /// 四页：网址链接、页内链接、表单和批注；转 90 度的表；有裁剪框、原点不在 0 的页；只有图、没有文字层的页。
 func harborGuidePDF() -> Data {
+    var (pdf, catalog, info) = harborGuide()
+    return pdf.finish(catalog: catalog, info: info)
+}
+
+/// 同一份样例，还没写成文件：换不同的 xref 写法用。
+func harborGuide() -> (pdf: RawPDF, catalog: String, info: String) {
     var pdf = RawPDF()
     let pages = pdf.reservePages(4)
     let text = RawPDF.text
@@ -148,10 +158,11 @@ func harborGuidePDF() -> Data {
     """)
     pdf.set(items[3], "<< /Title (Fog signals) /Parent \(items[2]) 0 R /Dest [\(pages[2]) 0 R /XYZ 130 750 0] >>")
     pdf.set(items[4], "<< /Title (Harbor chart) /Parent \(outline) 0 R /Prev \(items[2]) 0 R /A << /S /GoTo /D [\(pages[3]) 0 R /Fit] >> >>")
-    return pdf.finish(catalog: """
+    let catalog = """
     /Outlines \(outline) 0 R /AcroForm << /Fields [\(field) 0 R] /DA (/F1 12 Tf 0 g) /DR << \(pdf.fonts) >> >> \
     /Names << /Dests << /Names [(cover) [\(pages[0]) 0 R /XYZ 0 842 0]] >> >>
-    """, info: "/Title (Harbor Pilot Guide) /Author (SkyFolio) /CreationDate (D:20261201090000Z)")
+    """
+    return (pdf, catalog, "/Title (Harbor Pilot Guide) /Author (SkyFolio) /CreationDate (D:20261201090000Z)")
 }
 
 /// 「扫描」出来的海图：岸线、航道和几个浮标，全是算出来的灰度点。

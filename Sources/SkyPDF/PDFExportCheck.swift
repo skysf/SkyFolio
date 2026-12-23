@@ -107,8 +107,9 @@ enum PDFExportCheck {
 
     /// 重画过的页：原内容加标注直接画成像素，和导出的页比。整页比一次，每一项标注的范围再单独比一次，
     /// 不然满页的字里少了一小块，按整页的比例看不出来。
-    static func looksRight(_ page: PDFPage, expected: Picture, markups: [PDFMarkup]) -> Bool {
-        guard let actual = Picture(page) else { return false }
+    /// annotations 是两边都连注释一起画。
+    static func looksRight(_ page: PDFPage, expected: Picture, markups: [PDFMarkup], annotations: Bool = false) -> Bool {
+        guard let actual = Picture(page, annotations: annotations) else { return false }
         let whole = CGRect(origin: .zero, size: PDFPageGeometry(page).size)
         return ([whole] + markups.map(\.frame)).allSatisfy { expected.matches(actual, in: $0) }
     }
@@ -118,7 +119,7 @@ enum PDFExportCheck {
         private let width, height: Int, scale: CGFloat
         private let pixels: [UInt8]
 
-        init?(_ page: PDFPage, covering: PDFCoveringAnnotations? = nil, markups: [PDFMarkup] = []) {
+        init?(_ page: PDFPage, annotations: Bool = false, covering: PDFCoveringAnnotations? = nil, markups: [PDFMarkup] = []) {
             guard let content = page.pageRef else { return nil }
             let geometry = PDFPageGeometry(page)
             scale = 800 / max(geometry.size.width, geometry.size.height, 1)
@@ -132,8 +133,15 @@ enum PDFExportCheck {
             context.translateBy(x: 0, y: CGFloat(height))
             context.scaleBy(x: scale, y: -scale)
             context.saveGState()
-            context.concatenate(geometry.toPage.inverted())
-            context.drawPDFPage(content)
+            if annotations {
+                // PDFKit 自己按裁剪框和旋转摆正，只差把 y 轴翻回去。
+                context.translateBy(x: 0, y: geometry.size.height)
+                context.scaleBy(x: 1, y: -1)
+                page.draw(with: .cropBox, to: context)
+            } else {
+                context.concatenate(geometry.toPage.inverted())
+                context.drawPDFPage(content)
+            }
             context.restoreGState()
             covering?.draw(in: context)
             for markup in markups { markup.draw(in: context) }
@@ -146,18 +154,23 @@ enum PDFExportCheck {
             let area = region.applying(CGAffineTransform(scaleX: scale, y: scale)).integral
                 .intersection(CGRect(x: 0, y: 0, width: width, height: height))
             guard !area.isEmpty else { return true }
-            func close(_ index: Int, _ x: Int, _ y: Int) -> Bool {
-                x >= 0 && y >= 0 && x < width && y < height && abs(Int(pixels[index]) - Int(other.pixels[y * width + x])) <= 64
-            }
             var different = 0, inked = 0
-            for y in Int(area.minY)..<Int(area.maxY) {
-                for x in Int(area.minX)..<Int(area.maxX) {
-                    let index = y * width + x
-                    if min(pixels[index], other.pixels[index]) < 192 { inked += 1 }
-                    if close(index, x, y) { continue }
-                    // 小字直接画和存进 PDF 再画，边缘会差半个像素：旁边一个像素以内有相近的就算对上。
-                    let near = (-1...1).contains { dy in (-1...1).contains { dx in close(index, x + dx, y + dy) } }
-                    if !near { different += 1 }
+            pixels.withUnsafeBufferPointer { mine in
+                other.pixels.withUnsafeBufferPointer { theirs in
+                    func close(_ index: Int, _ x: Int, _ y: Int) -> Bool {
+                        x >= 0 && y >= 0 && x < width && y < height && abs(Int(mine[index]) - Int(theirs[y * width + x])) <= 64
+                    }
+                    for y in Int(area.minY)..<Int(area.maxY) {
+                        for index in (y * width + Int(area.minX))..<(y * width + Int(area.maxX)) {
+                            let one = mine[index], two = theirs[index]
+                            if one < 192 || two < 192 { inked += 1 }
+                            // 绝大多数像素两边一样，先放过去。
+                            if one == two || (one > two ? one - two : two - one) <= 64 { continue }
+                            // 小字直接画和存进 PDF 再画，边缘会差半个像素：旁边一个像素以内有相近的就算对上。
+                            let x = index - y * width
+                            if !(-1...1).contains(where: { dy in (-1...1).contains { dx in close(index, x + dx, y + dy) } }) { different += 1 }
+                        }
+                    }
                 }
             }
             // 真丢了内容，差别和墨迹一样多；三分之一以内都不是丢东西。

@@ -2,8 +2,10 @@ import CoreGraphics
 import Foundation
 import PDFKit
 
-/// 一次导出。PDFDocument 是从原文件的字节新开的，随便改，不碰界面上那一份。
+/// 一次导出。能在原文件后面追加就追加（PDFPageAppender），做不了的才让 PDFKit 重写整份文件。
+/// PDFDocument 是从原文件的字节新开的，随便改，不碰界面上那一份。
 struct PDFExportJob {
+    private let source: Data
     private let document: PDFDocument
     private let map: PDFPageMap
     /// 每一页要画上去的标注。空文字框不算。
@@ -14,7 +16,9 @@ struct PDFExportJob {
     private let form: PDFFormTree
     private let fieldNames: Set<String>
 
-    init(_ document: PDFDocument, markups: [PDFMarkup], pages: [Int]?) throws {
+    init(_ source: Data, markups: [PDFMarkup], pages: [Int]?) throws {
+        let document = try PDFSource.open(source)
+        self.source = source
         self.document = document
         let all = 0..<document.pageCount, chosen = pages.map(Set.init)
         let map = try PDFPageMap(document, keeping: all.filter { chosen?.contains($0) ?? true })
@@ -31,24 +35,31 @@ struct PDFExportJob {
     /// 什么都没加、也没挑页：原样交出原文件的字节，签名这些全都还在。
     var changesAnything: Bool { !markups.isEmpty || map.kept.count < map.originals.count }
 
-    var hasForm: Bool { !fieldNames.isEmpty }
-
     struct Outcome {
         let data: Data
-        /// 表单登记和原文件一致。没有表单也算。
-        let keepsForm: Bool
+        /// 实际走的那条路保不住的东西。
+        let losses: Set<PDFExportLoss>
     }
 
-    /// 哪些页上有注释会挡住标注。
-    func covering() throws -> [Int: PDFCoveringAnnotations] {
-        try markups.reduce(into: [:]) { result, item in
-            try Task.checkCancellation()
-            let found = PDFCoveringAnnotations(on: map.originals[item.key], over: item.value)
-            if !found.isEmpty { result[item.key] = found }
+    func run() throws -> Outcome {
+        if map.kept.count == map.originals.count,
+           let data = try PDFPageAppender(source: source, document: document, pages: map.originals, markups: markups).run() {
+            // 签过名的那部分字节还在，但签名管不到后来加的，阅读器会说签名以后又改过。
+            return Outcome(data: data, losses: PDFExportLosses.hasSignature(document) ? [.signature] : [])
         }
+        return try rewrite()
     }
 
-    func run(_ covering: [Int: PDFCoveringAnnotations]) throws -> Outcome {
+    /// 让 PDFKit 重写整份文件：加标注的页重画内容，再把注释、链接、目录搬过去，最后在它写的文件后面补几处它写不对的。
+    private func rewrite() throws -> Outcome {
+        guard hasReadableInfo else { throw PDFExportError.writeFailed }
+        var losses = PDFExportLosses.find(in: document)
+        let covering = try covering()
+        if covering.values.contains(where: \.flattens) { losses.insert(.annotations) }
+        let before = try map.kept.map { number in
+            try Task.checkCancellation()
+            return autoreleasepool { map.originals[number].string ?? "" }
+        }
         // 该是什么样全在动手之前按原文件算好，写完拿它核对；拿改完的内存去比，改错了也会一致。
         let outline = PDFExportOutline(document, map: map)
         let expected = try PDFExportCheck.Expectation(map: map, outline: outline)
@@ -90,23 +101,84 @@ struct PDFExportJob {
                       !PDFCoveringAnnotations.hidesMarkup(on: page, markups: added) else { throw PDFExportError.verificationFailed }
             }
         }
-        guard hasForm else { return Outcome(data: result, keepsForm: true) }
-        guard let registered = try registeringForm(in: result, expected: expected) else { return Outcome(data: result, keepsForm: false) }
-        return Outcome(data: registered, keepsForm: true)
+        let (data, unfixed) = try mending(result, expected: expected, texts: before)
+        return Outcome(data: data, losses: losses.union(unfixed))
     }
 
-    /// 补好表单登记，重新打开核对。补不成或对不上就返回 nil。
-    private func registeringForm(in result: Data, expected: PDFExportCheck.Expectation) throws -> Data? {
+    /// 文件信息里有键名不是合法的 UTF-8 时，PDFKit 写文件会抛 Objective-C 异常，Swift 接不住，App 直接退出
+    /// （2026-12-24 用弄坏的文件试出来的）。所以写之前先看一遍。
+    private var hasReadableInfo: Bool {
+        guard let info = document.documentRef?.info else { return true }
+        var isReadable = true
+        CGPDFDictionaryApplyBlock(info, { key, _, _ in
+            isReadable = isReadable && String(validatingCString: key) != nil
+            return isReadable
+        }, nil)
+        return isReadable
+    }
+
+    /// PDFKit 写不对的两样，在它写的文件后面补上：表单登记，和把部首当成汉字的文字对照表。补完重新打开核对，
+    /// 对不上就退回没补的那份，并说出是哪一样没补成。
+    private func mending(_ result: Data, expected: PDFExportCheck.Expectation, texts: [String]) throws -> (Data, Set<PDFExportLoss>) {
         try Task.checkCancellation()
         var form: CGPDFDictionaryRef?, redrawsAll: CGPDFBoolean = 0
         if let catalog = document.documentRef?.catalog, CGPDFDictionaryGetDictionary(catalog, "AcroForm", &form), let form {
             CGPDFDictionaryGetBoolean(form, "NeedAppearances", &redrawsAll)
         }
-        // 原来的登记没看完，就没法保证补得全。
-        guard !self.form.isTruncated, let registered = PDFFormRepair.register(result, original: self.form, names: fieldNames, needsAppearances: redrawsAll != 0),
-              let reopened = try? PDFSource.open(registered), try expected.matches(reopened) else { return nil }
-        let fields = PDFFormTree(reopened).fields
-        return fieldNames.allSatisfy { fields[$0].map(PDFExportCheck.plain) == self.form.fields[$0].map(PDFExportCheck.plain) } ? registered : nil
+        let needsForm = !fieldNames.isEmpty, reader = PDFObjectReader(result)
+        /// 原来的文字里就有部首的（比如字典），不去动它。
+        let fixesText = !texts.contains { $0.unicodeScalars.contains { 0x2E80...0x2FDF ~= $0.value } }
+        func mended(form includesForm: Bool) throws -> Data? {
+            guard let reader else { return nil }
+            var update = PDFUpdate(reader)
+            if includesForm {
+                // 原来的登记没看完，就没法保证补得全。
+                guard !self.form.isTruncated,
+                      PDFFormRepair.register(in: &update, original: self.form, names: fieldNames, needsAppearances: redrawsAll != 0) else { return nil }
+            }
+            if fixesText {
+                for (map, font) in PDFTextMap.fonts(in: reader) {
+                    if let plain = reader.decoded(map).flatMap({ PDFTextMap.plain($0, font: font.name) }) { update.set(map, stream: plain) }
+                }
+            }
+            guard !update.isEmpty else { return result }
+            guard let data = update.written(), let reopened = try? PDFSource.open(data), try expected.matches(reopened) else { return nil }
+            guard includesForm else { return data }
+            let fields = PDFFormTree(reopened).fields
+            return fieldNames.allSatisfy { fields[$0].map(PDFExportCheck.plain) == self.form.fields[$0].map(PDFExportCheck.plain) } ? data : nil
+        }
+        var losses: Set<PDFExportLoss> = []
+        let data: Data
+        if needsForm, let both = try mended(form: true) { data = both } else {
+            if needsForm { losses.insert(.forms) }
+            data = try mended(form: false) ?? result
+        }
+        if try !keepsText(data, texts: texts, fixed: fixesText) { losses.insert(.text) }
+        return (data, losses)
+    }
+
+    /// 导出的每一页，原来的字都还搜得到，也没有多出部首来。
+    private func keepsText(_ data: Data, texts: [String], fixed: Bool) throws -> Bool {
+        guard let exported = try? PDFSource.open(data) else { return false }
+        for (index, text) in texts.enumerated() where !text.isEmpty {
+            try Task.checkCancellation()
+            let isWhole = autoreleasepool { () -> Bool in
+                let after = exported.page(at: index)?.string ?? "", before = PDFTextLayer.counts(text), total = before.values.reduce(0, +)
+                if fixed, after.unicodeScalars.contains(where: { 0x2E80...0x2FDF ~= $0.value }) { return false }
+                return total == 0 || PDFTextLayer.missing(before, in: PDFTextLayer.counts(after)) <= max(2, total / 100)
+            }
+            guard isWhole else { return false }
+        }
+        return true
+    }
+
+    /// 哪些页上有注释会挡住标注。
+    private func covering() throws -> [Int: PDFCoveringAnnotations] {
+        try markups.reduce(into: [:]) { result, item in
+            try Task.checkCancellation()
+            let found = PDFCoveringAnnotations(on: map.originals[item.key], over: item.value)
+            if !found.isEmpty { result[item.key] = found }
+        }
     }
 
     private func redirectLinks(_ redrawn: [Int: PDFPage]) throws {
@@ -172,12 +244,8 @@ struct PDFExportJob {
             context.restoreGState()
             context.concatenate(PDFPageGeometry(map.originals[number]).toPage)
             covering[number]?.draw(in: context)
-            for var markup in markups[number] ?? [] {
-                if case .image(let data) = markup.content {
-                    guard let safe = PDFMarkupImage.forExport(data) else { throw PDFExportError.renderFailed(page: number + 1) }
-                    markup.content = .image(safe)
-                }
-                guard markup.draw(in: context) else { throw PDFExportError.renderFailed(page: number + 1) }
+            for markup in markups[number] ?? [] {
+                guard try markup.drawForExport(in: context) else { throw PDFExportError.renderFailed(page: number + 1) }
             }
             context.endPDFPage()
         }

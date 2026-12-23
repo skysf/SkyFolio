@@ -10,7 +10,8 @@ import PDFKit
 ///   所以导出前要告诉用户（PDFExportLoss.annotations）。
 struct PDFCoveringAnnotations {
     private let page: PDFPage
-    private let fields: [PDFAnnotation]
+    /// 压住标注的表单栏。
+    let fields: [PDFAnnotation]
     private let drawn: [PDFAnnotation]
 
     init(on page: PDFPage, over markups: [PDFMarkup]) {
@@ -36,12 +37,26 @@ struct PDFCoveringAnnotations {
         for annotation in fields + drawn { Self.draw(annotation, on: page, in: context) }
     }
 
+    /// 只留表单栏的那一份。追加标注时别的注释留在原处，挡住的标注改放到最上面。
+    var onlyFields: PDFCoveringAnnotations { PDFCoveringAnnotations(page: page, fields: fields, drawn: []) }
+
+    private init(page: PDFPage, fields: [PDFAnnotation], drawn: [PDFAnnotation]) {
+        self.page = page
+        self.fields = fields
+        self.drawn = drawn
+    }
+
+    /// 被表单栏以外的注释挡住的那几项。
+    func markupsBehindNotes(_ markups: [PDFMarkup]) -> [PDFMarkup] {
+        markups.filter { markup in page.annotations.contains { $0.type != "Widget" && Self.hiddenShare(of: [markup], by: $0, on: page) > 0.1 } }
+    }
+
     /// 去掉文件里带来的外观和底色，PDFKit 会照字段属性重新画一份透明底的。要在 draw 之后调。
-    func clearFieldBackgrounds() {
-        for field in fields {
-            field.removeValue(forAnnotationKey: PDFAnnotationKey(rawValue: "/AP"))
-            field.backgroundColor = nil
-        }
+    func clearFieldBackgrounds() { fields.forEach(Self.clearBackground) }
+
+    static func clearBackground(of field: PDFAnnotation) {
+        field.removeValue(forAnnotationKey: PDFAnnotationKey(rawValue: "/AP"))
+        field.backgroundColor = nil
     }
 
     /// 导出以后还有没有哪一项标注几乎全被注释挡住。核对重画的页时不画注释，这一条单独看。
