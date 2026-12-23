@@ -233,7 +233,7 @@ package enum PDFSyntax {
         }
 
         /// 下一个记号占哪一段；是引用就一并给出来。
-        fileprivate mutating func nextToken() -> (Range<Int>, Reference?)? {
+        mutating func nextToken() -> (Range<Int>, Reference?)? {
             skipSpace()
             let begin = position
             guard let first = byte else { return nil }

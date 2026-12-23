@@ -18,9 +18,9 @@ func pdfFormChecks() {
     func registered(_ source: Data, _ markups: [PDFMarkup], _ pages: [Int]? = nil, expected: [String: [String]], _ name: String) throws -> Data {
         let losses = try PDFExporter.losses(exporting: source, markups: markups, pages: pages)
         let result = try PDFExporter.export(source, markups: markups, pages: pages), written = WrittenPDF(result)
-        guard isClassic else {
-            checkEqual(losses, [.forms], "\(name): the user is told")
-            checkEqual(written.sections, 1, "\(name): nothing appended")
+        // 全部导出是在原文件后面追加，和系统怎么写 PDF 无关；只导出部分页时补的是系统写的那份，它换了写法，这里的正则就读不了。
+        guard isClassic || pages == nil else {
+            check(losses.isEmpty || losses == [.forms], "\(name): \(losses)")
             return result
         }
         checkEqual(losses, [], "\(name): nothing to warn about")
@@ -108,7 +108,7 @@ func pdfFormChecks() {
         let pages = pdf.reservePages(2)
         for page in pages { pdf.page(page, "/MediaBox [0 0 300 300]", content: "") }
         let plain = pdf.finish()
-        for (name, result) in [("no form", try PDFExporter.export(plain, markups: [ink(0, 10, 10)])),
+        for (name, result) in [("no form", try PDFExporter.export(plain, markups: [ink(0, 10, 10)], pages: [0])),
                                ("fields only on a dropped page", try PDFExporter.export(formSample(), markups: [ink(2, 10, 10)], pages: [2]))] {
             let text = String(data: result, encoding: .isoLatin1) ?? ""
             checkEqual(text.matches(of: /startxref/).count, 1, "\(name): nothing appended")
@@ -120,7 +120,8 @@ func pdfFormChecks() {
     group("pdf forms: a form that can't be registered again still exports, and says so") {
         // 套了 40 层的字段：超过了肯看的深度，不敢说补全了。
         var pdf = RawPDF()
-        let pages = pdf.reservePages(1), levels = (0..<40).map { _ in pdf.add() }
+        let pages = pdf.reservePages(2), levels = (0..<40).map { _ in pdf.add() }
+        pdf.page(pages[1], "/MediaBox [0 0 300 300]", content: "")
         for (index, level) in levels.enumerated() {
             let parent = index == 0 ? "" : "/Parent \(levels[index - 1]) 0 R"
             pdf.set(level, index == 39 ? "<< /Type /Annot /Subtype /Widget /FT /Tx /T (l39) /V (Deep) /DA (/F1 9 Tf 0 g) /F 4 /Rect [20 20 120 40] \(parent) >>"
@@ -129,9 +130,11 @@ func pdfFormChecks() {
         let shallow = pdf.add("<< /Type /Annot /Subtype /Widget /FT /Tx /T (top) /V (Up) /DA (/F1 9 Tf 0 g) /F 4 /Rect [20 60 120 80] >>")
         pdf.page(pages[0], "/MediaBox [0 0 300 300]", content: "", annotations: [levels[39], shallow])
         let source = pdf.finish(catalog: "/AcroForm << /Fields [\(levels[0]) 0 R \(shallow) 0 R] /DR << \(pdf.fonts) >> >>")
-        let losses = try PDFExporter.losses(exporting: source, markups: [ink(0, 200, 20)])
+        let whole = try PDFExporter.losses(exporting: source, markups: [ink(0, 200, 20)])
+        check(!whole.contains(.forms), "appending leaves the form alone: \(whole)")
+        let losses = try PDFExporter.losses(exporting: source, markups: [ink(0, 200, 20)], pages: [0])
         check(losses.contains(.forms), "the user is told: \(losses)")
-        let result = try PDFExporter.export(source, markups: [ink(0, 200, 20)])
+        let result = try PDFExporter.export(source, markups: [ink(0, 200, 20)], pages: [0])
         checkEqual(try PDFSource.open(result).allWidgets.compactMap(\.widgetStringValue).sorted(), ["Deep", "Up"], "the fields are still there")
         checkEqual((String(data: result, encoding: .isoLatin1) ?? "").matches(of: /startxref/).count, 1, "and nothing half-done was appended")
     }

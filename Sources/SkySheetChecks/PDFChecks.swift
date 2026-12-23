@@ -11,6 +11,7 @@ import SkySheetMCPKit
 @MainActor
 func pdfChecks() {
     pdfFileChecks()
+    pdfAppendChecks()
     pdfExportChecks()
     pdfMarkupChecks()
     pdfFormChecks()
@@ -116,8 +117,11 @@ struct ShownPicture {
         }
         var count = 0
         for y in 0..<height {
-            for x in 0..<width where !hole.contains(CGPoint(x: (CGFloat(x) + 0.5) / scale, y: (CGFloat(y) + 0.5) / scale)) {
+            for x in 0..<width {
                 let index = (y * width + x) * 4
+                // 绝大多数像素两边一样，先放过去：自检是调试版，逐个细看太慢。
+                if pixels[index] == other.pixels[index], pixels[index + 1] == other.pixels[index + 1], pixels[index + 2] == other.pixels[index + 2] { continue }
+                if hole.contains(CGPoint(x: (CGFloat(x) + 0.5) / scale, y: (CGFloat(y) + 0.5) / scale)) { continue }
                 if close(index, x, y, in: other) { continue }
                 if !(-1...1).contains(where: { dy in (-1...1).contains { dx in close(index, x + dx, y + dy, in: other) } }) { count += 1 }
             }
