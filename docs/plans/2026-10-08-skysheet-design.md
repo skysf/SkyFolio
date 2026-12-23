@@ -52,7 +52,7 @@ SkySheet 是一个**给 AI 用的**轻量 macOS 表格工具：
 | 17 | AI 客户端 | Claude Code 和 Claude 桌面版的普通聊天（9.5 节） | 协议层是通用的。第一版只接 Claude Code；2026-10-09 作者要桌面版的普通聊天（不是它的 Code 页，那里跑的就是 Claude Code）也能用。Codex 等以后要了再加 |
 | 18 | 敏感信息 | 不做脱敏 | 作者确认数据里没有身份证号、手机号这类信息 |
 | 19 | 测试数据 | 只提交编造的样例，比如 `Fixtures/loan.xlsx`（照腾讯文档导出的贷款表做的，数据全是虚构的，来历见 `Fixtures/README.md`）；`SampleData/` 永不入库 | 仓库是公开的，真实表格不进仓库；样例也只放编造的数据（2026-12-18 定） |
-| 20 | 仓库流程 | main 禁止直推，走 PR，CI 绿了才合；CI 一个 PR 一轮最多占 2 台 macOS 机器（2026-11-16 起，原来是 1 台；第十一节） | 和 SrtFlow 一样；免费档同时最多 5 台 macOS，是整个账号共用的。2026-11-16 作者定本机不跑全量自检、CI 多用几台 |
+| 20 | 仓库流程 | main 禁止直推，走 PR，CI 绿了才合；CI 一次只占 1 台 macOS 机器（2026-12-24 起；2026-11-16 到那时是 2 台；第十一节） | 和 SrtFlow 一样；免费档同时最多 5 台 macOS，是整个账号共用的。2026-11-16 作者定本机不跑全量自检、CI 多用几台 |
 | 21 | 代码 | 按职责拆文件，一个文件大约 500 行就考虑拆，不设守卫脚本；多用泛型和共用内核，不复制第二份 | 作者定：方便维护、效率高就好，不必像 SrtFlow 那么严 |
 | 22 | 语言 | 界面先只做英文；注释和文档用中文；给模型看的 MCP 文字用英文 | 作者 2026-10-08 定：先做英文版，中文以后再加。界面文字一律用 `String(localized:)`、开发语言英文，以后加中文只是补翻译。本机只有命令行工具，没有编 String Catalog（.xcstrings）的 xcstringstool（2026-10-08 实测），所以翻译照 SrtFlow 用 `.lproj/Localizable.strings`。本文引号里的界面文字只写意思，实际是英文 |
 | 23 | AI 署名 | 每张 AI 的 sheet 记下是哪个 AI 建的、最后是谁改的；页签上显示 AI 的名字（如 Claude）；存进文件，下次打开还在；不写进 sheet 名 | 作者要求；以后会让用户接别的 AI，得分得清是谁写的。不进 sheet 名：名字会变长（Excel 限 31 个字符），换了 AI 再改时名字里的署名也会过时。做法见 9.3 节 |
@@ -905,6 +905,7 @@ Tools by need:
     success 才过。不用 always() 的话，前面一失败它就被跳过，GitHub 把「跳过」的必过检查当成通过，就是假绿。
   - SkySheetChecks 不再分片：要改自检程序本身，只省几十秒，还要多占 SrtFlow 的名额。
   - 2026-11-26 作者改定：默认在本机编译，只跑和改动相关的小测试；完整自检、UI 套件、模拟器这些重的照旧放 CI（`docs/development.md`）。
+  - 2026-12-24 作者定：机器优先给 SkyCut，SkyFolio 一次只占 1 台（`max-parallel: 1`），两份任务一份跑完再跑另一份。
 - 打包也能在 CI 上编（`.github/workflows/build-app.yml`，2026-11-16）：只手动触发（`gh workflow run build-app.yml -f version=x.y.z`），
   PR 和 push 不跑。版本号先按 `x.y.z` 校验、只经环境变量进脚本（防注入）。CI 上没有签名身份，`sign-app.sh` 按设计
   退回 ad-hoc；产物用 `ditto` 打成 zip 传成 artifact（保留 7 天），拿下来在本机用 `sign-app.sh` 重签。DMG 不传：
@@ -1126,3 +1127,5 @@ Tools by need:
 - 2026-11-29 作者调整近期优先级为 Markdown 只读、Word 只读，确认以 Microsoft Word 生成的 `.docx` 验收，M10 向所有人开放。
 - 2026-11-29 作者拍板统一工作区主页（方案 B）：单窗口左侧项目栏 + 顶部多标签 + 同窗分屏，支持 Recent/Pinned + 纯文件夹项目、本机/iCloud Drive 存储选择、空白 `.xlsx`/`.md` 新建、Mac 首页多 AI 客户端实时连接状态与一键复制配置提示词，以及 MCP `list_workspace` / `create_file` / `manage_workspace`（默认 L2，可选 L3，删除需用户确认并移入废纸篓）。详见 `docs/plans/2026-11-29-workspace-home.md`。
 - 2026-12-13 作者定去掉「AI 改动按 ⌘S 才写回」的设置开关：多余、步骤多。AI 的改动和用户的一样直接存，退回靠版本历史；以后 Markdown 的 AI 编辑（M9）也照这条。底栏和 `get_status` 从此读同一个保存状态（`docs/architecture/mcp.md` 第 9 条）。
+- 2026-12-23 作者定把 PDFMark 的功能并进来（M11）：三端打开、标注、导出 PDF，原 PDF 不改，AI 只读。详见 `docs/plans/2026-12-23-pdf.md`。
+- 2026-12-24 作者定 CI 一次只占 1 台 macOS，机器优先给 SkyCut。
