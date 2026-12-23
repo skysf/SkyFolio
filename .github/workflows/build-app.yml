@@ -31,6 +31,10 @@ jobs:
     name: build-app
     runs-on: macos-26
     timeout-minutes: 30
+    # 和 checks.yml 的自检共用一个编号，打包时也不多占机器。
+    concurrency:
+      group: macos-0
+      queue: max
     env:
       # 输入只经 env 进 run:，脚本里不直接写 ${{ inputs.version }}：那样输入里的引号、$() 会被当成脚本执行。
       VERSION: ${{ inputs.version }}

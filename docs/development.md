@@ -6,14 +6,34 @@
 
 - **默认在本机编译，只跑和这次改动相关的小测试；重的测试放 CI。**
   - 本机：`swift build --arch arm64`；改到哪块就跑哪块的自检，比如改了 AI 跑 `nice -n 10 scripts/check-ui.sh ai`；改了表格画法截一张图看（下面「看显示效果」）。
-  - CI：完整的 `scripts/check-all.sh`（拆成 core、ui 两份）、全部 UI 自检套件、iPhone 和 iPad 模拟器。每个 PR 都会跑，本机不用重复。
-    模拟器只在改动碰到移动端用得到的东西时才跑（下面「编译和自检」）。
+  - CI：完整的 `scripts/check-all.sh`、全部 UI 自检套件、iPhone 和 iPad 模拟器，本机不用重复。什么时候跑哪些见下面「CI 怎么跑」。
   - 测速、标准截图集也重，改了画法才跑。在本机跑要挑机器空的时候，数字只和同一台机器上的比。
 - 这台电脑是 16 GB 的 M1，作者同时还在跑别的项目：本机编译、测试都加 `nice -n 10`，不跟作者手上的活抢；内存明显吃紧时先停下，改放 CI。
 - 测试只在后台跑：不弹窗、不抢焦点、不模拟键鼠。
-- GitHub 同一时间最多给一个账号 5 台 macOS，所有项目共用（公开、私有都算）。机器优先给 SkyCut：SkyFolio 一次只占 1 台
-  （作者 2026-12-24 定，`checks.yml` 的 `max-parallel: 1`），排队就等，不去动别的项目的 CI。一轮因此更久，改动攒够了再推。
-  CI 因为分不到机器被取消，默认重跑、接着排队。想用本机的结果代替 CI 合并，每次都要先问作者、单独同意
+
+## CI 怎么跑（作者 2026-12-24 定）
+
+- **机器优先给 SkyCut**：GitHub 同一时间最多给一个账号 5 台 macOS，所有项目共用，SkyCut 一轮就能用满。SkyCut 在用时 SkyFolio 只占
+  1 台，它没在用时最多 3 台。排队就等，不去动别的项目的 CI。
+- **推代码用 `scripts/ci.py push`，不直接 `git push`**，放后台跑。它看一眼 SkyCut 用没用机器，把台数写进仓库变量 `MACOS_SLOTS`
+  （一刻钟内有效，没写就按 1 台），推上去，等到跑完，列出没过的那几行；移动端没过就把截图和日志下载到临时目录。
+  等的时候 SkyCut 开始排队，而我们刚开跑、占着不止 1 台，它会取消这一轮，改成 1 台重跑。
+- **什么时候跑什么**：
+
+  | 情况 | 跑什么 |
+  |---|---|
+  | 草稿 PR | 每次推送只跑 Mac 自检，几分钟 |
+  | 正式 PR，或者草稿转正式 | 全套：Mac 自检、iPhone（iOS 18.6）、iPad（iPadOS 26.5） |
+  | 合进 main | PR 分支包含合并前的 main、合并后一个字没多，就是已经测过，不再跑；否则跑全套 |
+  | 只影响 Mac | 不跑模拟器 |
+  | 只改文档 | 不占 macOS 机器 |
+
+  后两行由 `scripts/ci-scope.sh` 按改到的路径判断（2026-12-13 定），拿不准就全跑。新加 Mac 专用的目标时，把它补进脚本的白名单。
+- **写功能先开草稿 PR**，要看移动端就点名跑一份，不用等全套：`scripts/ci.py run iphone`，还有 `ipad`、`mobile`（两台都跑）、
+  `ui`（只跑 macOS 15 上的界面自检；本机是 26，只有 15 上才有的问题靠它）。改完用 `gh pr ready` 转正式，跑全套。
+- 合并要求的 `check-all` 只有全套跑过才会有。草稿和点名跑的那几轮叫 `partial checks`，不能顶替。
+- 合并前让 PR 分支跟上 main，合并后就不用再跑一遍。
+- CI 因为分不到机器被取消，默认重跑、接着排队。想用本机的结果代替 CI 合并，每次都要先问作者、单独同意
   （2026-12-17 只为 PR #43 破例过一次，硬规矩第 7 条没改）。
 
 ## 编译和自检
@@ -21,11 +41,7 @@
 - 编译：`swift build --arch arm64`。这台 M1 的终端跑在 Rosetta 下，不带 `--arch arm64` 会编成 x86_64。
 - 自检：`scripts/check-all.sh`（本机和 CI 跑同一个，耗时随合成表负载与机器变化）。本机没有 XCTest 和 Swift Testing，自检是 `SkySheetChecks`
   可执行程序：新功能就在 `Sources/SkySheetChecks/` 里加一个 `*Checks.swift`，再在 `main.swift` 里调用。
-  CI 把它拆成两份 macOS 任务，一份跑完再跑另一份：`scripts/check-all.sh core`（编译、SkySheetChecks、SampleData 守卫）和
-  `scripts/check-all.sh ui`（UI 自检）。两份还分别跑一个移动端配置，覆盖 iPadOS 26.5 和 iOS 18.6。汇总的 `check-all` 两边都 success 才绿。
-  移动端配置由 `scripts/ci-scope.sh` 决定跑不跑（作者 2026-12-13 定）：改动全落在 Mac App、Mac 自检、MCP、文档、
-  `packaging/`（除了移动端也用的 `Assets.xcassets`）、`scripts/`（除了 `check-ios.sh` 和它自己）里就跳过，一轮约 3 分钟；共用库、`Package.swift`、`Fixtures/`、
-  `Mobile/`、新加的目录和 `checks.yml` 都照跑。跳的是步骤，`check-all` 照样报成功。新加 Mac 专用的目标时，把它补进脚本的白名单。
+  CI 把它拆成两份：`scripts/check-all.sh core`（编译、SkySheetChecks、SampleData 守卫，macOS 26）和 `scripts/check-all.sh ui`（UI 自检，macOS 15）。
   不带参数就是全部 Mac 自检，重，默认交给 CI。
   移动端失败的用例会在同一台模拟器上自动再跑一次，重跑才过的在 PR 上标黄色警告。模拟器的「文件」服务自己交不出所选文件时
   （系统日志里 FP -1005），选文件那条只记警告、不判失败；怎么认定写在 `scripts/check-ios.sh`。
