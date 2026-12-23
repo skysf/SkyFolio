@@ -198,6 +198,141 @@ func pdfDraftChecks() {
         checkEqual(try store.load(for: filled, source: source)?.markups, [marks[2]], "hearing about the same move again keeps its own draft")
         checkEqual(try setAside(store, "replaced").count, 1)
     }
+
+    group("pdf drafts: changing only the letter case keeps the markup") {
+        let folder = try makeTemporaryDirectory(), fm = FileManager.default
+        let old = folder.appendingPathComponent("Guide.pdf"), new = folder.appendingPathComponent("guide.pdf")
+        // 第一种是存草稿时看不到原文件（正好被挪开），没记下文件序号，只能照旧名字的写法找。
+        for recorded in [false, true] {
+            let store = PDFDraftStore(root: folder.appendingPathComponent("Drafts-\(recorded)"))
+            if recorded { try source.write(to: old) }
+            try store.save(marks, for: old, source: source)
+            if recorded { try fm.moveItem(at: old, to: new) } else { try source.write(to: new) }
+            try store.move(from: old, to: new)
+            check((try? draftURL(store, "draft.json")) != nil, "one draft, not two")
+            checkEqual(try store.load(for: new, source: source)?.markups, marks, "file number recorded: \(recorded)")
+            try fm.removeItem(at: new)
+        }
+        // 改完名、宿主还没来说，又存了一次：后存的算数。之后清空标注，旧的那份不能再冒出来。
+        let store = PDFDraftStore(root: folder.appendingPathComponent("Drafts-late"))
+        try source.write(to: old)
+        try store.save(marks, for: old, source: source)
+        try fm.moveItem(at: old, to: new)
+        try store.save([marks[2]], for: old, source: source)
+        try store.move(from: old, to: new)
+        checkEqual(try store.load(for: new, source: source)?.markups, [marks[2]], "the later save wins")
+        try store.save([], for: new, source: source)
+        check(try store.load(for: new, source: source) == nil, "and the earlier one does not come back")
+    }
+
+    group("pdf drafts: found again after the file moved while SkyFolio was closed") {
+        /// 一份存好草稿的 Guide.pdf。body 里挪文件，再像重新打开 App 那样去读。
+        func closed(_ body: (PDFDraftStore, URL, URL) throws -> Void) throws {
+            let folder = try makeTemporaryDirectory(), file = folder.appendingPathComponent("Guide.pdf")
+            let store = PDFDraftStore(root: folder.appendingPathComponent("Drafts"))
+            try source.write(to: file)
+            try store.save(marks, for: file, source: source)
+            try body(store, file, folder)
+        }
+        let fm = FileManager.default
+        try closed { store, file, folder in
+            let shelf = folder.appendingPathComponent("书架"), moved = shelf.appendingPathComponent("Harbor 港口.pdf")
+            try fm.createDirectory(at: shelf, withIntermediateDirectories: true)
+            try fm.moveItem(at: file, to: moved)
+            let draft = try store.load(for: moved, source: source)
+            checkEqual(draft?.markups, marks, "renamed and moved")
+            checkEqual(draft?.sourceChanged, false)
+            check((try? draftURL(store, "draft.json")) != nil, "moved over, not copied")
+            // 再改一次名，旧名字下又有了别的文件：草稿记的位置得跟着更新，才知道原来那里已经空了。
+            try source.write(to: file)
+            let again = folder.appendingPathComponent("Again.pdf")
+            try fm.moveItem(at: moved, to: again)
+            checkEqual(try store.load(for: again, source: source)?.markups, marks, "moved a second time")
+            check(try store.load(for: file, source: source) == nil, "a new file at the first name has none")
+            // 清空以后就是没有了，换个名字也不会冒出来。
+            try store.save([], for: again, source: source)
+            try fm.moveItem(at: again, to: moved)
+            check(try store.load(for: moved, source: source) == nil, "cleared markup stays cleared")
+        }
+        try closed { store, file, folder in
+            let renamed = folder.appendingPathComponent("guide.pdf")
+            try fm.moveItem(at: file, to: renamed)
+            checkEqual(try store.load(for: renamed, source: source)?.markups, marks, "only the letter case changed")
+        }
+        try closed { store, file, folder in
+            let renamed = folder.appendingPathComponent("Changed.pdf")
+            let handle = try FileHandle(forWritingTo: file)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data("more".utf8))
+            try handle.close()
+            try fm.moveItem(at: file, to: renamed)
+            let draft = try store.load(for: renamed, source: Data(contentsOf: renamed))
+            checkEqual(draft?.markups, marks, "edited, then renamed")
+            checkEqual(draft?.sourceChanged, true, "and the user is asked to check positions")
+        }
+        // 目标名字下有一份别的文件留下的草稿：挪过来的文件用自己的，那份挪到一边。
+        try closed { store, file, folder in
+            let other = folder.appendingPathComponent("Other.pdf")
+            try source.write(to: other)
+            try store.save([marks[0]], for: other, source: source)
+            try fm.removeItem(at: other)
+            try fm.moveItem(at: file, to: other)
+            checkEqual(try store.load(for: other, source: source)?.markups, marks, "its own draft, not the one left by the replaced file")
+            checkEqual(try setAside(store, "replaced").count, 1)
+        }
+        // 图片坏了的草稿也要跟过来、照实报错，不能当成没有。
+        try closed { store, file, folder in
+            let renamed = folder.appendingPathComponent("Damaged.pdf")
+            try spoil(draftURL(store, draftFiles(store).first { $0 != "draft.json" } ?? ""))
+            try fm.moveItem(at: file, to: renamed)
+            checkThrows(PDFDraftError.unreadable) { try store.load(for: renamed, source: source) }
+        }
+    }
+
+    group("pdf drafts: a copy never gets the original's markup") {
+        let folder = try makeTemporaryDirectory(), fm = FileManager.default
+        let store = PDFDraftStore(root: folder.appendingPathComponent("Drafts"))
+        let file = folder.appendingPathComponent("Contract.pdf"), copy = folder.appendingPathComponent("Contract copy.pdf")
+        let link = folder.appendingPathComponent("Link.pdf"), backup = folder.appendingPathComponent("Backup.pdf")
+        try source.write(to: file)
+        try store.save(marks, for: file, source: source)
+        // 访达的「复制」连创建时间都一样，内容也一样，只有序号不同。
+        try fm.copyItem(at: file, to: copy)
+        check(try store.load(for: copy, source: source) == nil, "while the original is there")
+        try fm.linkItem(at: file, to: link)
+        check(try store.load(for: link, source: source) == nil, "a second name for a file that is still there")
+        checkEqual(try store.load(for: file, source: source)?.markups, marks, "the original keeps its markup")
+        try fm.removeItem(at: link)
+        // 有的程序存文件时把原来那份改名当备份，在原处写新的：标注留给原处的那份。
+        try fm.moveItem(at: file, to: backup)
+        try source.write(to: file)
+        check(try store.load(for: backup, source: source) == nil, "a new file took the original's place")
+        checkEqual(try store.load(for: file, source: source)?.markups, marks, "and keeps the markup")
+        try fm.removeItem(at: file)
+        check(try store.load(for: copy, source: source) == nil, "nor after the original was deleted")
+    }
+
+    group("pdf drafts: opening stays quick with thousands of drafts") {
+        let folder = try makeTemporaryDirectory(), fm = FileManager.default
+        let store = PDFDraftStore(root: folder.appendingPathComponent("Drafts"))
+        let file = folder.appendingPathComponent("Guide.pdf"), renamed = folder.appendingPathComponent("Renamed.pdf"), plain = folder.appendingPathComponent("Plain.pdf")
+        for url in [file, plain] { try source.write(to: url) }
+        try store.save((0..<20).map { PDFMarkup(page: $0, frame: marks[0].frame, content: marks[0].content) }, for: file, source: source)
+        let draft = try String(contentsOf: draftURL(store, "draft.json"), encoding: .utf8)
+        let number = try "\"number\":\(fm.attributesOfItem(atPath: file.path)[.systemFileNumber] as? Int ?? 0)"
+        check(draft.contains(number), "test setup")
+        for index in 0..<3000 {
+            let other = store.root.appendingPathComponent(String(format: "%064x", index))
+            try fm.createDirectory(at: other, withIntermediateDirectories: true)
+            try Data(draft.replacingOccurrences(of: number, with: "\"number\":\(index)").utf8).write(to: other.appendingPathComponent("draft.json"))
+        }
+        let start = Date()
+        check(try store.load(for: plain, source: source) == nil, "a PDF without markup")
+        let seconds = Date().timeIntervalSince(start)
+        check(seconds < 1, "looking through 3000 drafts took \(seconds) s")
+        try fm.moveItem(at: file, to: renamed)
+        checkEqual(try store.load(for: renamed, source: source)?.markups.count, 20, "and the right one is still found")
+    }
 }
 
 /// 唯一那份草稿文件夹里的文件名。

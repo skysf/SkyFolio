@@ -40,10 +40,12 @@ public struct PDFDraftStore: Sendable {
     }
 
     /// 没有草稿返回 nil；草稿在但读不懂就抛错，不能当成没有，不然下次保存会盖掉它。
+    /// SkyFolio 没开着的时候文件改了名、挪了地方，草稿还在旧名字下面，也在这里接过来。
     public func load(for file: URL, source: Data) throws -> Draft? {
         try Self.known.withLock { known in
             let folder = folder(for: file)
             do {
+                try claim(folder, for: file, &known)
                 guard let manifest = try manifest(in: folder) else { return nil }
                 // 同一张图可以盖在每一页上：只读一次，各页共用内存里的那一份。
                 var photos: [String: Data] = [:]
@@ -106,7 +108,8 @@ public struct PDFDraftStore: Sendable {
                 return Item(id: markup.id, page: markup.page, frame: markup.frame, content: content)
             }
             // 先有图片，再换说明：说明在，它提到的图片就一定都在。旧图片最后才收。
-            let next = Manifest(version: Manifest.current, source: Self.digest(source), file: SourceFile(file) ?? previous?.file, items: items)
+            let next = Manifest(version: Manifest.current, source: Self.digest(source), file: SourceFile(file) ?? previous?.file,
+                                path: key(PDFFileIdentity.realPath(file)), items: items)
             try write(JSONEncoder().encode(next), to: folder.appendingPathComponent(Self.manifestName))
             for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where name != Self.manifestName && !images.contains(name) {
                 try? fm.removeItem(at: folder.appendingPathComponent(name))
@@ -121,13 +124,20 @@ public struct PDFDraftStore: Sendable {
         try Self.known.withLock { known in
             let fm = FileManager.default
             let from = folder(for: old), to = folder(for: new)
-            guard from != to else { return }
-            let arrives = fm.fileExists(atPath: from.path)
-            // 旧位置没有草稿，也可能是早就搬过来了：同一次改名来问两遍，第二遍不能把它自己的草稿当成别人的。
-            if fm.fileExists(atPath: to.path), arrives || !belongs(to, to: new) { try setAside(to, "replaced", &known) }
-            guard arrives else { return }
-            try fm.moveItem(at: from, to: to)
-            known[to.path] = known.removeValue(forKey: from.path)
+            // 只改了大小写时，旧地址按磁盘现在的样子认出来就是新名字，要照原来的写法再找一次。
+            let written = folder(at: PDFFileIdentity.realPath(old.deletingLastPathComponent()) + "/" + old.lastPathComponent)
+            guard from != to || written != to else { return }
+            let there = try? manifest(in: to)
+            // 新位置的草稿也可能就是它自己的：同一次改名来问两遍，或者改名以后已经又存过。
+            let own = there?.file != nil && there?.file == SourceFile(new)
+            guard let left = [from, written].first(where: { $0 != to && fm.fileExists(atPath: $0.path) }) ?? leftBehind(by: new, except: to) else {
+                if from != to, there != nil, !own { try setAside(to, "replaced", &known) }
+                return
+            }
+            // 两份都是它的，留后存的那份。旧的也不能留在原处，不然用户清空标注以后它又冒出来。
+            if own, saved(to) >= saved(left) { return try setAside(left, "replaced", &known) }
+            if fm.fileExists(atPath: to.path) { try setAside(to, "replaced", &known) }
+            try carry(left, to: to, for: new, &known)
         }
     }
 
@@ -139,7 +149,9 @@ public struct PDFDraftStore: Sendable {
         /// 存草稿时原 PDF 的 SHA-256。
         let source: String
         /// 存草稿时原 PDF 是磁盘上的哪个文件。两份内容一样的合同只有它分得开。
-        let file: SourceFile?
+        var file: SourceFile?
+        /// 存草稿时原 PDF 在哪，写法和 key 一样。
+        var path: String?
         let items: [Item]
 
         var images: Set<String> {
@@ -159,14 +171,20 @@ public struct PDFDraftStore: Sendable {
         let content: Content
     }
 
-    /// 磁盘上的一个文件是哪一个。改名、挪动都不变；序号删了可能再用，所以连创建时间一起认。
+    /// 磁盘上的一个文件是哪一个。改名、挪动都不变；复制出来的是新文件，序号不一样。
     private struct SourceFile: Codable, Equatable {
+        /// 哪个盘。U 盘常用的 exFAT 和 FAT 没有固定的序号，这里是 nil：只在按路径找到以后拿来核对，不凭它去找。
+        let volume: String?
         let number: UInt64
         let created: Int64
 
         init?(_ url: URL) {
+            let path = PDFFileIdentity.realPath(url)
             var info = stat()
-            guard stat(url.path, &info) == 0 else { return nil }
+            guard stat(path, &info) == 0 else { return nil }
+            // 新建一个 URL：URL 会记住以前查过的结果。
+            let disk = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeUUIDStringKey, .volumeSupportsPersistentIDsKey])
+            volume = disk?.volumeSupportsPersistentIDs == true ? disk?.volumeUUIDString : nil
             number = UInt64(info.st_ino)
             created = info.st_birthtimespec.nanoseconds
         }
@@ -225,10 +243,62 @@ public struct PDFDraftStore: Sendable {
         }
     }
 
-    /// 这份草稿是不是存给这个文件的。说明读不懂就不动它：打开时会照实说读不了，下次保存再挪开。
-    private func belongs(_ folder: URL, to file: URL) -> Bool {
-        guard let manifest = try? manifest(in: folder) else { return true }
-        return manifest.file != nil && manifest.file == SourceFile(file)
+    // MARK: - 草稿跟着文件走
+
+    /// 按路径找不到草稿，或者找到的是存给另一个文件的，就去找这个文件留在旧位置的那份，接过来。
+    ///
+    /// 只认磁盘给文件的序号，不比内容：复制出来的副本内容一模一样，可是不能带上别人的标注。序号变了就认不出，当作没有草稿，
+    /// 旧的那份留在原处不删。拷到别的盘、在别的设备上改名后由 iCloud 重新下载、改名以前又被别的程序整份重写过，都是这样；
+    /// 只要名字和位置没变，序号变了也照样按路径找得到。
+    private func claim(_ folder: URL, for file: URL, _ known: inout [String: Known]) throws {
+        let occupied = FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.manifestName).path)
+        if occupied {
+            guard let saved = try? manifest(in: folder), saved.file != SourceFile(file) else { return }
+        }
+        guard let left = leftBehind(by: file, except: folder) else { return }
+        if FileManager.default.fileExists(atPath: folder.path) { try setAside(folder, "replaced", &known) }
+        try carry(left, to: folder, for: file, &known)
+    }
+
+    /// 存给这个文件、而它已经不在那里了的草稿。
+    private func leftBehind(by file: URL, except folder: URL) -> URL? {
+        guard let identity = SourceFile(file), identity.volume != nil,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: root.path) else { return nil }
+        // 每打开一份没标注过的 PDF 都要看一遍所有草稿，所以先在原始字节里找序号，对得上的才解析。
+        let number = Data(String(identity.number).utf8)
+        // 挪到一边的，名字里有点。
+        return names.filter { !$0.contains(".") && $0 != folder.lastPathComponent }
+            .map { root.appendingPathComponent($0, isDirectory: true) }
+            .filter { candidate in
+                guard let data = try? Data(contentsOf: candidate.appendingPathComponent(Self.manifestName)), data.range(of: number) != nil,
+                      let manifest = try? manifest(in: candidate), manifest.file == identity, let path = manifest.path else { return false }
+                return isGone(path, now: file)
+            }
+            .max { saved($0) < saved($1) }
+    }
+
+    /// 旧位置上已经没有文件了吗。还有的话就不动那份草稿：可能是硬链接，也可能是别的程序把原文件改名当备份、在原处写了新的。
+    /// 没有权限看也按还在算（iPhone 上放在别的 App 里的文件），那里靠宿主记得旧地址，来调 move。
+    private func isGone(_ key: String, now file: URL) -> Bool {
+        let path = key.hasPrefix("~/") ? PDFFileIdentity.realPath(home) + key.dropFirst() : key
+        var info = stat()
+        guard stat(path, &info) != 0 else {
+            // 只改了大小写：旧的写法照样打得开，打开的就是它。
+            return PDFFileIdentity.realPath(URL(fileURLWithPath: path)) == PDFFileIdentity.realPath(file)
+        }
+        return errno == ENOENT || errno == ENOTDIR
+    }
+
+    /// 把草稿换到新名字下。先改说明里的位置再挪：中间断电的话，下次打开按文件序号还接得回来。
+    private func carry(_ from: URL, to folder: URL, for file: URL, _ known: inout [String: Known]) throws {
+        // 说明读不懂的原样跟着走，打开时再照实说。
+        if var next = try? manifest(in: from) {
+            next.file = SourceFile(file) ?? next.file
+            next.path = key(PDFFileIdentity.realPath(file))
+            try write(JSONEncoder().encode(next), to: from.appendingPathComponent(Self.manifestName))
+        }
+        try FileManager.default.moveItem(at: from, to: folder)
+        known[folder.path] = known.removeValue(forKey: from.path)
     }
 
     private func setAside(_ folder: URL, _ reason: String, _ known: inout [String: Known]) throws {
@@ -236,12 +306,17 @@ public struct PDFDraftStore: Sendable {
         known[folder.path] = nil
     }
 
+    /// 什么时候存的。
+    private func saved(_ folder: URL) -> Int64 { FileStamp(folder.appendingPathComponent(Self.manifestName))?.modified ?? 0 }
+
     /// iOS 更新 App 以后沙盒的绝对路径会变，主目录下的文件按相对路径认，和 WorkbookHistory 同一个办法。
-    private func folder(for file: URL) -> URL {
-        let path = PDFFileIdentity.realPath(file), home = PDFFileIdentity.realPath(home) + "/"
-        let key = path.hasPrefix(home) ? "~/" + String(path.dropFirst(home.count)) : path
-        return root.appendingPathComponent(Self.digest(Data(key.utf8)), isDirectory: true)
+    private func key(_ path: String) -> String {
+        let home = PDFFileIdentity.realPath(home) + "/"
+        return path.hasPrefix(home) ? "~/" + String(path.dropFirst(home.count)) : path
     }
+
+    private func folder(at path: String) -> URL { root.appendingPathComponent(Self.digest(Data(key(path).utf8)), isDirectory: true) }
+    private func folder(for file: URL) -> URL { folder(at: PDFFileIdentity.realPath(file)) }
 
     private func manifest(in folder: URL) throws -> Manifest? {
         let url = folder.appendingPathComponent(Self.manifestName)
