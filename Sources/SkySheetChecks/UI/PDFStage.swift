@@ -71,17 +71,12 @@ enum PDFSamples {
     }
 }
 
-/// 不让系统把它挪回屏幕里。
-private final class PDFGhostWindow: NSWindow {
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
-}
-
 /// 离屏窗口里的 PDF 编辑器。鼠标和键盘事件直接交给这个窗口，不经过系统。
 @MainActor
 final class PDFStage {
     let session: PDFEditSession
     let window: NSWindow
-    private var time = ProcessInfo.processInfo.systemUptime
+    private weak var pressed: NSView?
 
     convenience init(_ session: PDFEditSession, size: NSSize = NSSize(width: 1000, height: 760)) {
         self.init(session, controller: NSHostingController(rootView: PDFEditorView(session: session, chooseImage: {}, export: {})), size: size)
@@ -90,7 +85,7 @@ final class PDFStage {
     private init(_ session: PDFEditSession, controller: NSViewController, size: NSSize) {
         self.session = session
         // 不用 OffscreenWindow.make 的 defer：那样的窗口没有编号，事件认不出是给谁的。这个窗口同样从不放上屏幕。
-        window = PDFGhostWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+        window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentViewController = controller
         window.setContentSize(size)
@@ -101,18 +96,6 @@ final class PDFStage {
         self.session = session
         self.window = window
     }
-
-    /// 没排进窗口列表的窗口，系统不把鼠标事件交给里面的手势。要点、要拖的自检先调它：窗口全透明、放在屏幕外很远的地方、
-    /// 排在最后面、不收真的鼠标，用户什么也看不见，也不抢焦点。
-    func acceptEvents() {
-        window.alphaValue = 0
-        window.ignoresMouseEvents = true
-        window.collectionBehavior = [.stationary, .ignoresCycle, .transient]
-        window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
-        window.orderBack(nil)
-    }
-
-    func leave() { window.orderOut(nil) }
 
     func settle(_ milliseconds: Int = 350) async {
         try? await Task.sleep(for: .milliseconds(milliseconds))
@@ -163,19 +146,24 @@ final class PDFStage {
     }
 
     private func send(_ type: NSEvent.EventType, _ location: NSPoint, count: Int = 1) {
-        time += 0.02
-        guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: time, windowNumber: window.windowNumber,
+        guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                              context: nil, eventNumber: 0, clickCount: count, pressure: type == .leftMouseUp ? 0 : 1) else { return }
-        window.sendEvent(event)
+        // 直接交给点中的视图：从不上屏的窗口，系统不替它分发鼠标事件，SwiftUI 的手势只从视图这一层收。
+        guard let hit = window.contentView?.superview?.hitTest(location) else { return }
+        switch type {
+        case .leftMouseDown: pressed = hit; hit.mouseDown(with: event)
+        case .leftMouseUp: (pressed ?? hit).mouseUp(with: event)
+        default: (pressed ?? hit).mouseDragged(with: event)
+        }
     }
 
     func click(page: Int, at point: CGPoint, count: Int = 1) async {
         guard let place = location(page: page, point) else { return }
         for click in 1...count {
             send(.leftMouseDown, place, count: click)
-            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(30))
             send(.leftMouseUp, place, count: click)
-            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(60))
         }
         await settle()
     }
@@ -202,9 +190,8 @@ final class PDFStage {
     func type(_ text: String) { for letter in text { send(key: String(letter), code: 0) } }
 
     private func send(key: String, code: UInt16) {
-        time += 0.02
         for type in [NSEvent.EventType.keyDown, .keyUp] {
-            guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: time, windowNumber: window.windowNumber,
+            guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                                context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code) else { continue }
             window.sendEvent(event)
         }

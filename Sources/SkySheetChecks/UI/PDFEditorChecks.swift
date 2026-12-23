@@ -281,13 +281,16 @@ private func pdfCanvasChecks() async {
         session.finishEditing()
     } catch { fail("unexpected error: \(error)") }
 
+    await pdfMouseChecks()
+}
+
+@MainActor
+private func pdfMouseChecks() async {
     Checks.currentGroup = "pdf: mouse and keyboard in an offscreen window"
     do {
         let mark = PDFMarkup(page: 0, frame: CGRect(x: 100, y: 100, width: 160, height: 0), content: .text(PDFMarkupText(string: "Drag me", fontSize: 20)))
         let session = try PDFEditSession(bytes: try PDFSamples.plain(pages: 2), markups: [PDFMarkupGeometry.fitted(mark)], undoManager: UndoManager())
         let stage = PDFStage(session)
-        stage.acceptEvents()
-        defer { stage.leave() }
         await stage.settle()
         let start = session.markups[0].frame
         await stage.click(page: 0, at: CGPoint(x: start.midX, y: start.midY))
@@ -301,6 +304,7 @@ private func pdfCanvasChecks() async {
         session.undo()
         session.undo()
         checkEqual(session.markups[0].frame, start, "each drag was one undo step")
+        await stage.settle()
         await stage.click(page: 0, at: CGPoint(x: start.midX, y: start.midY), count: 2)
         check(session.isEditingText, "a double click starts typing")
         await stage.settle()
