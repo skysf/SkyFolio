@@ -251,6 +251,8 @@ enum WorkspaceSnapshotRenderer {
             // 只给看得见的 Word 标签跑 Quick Look；后台标签不画。
             controller.view = visible ? try await QuickLookSnapshotPage.webView(for: url, scratch: scratch) : NSView()
             return WorkspaceTab(document: document, viewController: controller)
+        case .pdf:
+            throw WorkspaceSnapshotError.unsupported(url.lastPathComponent) // 契约占位：Mac 那一路实现。
         }
     }
 

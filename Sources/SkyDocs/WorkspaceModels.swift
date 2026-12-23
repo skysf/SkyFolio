@@ -32,6 +32,7 @@ public enum WorkspaceFileCategory: String, CaseIterable, Codable, Sendable {
     case sheets
     case markdown
     case word
+    case pdf
     case slides
 
     public var label: String {
@@ -40,6 +41,7 @@ public enum WorkspaceFileCategory: String, CaseIterable, Codable, Sendable {
         case .sheets: String(localized: "Sheets")
         case .markdown: String(localized: "Markdown")
         case .word: String(localized: "Word")
+        case .pdf: String(localized: "PDF")
         case .slides: String(localized: "Slides")
         }
     }
@@ -50,6 +52,7 @@ public enum WorkspaceFileCategory: String, CaseIterable, Codable, Sendable {
             case .xlsx, .csv: return .sheets
             case .markdown: return .markdown
             case .word: return .word
+            case .pdf: return .pdf
             }
         }
         let ext = url.pathExtension.lowercased()

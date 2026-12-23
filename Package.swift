@@ -17,7 +17,7 @@ let package = Package(
         // Mac 文档和 iPhone / iPad 共用的文件、公式与显示规则。移动端只链接这个产品。
         .library(name: "SkyFolioWorkbook", targets: ["SkySheetCore", "SkySheetFiles", "SkySheetDisplay"]),
         .library(name: "SkyFolioTheme", targets: ["SkyFolioTheme"]),
-        .library(name: "SkyFolioDocuments", targets: ["SkyDocs", "SkyMarkdown", "SkyWord", "SkyDocumentPreview", "SkyText"]),
+        .library(name: "SkyFolioDocuments", targets: ["SkyDocs", "SkyMarkdown", "SkyWord", "SkyDocumentPreview", "SkyText", "SkyPDF", "SkyPDFEditor"]),
         .executable(name: "SkySheet", targets: ["SkySheet"]),
         // AI 客户端启动的 MCP 小程序，打包进 SkyFolio.app/Contents/Helpers/。
         .executable(name: "skyfolio-mcp", targets: ["SkySheetMCP"]),
@@ -30,6 +30,10 @@ let package = Package(
         .target(name: "SkyMarkdown", dependencies: ["SkyDocs", "SkyText", "MD4C"]),
         .target(name: "SkyWord", dependencies: ["SkyDocs", "SkyOPC"]),
         .target(name: "SkyDocumentPreview", dependencies: ["SkyDocs", "SkyMarkdown"]),
+        // PDF：标注模型、导出、草稿、给 AI 读的文字。只用系统的 PDFKit，三端共用。
+        .target(name: "SkyPDF", dependencies: ["SkyDocs"]),
+        // PDF 的编辑界面（SwiftUI），三端共用；文件、面板和窗口由各端宿主负责。
+        .target(name: "SkyPDFEditor", dependencies: ["SkyPDF", "SkyFolioTheme"]),
         // zip 读写：xlsx 本质上是一个 zip 包。
         .target(name: "SkyZip"),
         .target(name: "SkyOPC", dependencies: ["SkyZip"]),
@@ -47,11 +51,11 @@ let package = Package(
         .executableTarget(
             name: "SkySheet",
             dependencies: ["SkySheetCore", "SkySheetFiles", "SkySheetDisplay", "SkySheetMCPKit", "SkyZip", "SkyFolioTheme",
-                           "SkyDocs", "SkyMarkdown", "SkyWord", "SkyDocumentPreview", "SkyText"],
+                           "SkyDocs", "SkyMarkdown", "SkyWord", "SkyDocumentPreview", "SkyText", "SkyPDF", "SkyPDFEditor"],
             path: uiChecks ? "Sources" : "Sources/SkySheet",
             exclude: uiChecks ? ["SkySheet/App/main.swift", "SkySheetCore", "SkySheetFiles", "SkySheetDisplay", "SkySheetMCPKit",
                                  "SkyZip", "SkyOPC", "SkySheetMCP", "SkyFolioTheme", "SkyText", "SkyDocs",
-                                 "SkyMarkdown", "SkyWord", "SkyDocumentPreview"] + otherChecks : [],
+                                 "SkyMarkdown", "SkyWord", "SkyDocumentPreview", "SkyPDF", "SkyPDFEditor"] + otherChecks : [],
             sources: uiChecks ? ["SkySheet", "SkySheetChecks/UI", "SkySheetChecks/Harness.swift"] : nil
         ),
         // 自检。本机只有命令行工具，没有 XCTest，也没有 Swift Testing（设计第十二节），
@@ -60,7 +64,7 @@ let package = Package(
         .executableTarget(
             name: "SkySheetChecks",
             dependencies: ["SkyZip", "SkyOPC", "SkySheetCore", "SkySheetFiles", "SkySheetDisplay", "SkySheetMCPKit",
-                           "SkyDocs", "SkyMarkdown", "SkyWord", "SkyText"],
+                           "SkyDocs", "SkyMarkdown", "SkyWord", "SkyText", "SkyPDF"],
             // AppKit 自检使用另一个入口；主自检不需要 AppKit。
             exclude: ["UI"]
         ),

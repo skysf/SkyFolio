@@ -6,6 +6,7 @@ public enum DocumentKind: String, CaseIterable, Sendable {
     case xlsx, csv
     case markdown = "md"
     case word = "docx"
+    case pdf
 
     public init?(url: URL) {
         guard let kind = Self.allCases.first(where: { $0.extensions.contains(url.pathExtension.lowercased()) }) else {
@@ -20,6 +21,7 @@ public enum DocumentKind: String, CaseIterable, Sendable {
         case .csv: ["csv", "tsv"]
         case .markdown: ["md", "markdown"]
         case .word: ["docx", "dotx", "docm"]
+        case .pdf: ["pdf"]
         }
     }
 
@@ -30,6 +32,7 @@ public enum DocumentKind: String, CaseIterable, Sendable {
         case .markdown: ["net.daringfireball.markdown"]
         case .word: ["org.openxmlformats.wordprocessingml.document", "org.openxmlformats.wordprocessingml.template",
                      "org.openxmlformats.wordprocessingml.document.macroenabled"]
+        case .pdf: ["com.adobe.pdf"]
         }
     }
 
