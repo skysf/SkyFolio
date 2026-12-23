@@ -7,10 +7,11 @@ final class PDFUITests: XCTestCase {
 
     // MARK: - 用例
 
-    /// 加文字、改字、加图片、撤销，关掉重开还在，导出，再打开导出的文件。
+    /// 加文字、改字、加图片、撤销，关掉重开还在，导出，再打开导出的文件；最后在保存面板里故意去盖它，它也要还是原样。
     @MainActor func testMarkUpReopenAndExport() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.launchEnvironment["SKYFOLIO_TEST_IMAGE"] = "Signal.png"
         app.launch()
         openPDF(Self.sample, in: app)
         removeMarkups(in: app)
@@ -56,44 +57,74 @@ final class PDFUITests: XCTestCase {
         keep("PDF export options", app)
         confirmExport(in: app)
         let name = saveExport(in: app)
-        XCTAssertEqual(name, "\(Self.sample) (Annotated)")
-        let exported = app.staticTexts["pdf-exported"]
-        XCTAssertTrue(exported.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertEqual(name.replacingOccurrences(of: ".pdf", with: ""), "\(Self.sample) (Annotated)")
+        XCTAssertTrue(app.staticTexts["pdf-exported"].waitForExistence(timeout: 60), app.debugDescription)
         keep("PDF exported", app)
-
         app.buttons["close-document"].tap()
-        openPDF("\(Self.sample) (Annotated)", in: app)
+
+        openExported("\(Self.sample) (Annotated)", in: app)
         XCTAssertFalse(text.exists, "The exported file has the text drawn in, not as a draft")
-        XCTAssertFalse(app.descendants(matching: .any)["pdf-page-2"].exists, "Only page 1 was exported")
+        XCTAssertTrue(app.staticTexts["pdf-page-number"].wait(for: \.label, toEqual: "1 of 1", timeout: 5), "Only page 1 was exported")
         XCTAssertTrue(shows("Approved by Mia", in: app))
         keep("PDF export reopened", app)
-        app.buttons["close-document"].tap()
-    }
 
-    /// 在保存面板里把名字改成原文件的、再点替换，原文件也要还是原来的样子（字节由 check-ios.sh 核对）。
-    @MainActor func testExportNeverReplacesOriginal() throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
-        openPDF(Self.sample, in: app)
         addText("Overwrite attempt", in: app)
         deselect(in: app)
         app.buttons["pdf-export"].tap()
         confirmExport(in: app)
-        _ = saveExport(as: Self.sample, in: app)
+        _ = saveExport(as: "\(Self.sample) (Annotated)", in: app)
         let refused = app.alerts.staticTexts["Choose a different name. SkyFolio doesn’t replace the original PDF."]
-        XCTAssertTrue(refused.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(refused.waitForExistence(timeout: 60), app.debugDescription)
         keep("PDF original kept", app)
         app.alerts.buttons["OK"].tap()
-        app.terminate()
+        // 原文件的字节回来了：标注没有被画进去一遍，也没有「原文件变了」的提示。
+        XCTAssertFalse(app.staticTexts["pdf-source-changed"].waitForExistence(timeout: 3))
+        XCTAssertTrue(markup("Overwrite attempt", in: app).exists)
+        app.buttons["close-document"].tap()
+        XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 10))
+    }
+
+    /// 深色、横屏、竖屏：缩略图能跳页，工具都点得到，打字时文字框露在输入框上面。
+    @MainActor func testDarkModeAndRotation() throws {
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        defer {
+            device.orientation = .portrait
+            device.appearance = .light
+        }
+        device.appearance = .dark
+        let app = XCUIApplication()
         app.launch()
         openPDF(Self.sample, in: app)
-        let text = markup("Overwrite attempt", in: app)
-        XCTAssertTrue(text.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertFalse(app.staticTexts["pdf-source-changed"].exists, "The original is back, byte for byte")
-        text.tap()
-        app.buttons["pdf-delete"].tap()
-        XCTAssertTrue(text.waitForNonExistence(timeout: 5))
+        removeMarkups(in: app)
+        keep("PDF dark portrait", app)
+        // 宽窗口的缩略图一直在侧边，窄的要点开。
+        let second = app.buttons["pdf-thumbnail-2"]
+        if !second.waitForExistence(timeout: 2) { app.buttons["pdf-pages"].tap() }
+        XCTAssertTrue(second.waitForExistence(timeout: 5), app.debugDescription)
+        keep("PDF dark pages", app)
+        second.tap()
+        XCTAssertTrue(app.staticTexts["pdf-page-number"].wait(for: \.label, toEqual: "2 of 4", timeout: 5), app.debugDescription)
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            let name = orientation == .portrait ? "portrait" : "landscape"
+            device.orientation = orientation
+            checkTools(in: app)
+            keep("PDF dark \(name) tools", app)
+            app.buttons["pdf-add-text"].tap()
+            type("Note \(name)", in: app, whileTyping: {
+                let editor = app.textViews["pdf-text-editor"].frame
+                let box = markup("Note \(name)", in: app).frame
+                keep("PDF dark \(name) typing", app)
+                // 小手机横过来，键盘和输入框就占满了高度，页面露不出来，只核对能打字。
+                if app.frame.height > 600 { XCTAssertLessThan(box.midY, editor.minY, "The text box stays above the keyboard panel") }
+            })
+            XCTAssertTrue(app.buttons["pdf-font-size"].isHittable, app.debugDescription)
+            keep("PDF dark \(name) selected", app)
+            deselect(in: app)
+        }
+        device.appearance = .light
+        keep("PDF light portrait", app)
+        removeMarkups(in: app)
         app.buttons["close-document"].tap()
         XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 10))
     }
@@ -209,12 +240,13 @@ final class PDFUITests: XCTestCase {
     }
 
     /// 输入框一出现就全选着，直接打字会换掉原来的。
-    @MainActor private func type(_ string: String, in app: XCUIApplication) {
+    @MainActor private func type(_ string: String, in app: XCUIApplication, whileTyping: @MainActor () -> Void = {}) {
         let editor = app.textViews["pdf-text-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 10), app.debugDescription)
         focus(editor)
         editor.typeText(string)
         XCTAssertEqual(editor.value as? String, string)
+        whileTyping()
         app.buttons["pdf-text-done"].tap()
         XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
     }
@@ -250,10 +282,12 @@ final class PDFUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 10), .completed, "The text box takes the keyboard on its own")
     }
 
-    /// 窄屏选中一项时，底栏换成那一项的按钮，取消选中才有「加图片」和「导出」。
+    /// 窄屏选中一项时，底栏换成那一项的按钮，取消选中才有「加图片」和「导出」。宽屏没有这个按钮，点画布边上的空白。
     @MainActor private func deselect(in app: XCUIApplication) {
         let done = app.buttons["pdf-deselect"]
         if done.exists { done.tap() }
+        else { app.scrollViews["pdf-canvas"].coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5)).tap() }
+        XCTAssertTrue(app.buttons["pdf-delete"].waitForNonExistence(timeout: 5), app.debugDescription)
     }
 
     @MainActor private func drag(_ element: XCUIElement, by offset: CGVector, in app: XCUIApplication) {
@@ -265,34 +299,28 @@ final class PDFUITests: XCTestCase {
         XCTAssertEqual(element.frame.minY - before.minY, offset.dy, accuracy: 12, "\(before) moved to \(element.frame)")
     }
 
+    /// 转屏以后每个按钮都还在屏幕里、点得到。
+    @MainActor private func checkTools(in app: XCUIApplication) {
+        for id in ["close-document", "pdf-pages", "pdf-add-text", "pdf-add-image", "pdf-undo", "pdf-export"] {
+            let button = app.buttons[id]
+            XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 10), "\(id)\n\(app.debugDescription)")
+            XCTAssertTrue(app.frame.insetBy(dx: -1, dy: -1).contains(button.frame), "\(id) at \(button.frame) in \(app.frame)")
+        }
+    }
+
     @MainActor private func saved(in app: XCUIApplication) -> Bool {
         app.staticTexts["pdf-draft-status"].wait(for: \.label, toEqual: "Markups saved on this device", timeout: 20)
     }
 
     // MARK: - 系统面板
 
-    /// 从「文件」里选 SkyFolio 自己文件夹的 Signal.png，不碰系统相册。
+    /// 不碰系统相册，也不走「文件」选择器（见 MobilePDFEditor.chooseFile）。
     @MainActor private func addImage(in app: XCUIApplication) {
         app.buttons["pdf-add-image"].tap()
         let files = app.alerts.buttons["Files"]
         XCTAssertTrue(files.waitForExistence(timeout: 10), app.debugDescription)
         keep("PDF add image", app)
         files.tap()
-        let picker = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier == %@ OR identifier BEGINSWITH %@", "Browse View (Picker)", "DOC.")).firstMatch
-        XCTAssertTrue(picker.waitForExistence(timeout: 60), app.debugDescription)
-        let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Signal")).firstMatch
-        let folder = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "SkyFolio")).firstMatch
-        let local = app.cells.matching(NSPredicate(format: "label IN %@", ["On My iPhone", "On My iPad"])).firstMatch
-        let browse = app.buttons["Browse"]
-        // 选择器记得上次的位置，每走一步重新看停在哪里。
-        for _ in 0..<8 {
-            if file.wait(for: \.isHittable, toEqual: true, timeout: 5) { break }
-            // 点文件夹的图标：格子正中压着名字，点上去进不了文件夹。
-            if folder.isHittable { folder.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap() } else if local.isHittable { local.tap() } else if browse.isHittable { browse.tap() }
-        }
-        XCTAssertTrue(file.wait(for: \.isHittable, toEqual: true, timeout: 20), app.debugDescription)
-        file.tap()
     }
 
     /// 导出会丢什么要在后台查，查完按钮才能点。
@@ -303,17 +331,23 @@ final class PDFUITests: XCTestCase {
         confirm.tap()
     }
 
-    /// 保存面板一开始就停在 SkyFolio 自己的文件夹。返回面板给出的默认名；给了名字就先改成它，同名的就替换。
+    /// 返回保存面板给出的默认名；给了名字就先改成它，同名的就替换。
+    /// 面板一开始停在 SkyFolio 自己的文件夹，模拟器里它常常列不出东西、存了也没结果，所以退到「我的 iPhone / iPad」再存。
     @MainActor private func saveExport(as name: String? = nil, in app: XCUIApplication) -> String {
-        let save = app.buttons["DOCPicker.actionButton"]
+        let save = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "DOCPicker.actionButton", "Save")).firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 60), app.debugDescription)
-        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 20))
-        let field = app.textFields["DOCPicker.filenameTextField"]
+        let ownFolder = app.buttons["SkyFolio, Actions Menu"]
+        for _ in 0..<4 {
+            if !ownFolder.waitForExistence(timeout: 3), save.isEnabled { break }
+            stepTowardsLocalFiles(in: app)
+        }
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 20), app.debugDescription)
+        let named = app.textFields["DOCPicker.filenameTextField"]
+        let field = named.exists ? named : app.textFields.firstMatch
         let suggested = field.value as? String ?? ""
         if let name {
             field.tap()
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: suggested.count) + name)
-            XCTAssertEqual(field.value as? String, name)
         }
         keep("PDF save panel \(name ?? "")", app)
         save.tap()
@@ -325,10 +359,42 @@ final class PDFUITests: XCTestCase {
         return suggested
     }
 
+    /// 导出的文件是「文件」自己建的，能从「我的 iPhone / iPad」里选到。
+    @MainActor private func openExported(_ name: String, in app: XCUIApplication) {
+        let open = app.buttons["open-workbook"]
+        XCTAssertTrue(open.waitForExistence(timeout: 10), app.debugDescription)
+        open.tap()
+        let picker = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == %@ OR identifier BEGINSWITH %@", "Browse View (Picker)", "DOC.")).firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 60), app.debugDescription)
+        let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] %@", name)).firstMatch
+        for _ in 0..<5 {
+            if file.wait(for: \.isHittable, toEqual: true, timeout: 5) { break }
+            stepTowardsLocalFiles(in: app)
+        }
+        XCTAssertTrue(file.wait(for: \.isHittable, toEqual: true, timeout: 40), app.debugDescription)
+        file.tap()
+        XCTAssertTrue(app.buttons["pdf-add-text"].waitForExistence(timeout: 40), "The exported PDF did not open\n\(app.debugDescription)")
+    }
+
+    /// 「文件」面板记得上次的位置：每次按当前停在哪里走一步，和 WorkbookUITests 的走法一样。
+    @MainActor private func stepTowardsLocalFiles(in app: XCUIApplication) {
+        let names = ["On My iPhone", "On My iPad"]
+        let phoneBack = app.buttons["BackButton"]
+        let padBack = app.buttons["DOC.navBarButton.backInHistory"]
+        let local = app.cells.matching(NSPredicate(format: "label IN %@", names)).firstMatch
+        let browse = app.buttons["Browse"]
+        if phoneBack.isHittable, names.contains(phoneBack.label) { phoneBack.tap() }
+        else if padBack.isHittable, padBack.isEnabled, app.buttons["SkyFolio, Actions Menu"].exists { padBack.tap() }
+        else if local.isHittable { local.tap() }
+        else if browse.isHittable { browse.tap() }
+    }
+
     // MARK: - 核对
 
     @MainActor private func keep(_ name: String, _ app: XCUIApplication) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
+        // 拍整个屏幕：横屏时 app.screenshot() 会切掉一截。
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)

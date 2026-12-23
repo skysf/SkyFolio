@@ -34,7 +34,7 @@ struct MobilePDFEditor: View {
                 // 不用 confirmationDialog：iOS 26 起它是带箭头的浮层，箭头会指着页面中间的空白处。
                 .alert(String(localized: "Add Image"), isPresented: $choosingImage) {
                     Button(String(localized: "Photo Library")) { choosingPhoto = true }
-                    Button(String(localized: "Files")) { choosingFile = true }
+                    Button(String(localized: "Files")) { chooseFile() }
                     Button(String(localized: "Cancel"), role: .cancel) {}
                 }
                 // 系统的选择器在另一个进程里，只把选中的那张交过来，不需要相册权限。
@@ -145,6 +145,17 @@ struct MobilePDFEditor: View {
             guard let data = try await item.loadTransferable(type: Data.self) else { throw CocoaError(.fileReadUnknown) }
             try pdf.session.addImage(data)
         }
+    }
+
+    private func chooseFile() {
+        #if DEBUG
+        // 模拟器里「文件」选择器进不了 App 自己的文件夹（iOS 27.2，2026-12-24）。UI 测试直接给出 Documents 里的图片名，
+        // 后面读文件、加图片走的是同一条路。
+        if let name = ProcessInfo.processInfo.environment["SKYFOLIO_TEST_IMAGE"] {
+            return addFile(.success(URL.documentsDirectory.appendingPathComponent(name)))
+        }
+        #endif
+        choosingFile = true
     }
 
     private func addFile(_ result: Result<URL, Error>) {

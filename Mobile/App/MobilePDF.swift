@@ -179,24 +179,24 @@ final class MobilePDF {
     func pauseMonitoring() { presenter.pause() }
 
     func resumeMonitoring() async {
+        // 保存面板开着时切出去又回来：等面板关掉再继续（saveFinished）。
+        guard savingDigest == nil else { return }
         presenter.resume()
         await diskChanged()
     }
 
     func diskChanged() async {
+        guard savingDigest == nil else { return }
         reloadGeneration += 1
         let generation = reloadGeneration
-        let access = access, current = source, exported = savingDigest
+        let access = access, current = source
         do {
-            let (next, isExport) = try await Task.detached(priority: .userInitiated) { () -> (Loaded?, Bool) in
+            let next = try await Task.detached(priority: .userInitiated) { () -> Loaded? in
                 let bytes = try Self.read(access)
-                guard bytes != current else { return (nil, false) }
-                if let exported, SHA256.hash(data: bytes) == exported { return (nil, true) }
-                return (Loaded(bytes: bytes, document: try PDFEditSession.prepare(bytes)), false)
+                guard bytes != current else { return nil }
+                return Loaded(bytes: bytes, document: try PDFEditSession.prepare(bytes))
             }.value
-            guard generation == reloadGeneration else { return }
-            // 等面板交回结果再放回去（saveFinished），现在写会和它抢。
-            if isExport { return }
+            guard generation == reloadGeneration, savingDigest == nil else { return }
             changedWhileTyping = next != nil && session.isEditingText
             guard let next, !changedWhileTyping else { return }
             // 撤销记录是照旧版 PDF 记的，换了原文件就从头记。
@@ -229,6 +229,8 @@ final class MobilePDF {
         }.value
         exported = file
         savingDigest = digest
+        // 面板可能要写的正是原文件。这段时间不监听，它写它的；关掉以后 saveFinished 自己去核对。
+        presenter.pause()
     }
 
     /// 保存面板关掉以后调用，不管存没存。返回 false 表示存的位置正是原文件，已经放回原样，等于没导出。
@@ -241,7 +243,7 @@ final class MobilePDF {
         }.value
         if replaced { await putBackOriginal() }
         savingDigest = nil
-        await diskChanged()
+        await resumeMonitoring()
         return !replaced
     }
 
