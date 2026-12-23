@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 3
       matrix:
         include:
           - suite: ui
@@ -70,7 +70,7 @@ jobs:
         run: scripts/check-all.sh "${{ matrix.suite }}"
 
       - name: Build SkyFolio and verify Files, autosave and version history
-        if: steps.scope.outputs.mobile == 'true'
+        if: ${{ !cancelled() && steps.scope.outputs.mobile == 'true' }}
         env:
           SKYFOLIO_SIM_FAMILY: ${{ matrix.family }}
           SKYFOLIO_SIM_RUNTIME: ${{ matrix.runtime }}
