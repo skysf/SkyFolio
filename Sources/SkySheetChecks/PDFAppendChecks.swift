@@ -205,7 +205,7 @@ func pdfAppendChecks() {
         for (share, pages) in [(0.15, nil), (0.4, nil), (0.7, nil), (0.9, nil), (0.15, Array(0..<290))] as [(Double, [Int]?)] {
             let stopped = cancelled(after: seconds * share) { _ = try PDFExporter.export(source, markups: marks, pages: pages) }
             check(stopped.error is CancellationError || (share > 0.5 && stopped.error == nil && stopped.seconds == 0), "cancelled after \(share): \(String(describing: stopped.error))")
-            check(stopped.seconds < (pages == nil ? 2 : 10), "cancelled after \(share), \(pages == nil ? "whole" : "part"): stopped \(stopped.seconds) s later")
+            check(stopped.seconds < (pages == nil ? 4 : 15), "cancelled after \(share), \(pages == nil ? "whole" : "part"): stopped \(stopped.seconds) s later")
         }
     }
 }

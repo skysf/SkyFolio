@@ -154,7 +154,7 @@ package enum PDFSyntax {
         /// 空白和注释。正常只有一两个字节；一大片的要记账，正常文件里没有，所以往重里算：几十万个对象可以都指着同一片空白。
         package mutating func skipSpace() {
             let begin = position
-            defer { if position - begin > 64 { _ = budget?.spend((position - begin) * 64) } }
+            defer { if position - begin > 64 { _ = budget?.spend((position - begin) * 256) } }
             while let byte {
                 if Self.isSpace(byte) { position += 1 } else if byte == UInt8(ascii: "%") {
                     while let byte = self.byte, byte != 10, byte != 13 { position += 1 }

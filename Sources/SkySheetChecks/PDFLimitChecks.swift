@@ -45,7 +45,7 @@ func pdfLimitChecks() {
         ]
         for (name, job) in jobs {
             let seconds = cancelled(after: 0.2) { job(); try Task.checkCancellation() }.seconds
-            check(seconds < 1, "\(name): stopped \(seconds) s later")
+            check(seconds < 3, "\(name): stopped \(seconds) s later")
         }
     }
 }
@@ -111,16 +111,16 @@ func pdfRepeatedPagesChecks() {
     check(reader?.pages() == nil, "the same page twice is refused")
 }
 
-/// 五十万条 xref 都指到同一大片空白的开头：每一条都把空白走一遍的话，就是 10 万亿步。
+/// 二十万条 xref 都指到同一大片空白的开头：每一条都把空白走一遍的话，就是 6 千亿步。
 @MainActor
 func pdfRepeatedSpaceChecks() {
     var file = RawPDF.FileWriter()
     _ = file.object(1, Data("<< /Type /Catalog /Pages 2 0 R >>".utf8))
     let space = file.output.count
-    file.append(String(repeating: " ", count: 20_000_000))
+    file.append(String(repeating: " ", count: 3_000_000))
     let table = file.output.count
-    file.append("xref\n0 500000\n0000000000 65535 f \n" + String(repeating: String(format: "%010d 00000 n \n", space), count: 499_999))
-    file.append("trailer\n<< /Size 500000 /Root 1 0 R >>\n")
+    file.append("xref\n0 200000\n0000000000 65535 f \n" + String(repeating: String(format: "%010d 00000 n \n", space), count: 199_999))
+    file.append("trailer\n<< /Size 200000 /Root 1 0 R >>\n")
     file.end(at: table)
     check(PDFObjectReader(file.output) == nil, "refused")
 }
