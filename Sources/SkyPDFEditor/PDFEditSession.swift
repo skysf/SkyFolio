@@ -18,6 +18,9 @@ public enum PDFEditError: Error, LocalizedError, Equatable {
 /// 一份打开的 PDF 的编辑状态，三端共用。只管内存里的标注、选中项和撤销；
 /// 读写文件、草稿、选图片和导出面板由各端的宿主负责。
 ///
+/// 可以同时给几个 PDFEditorView 用（iPad 上同一份 PDF 开在两个窗口）：内容、选中项、撤销、正在输入的字是同一份，
+/// 一边改了另一边马上看到；滚动、缩放、当前页各看各的（PDFCanvasModel）。
+///
 /// 正在输入的文字先放在 `editing` 里，`finishEditing()` 才落进 `markups`、算一步撤销。
 /// 宿主在关闭、退出、进后台和导出之前都要调它，不然最后打的那几个字不在草稿里。
 @MainActor
@@ -37,8 +40,11 @@ public final class PDFEditSession {
     public var selection: UUID? {
         didSet { if let editing, editing.id != selection { finishEditing() } }
     }
-    /// 当前页，从 0 开始。新加的内容放在这一页。画布滚动时跟着变；从外面改它，画布就跳到那一页。
-    public var page = 0
+    /// 当前页，从 0 开始。新加的内容放在这一页。开着几个视图时，是最近用过的那个正在看的页。
+    /// 视图滚动时跟着变；从外面改它，最近用过的那个视图就跳过去，别的视图不动。
+    public var page = 0 {
+        didSet { if let canvas, canvas.page != currentPage { canvas.show(page: currentPage) } }
+    }
     @ObservationIgnored public let undoManager: UndoManager?
     /// 每次改动（包括撤销、重做）之后调用，宿主在这里存草稿。拖动过程中不调，松手才算一次改动。
     @ObservationIgnored public var didChange: (([PDFMarkup]) -> Void)?
@@ -46,6 +52,8 @@ public final class PDFEditSession {
     @ObservationIgnored public var editingChanged: ((Bool) -> Void)?
 
     public private(set) var editing: TextEditing?
+    /// 在哪个视图里打字。输入框只出现在那一个里，两个窗口不会抢键盘。
+    private var typingCanvas: ObjectIdentifier?
     public var isEditingText: Bool { editing != nil }
     /// UndoManager 不可观察，按钮的可用状态从这两个值取。
     public private(set) var canUndo = false
@@ -54,8 +62,10 @@ public final class PDFEditSession {
     public var isLocked = false
     /// 正在拖动或缩放的那一项现在的样子。松手才写进 `markups`；手势被系统打断就丢掉，回到原位。
     public internal(set) var preview: PDFMarkup?
-    /// 滚动、缩放和页面在屏幕上的位置。
-    @ObservationIgnored public let canvas: PDFCanvasModel
+    /// 正在显示这份 PDF 的视图，最近用过的排在最后。
+    @ObservationIgnored private var canvases: [WeakCanvas] = []
+    /// 最近用过的那个视图的滚动和缩放。没有显示时是 nil。
+    public var canvas: PDFCanvasModel? { canvases.last { $0.model != nil }?.model }
     @ObservationIgnored let renderer: PDFPageRenderer
     @ObservationIgnored let images = PDFImageCache()
     @ObservationIgnored private var undoEvents: AnyCancellable?
@@ -79,9 +89,7 @@ public final class PDFEditSession {
             return PDFMarkupGeometry.clamped(markup, in: sizes[markup.page])
         }
         self.undoManager = undoManager
-        canvas = PDFCanvasModel(pageSizes: sizes)
         renderer = PDFPageRenderer(source: .init(document: document), pageSizes: sizes)
-        canvas.pageDidChange = { [weak self] page in self?.page = page }
         observeUndo()
     }
 
@@ -90,7 +98,7 @@ public final class PDFEditSession {
         try prepare(bytes)
     }
 
-    /// 已经在后台线程上的宿主（比如 NSDocument 的并发读）用这个同步的。
+    /// 已经在后台线程上的宿主用这个同步的。
     public nonisolated static func prepare(_ bytes: Data) throws -> sending PDFDocument {
         let document = try PDFSource.open(bytes)
         for index in 0..<document.pageCount { _ = document.page(at: index).map { PDFPageGeometry($0).size } }
@@ -111,9 +119,38 @@ public final class PDFEditSession {
 
     /// 等看得见的页面都画清晰。离屏截图用，平常不用等。
     public func waitUntilDrawn() async {
-        for tile in canvas.tiles { _ = await renderer.image(tile) }
-        for page in canvas.visiblePages { _ = await renderer.page(page) }
+        for canvas in canvases.compactMap(\.model) {
+            for tile in canvas.tiles { _ = await renderer.image(tile) }
+            for page in canvas.visiblePages { _ = await renderer.page(page) }
+        }
     }
+
+    // MARK: - 几个视图同时显示
+
+    private struct WeakCanvas { weak var model: PDFCanvasModel? }
+
+    /// 视图出现。从当前页看起；只是换标签再回来的，位置没变就留在原处。
+    func attach(_ canvas: PDFCanvasModel) {
+        canvas.userTurnedPage = { [weak self, weak canvas] in if let canvas { self?.activate(canvas) } }
+        if canvas.page != currentPage { canvas.show(page: currentPage) }
+        activate(canvas)
+    }
+
+    func detach(_ canvas: PDFCanvasModel) {
+        if types(in: canvas) { finishEditing() }
+        canvases.removeAll { $0.model == nil || $0.model === canvas }
+    }
+
+    /// 用户正在用这个视图：之后新加的内容、撤销和外面来的翻页都落在它这里。
+    func activate(_ canvas: PDFCanvasModel) {
+        if self.canvas !== canvas {
+            canvases.removeAll { $0.model == nil || $0.model === canvas }
+            canvases.append(WeakCanvas(model: canvas))
+        }
+        if page != canvas.page { page = canvas.page }
+    }
+
+    func types(in canvas: PDFCanvasModel) -> Bool { editing != nil && typingCanvas == ObjectIdentifier(canvas) }
 
     // MARK: - 每个方法是一步撤销
 
@@ -184,22 +221,34 @@ public final class PDFEditSession {
 
     /// 开始改一个文字框里的字，不给就是选中的那个。
     public func beginEditing(_ id: UUID? = nil) {
-        guard !isLocked, let id = id ?? selection, editing?.id != id,
-              let markup = markups.first(where: { $0.id == id }), case .text(let text) = markup.content else { return }
+        guard !isLocked, let id = id ?? selection else { return }
+        if editing?.id == id {
+            // 在另一个窗口里接着打同一个框：输入框搬过来，字留着。
+            if let canvas, !types(in: canvas) { takeOverTyping(canvas) }
+            return
+        }
+        guard let markup = markups.first(where: { $0.id == id }), case .text(let text) = markup.content else { return }
         finishEditing()
         selection = id
         // 不跳到页首，由画布把文字框露出来。
-        canvas.adopt(page: markup.page)
+        canvas?.adopt(page: markup.page)
         page = markup.page
         editing = TextEditing(id: id, string: text.string)
-        followEditing()
+        if let canvas { takeOverTyping(canvas) }
         editingChanged?(true)
+    }
+
+    private func takeOverTyping(_ canvas: PDFCanvasModel) {
+        canvases.forEach { $0.model?.follow(nil) }
+        typingCanvas = ObjectIdentifier(canvas)
+        followEditing()
     }
 
     /// 键盘、输入框会占掉半个屏幕，正在改的那个框要一直看得见。
     private func followEditing() {
         let target = editing.flatMap { editing in markups.first { $0.id == editing.id } }
-        canvas.follow(target.map { ($0.page, displayed($0).frame) })
+        let typing = canvases.first { $0.model.map(ObjectIdentifier.init) == typingCanvas }?.model
+        typing?.follow(target.map { ($0.page, displayed($0).frame) })
     }
 
     public func setEditingText(_ string: String) {
@@ -213,7 +262,8 @@ public final class PDFEditSession {
     public func finishEditing() {
         guard let editing, !isLocked else { return }
         self.editing = nil
-        canvas.follow(nil)
+        followEditing()
+        typingCanvas = nil
         // 字先落进 markups，宿主再做等着的事。
         defer { editingChanged?(false) }
         guard let index = markups.firstIndex(where: { $0.id == editing.id }),
@@ -251,7 +301,7 @@ public final class PDFEditSession {
         var placed = PDFMarkupGeometry.fitted(markup)
         let size = pageSizes[markup.page]
         // 放在眼前：放大以后，当前页的正中可能在屏幕外面。
-        let visible = canvas.visibleArea(of: markup.page) ?? CGRect(origin: .zero, size: size)
+        let visible = canvas?.visibleArea(of: markup.page) ?? CGRect(origin: .zero, size: size)
         placed.frame.origin = CGPoint(x: visible.midX - placed.frame.width / 2, y: visible.midY - placed.frame.height / 2)
         // 连着加几项时错开一点，不会正好叠在一起看着像只有一项。
         while markups.contains(where: { $0.page == placed.page && abs($0.frame.minX - placed.frame.minX) < 1
@@ -296,7 +346,8 @@ public final class PDFEditSession {
         let stopsEditing = editing.map { editing in !previous.contains { $0.id == editing.id } } ?? false
         if stopsEditing {
             editing = nil
-            canvas.follow(nil)
+            followEditing()
+            typingCanvas = nil
         }
         if let selection, !previous.contains(where: { $0.id == selection }) { self.selection = nil }
         if let changed { page = changed.page }

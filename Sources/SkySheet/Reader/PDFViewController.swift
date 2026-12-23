@@ -116,9 +116,9 @@ final class PDFViewController: NSViewController, NSMenuItemValidation {
     }
 
     @objc func delete(_ sender: Any?) { tab.session.deleteSelection() }
-    @objc func zoomIn(_ sender: Any?) { tab.session.canvas.zoomIn() }
-    @objc func zoomOut(_ sender: Any?) { tab.session.canvas.zoomOut() }
-    @objc func resetZoom(_ sender: Any?) { tab.session.canvas.actualSize() }
+    @objc func zoomIn(_ sender: Any?) { tab.session.canvas?.zoomIn() }
+    @objc func zoomOut(_ sender: Any?) { tab.session.canvas?.zoomOut() }
+    @objc func resetZoom(_ sender: Any?) { tab.session.canvas?.actualSize() }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let session = tab.session
@@ -188,8 +188,6 @@ private struct PDFTabView: View {
         VStack(spacing: 0) {
             notices
             PDFEditorView(session: tab.session, chooseImage: { tab.document?.chooseImage() }, export: { tab.document?.exportPDF(nil) })
-                // 换了会话就整个重建，不留旧文件的滚动位置和图片。
-                .id(ObjectIdentifier(tab.session))
         }
         .background(FolioTheme.paper.color)
         .sheet(item: $tab.exportOptions, onDismiss: {

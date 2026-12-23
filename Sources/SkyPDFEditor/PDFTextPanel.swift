@@ -6,25 +6,28 @@ import SwiftUI
 /// 不在页面上直接放文本框：系统文本框的字距随字号变，放大以后换行会和导出对不上。
 struct PDFTextPanel: View {
     let session: PDFEditSession
+    /// 只有一行高。
+    var isShort = false
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 10) {
+        HStack(alignment: isShort ? .center : .bottom, spacing: 10) {
             PDFTextInput(text: Binding(get: { session.editing?.string ?? "" }, set: { session.setEditingText($0) }),
                          done: { session.finishEditing() })
                 // 换一个文字框就换一个输入框，重新全选，也不会把上一个的撤销带过来。
                 .id(session.editing?.id)
-                .frame(height: 74)
+                .frame(height: isShort ? 38 : 74)
                 .background(FolioTheme.paper.color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(FolioTheme.rule.color) }
             Button(String(localized: "Done")) { session.finishEditing() }
                 .buttonStyle(.borderedProminent)
                 .tint(FolioTheme.accent.color)
                 #if os(iOS)
-                .controlSize(.large)
+                .controlSize(isShort ? .regular : .large)
                 #endif
                 .accessibilityIdentifier("pdf-text-done")
         }
-        .padding(10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, isShort ? 5 : 10)
         .background(FolioTheme.header.color)
         .overlay(alignment: .top) { FolioTheme.rule.color.frame(height: 0.5) }
     }

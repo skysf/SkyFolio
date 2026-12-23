@@ -5,11 +5,10 @@ import SwiftUI
 /// 多页滚动画布。只建看得见的页，位置由 PDFCanvasLayout 算好。
 struct PDFCanvasView: View {
     let session: PDFEditSession
+    let canvas: PDFCanvasModel
     @Environment(\.displayScale) private var displayScale
     @State private var pinchStart: CGFloat?
     @State private var position = ScrollPosition(edge: .top)
-
-    private var canvas: PDFCanvasModel { session.canvas }
 
     var body: some View {
         ScrollView([.horizontal, .vertical]) {
@@ -20,7 +19,7 @@ struct PDFCanvasView: View {
                     .onTapGesture { session.selection = nil }
                 ForEach(canvas.visiblePages, id: \.self) { page in
                     let frame = canvas.layout.frame(of: page)
-                    PDFPageView(session: session, page: page, zoom: canvas.zoom)
+                    PDFPageView(session: session, canvas: canvas, page: page, zoom: canvas.zoom)
                         .frame(width: frame.width, height: frame.height)
                         .offset(x: frame.minX, y: frame.minY)
                 }
@@ -35,19 +34,14 @@ struct PDFCanvasView: View {
         .simultaneousGesture(magnify)
         .background(FolioTheme.header.color)
         .accessibilityIdentifier("pdf-canvas")
-        .onAppear {
-            canvas.displayScale = displayScale
-            if session.page != canvas.trackedPage { canvas.show(page: session.page) }
-        }
+        .onAppear { canvas.displayScale = displayScale }
         .onChange(of: displayScale) { canvas.displayScale = displayScale }
-        .onChange(of: session.page) { _, page in
-            if page != canvas.trackedPage { canvas.show(page: page) }
-        }
     }
 
     private var magnify: some Gesture {
         MagnifyGesture()
             .onChanged { value in
+                if pinchStart == nil { session.activate(canvas) }
                 let start = pinchStart ?? canvas.zoom
                 pinchStart = start
                 canvas.setZoom(start * value.magnification, at: CGPoint(x: value.startAnchor.x, y: value.startAnchor.y))
@@ -59,6 +53,7 @@ struct PDFCanvasView: View {
 /// 一页：白底、整页小图、清晰的瓦片，上面是标注。
 private struct PDFPageView: View {
     let session: PDFEditSession
+    let canvas: PDFCanvasModel
     let page: Int
     let zoom: CGFloat
     @State private var small: CGImage?
@@ -70,7 +65,7 @@ private struct PDFPageView: View {
                 if let image = session.renderer.cachedPage(page) ?? small {
                     Image(decorative: image, scale: 1).resizable()
                 }
-                ForEach(session.canvas.tiles.filter { $0.page == page }, id: \.self) { tile in
+                ForEach(canvas.tiles.filter { $0.page == page }, id: \.self) { tile in
                     PDFTileView(renderer: session.renderer, tile: tile, zoom: zoom)
                 }
             }
@@ -83,10 +78,10 @@ private struct PDFPageView: View {
             .accessibilityIdentifier("pdf-page-\(page + 1)")
 
             ForEach(session.markups.filter { $0.page == page }) { markup in
-                PDFMarkupView(session: session, markup: session.displayed(markup), zoom: zoom)
+                PDFMarkupView(session: session, canvas: canvas, markup: session.displayed(markup), zoom: zoom)
             }
             if let selected = session.selectedMarkup, selected.page == page {
-                PDFResizeHandle(session: session, markup: selected, zoom: zoom)
+                PDFResizeHandle(session: session, canvas: canvas, markup: selected, zoom: zoom)
             }
         }
         .task {
@@ -95,9 +90,9 @@ private struct PDFPageView: View {
     }
 
     private func tapped() {
+        canvas.adopt(page: page)
+        session.activate(canvas)
         session.selection = nil
-        session.canvas.adopt(page: page)
-        session.page = page
     }
 }
 

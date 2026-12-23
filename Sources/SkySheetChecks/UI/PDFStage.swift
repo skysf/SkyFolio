@@ -77,6 +77,9 @@ final class PDFStage {
     let session: PDFEditSession
     let window: NSWindow
     private weak var pressed: NSView?
+    /// 这个窗口里那个视图的滚动和缩放。第一次 settle 时认下来：视图刚出现，最近用过的就是它。
+    /// 一个会话开几个窗口时，建一个、settle 一个。
+    private(set) var canvas: PDFCanvasModel!
 
     convenience init(_ session: PDFEditSession, size: NSSize = NSSize(width: 1000, height: 760)) {
         self.init(session, controller: NSHostingController(rootView: PDFEditorView(session: session, chooseImage: {}, export: {})), size: size)
@@ -91,7 +94,7 @@ final class PDFStage {
         window.setContentSize(size)
     }
 
-    /// 文档自己的窗口。一个会话只能有一个视图：两个窗口同时显示它，会抢着改缩放和位置。
+    /// 文档自己的窗口。
     init(_ session: PDFEditSession, window: NSWindow) {
         self.session = session
         self.window = window
@@ -100,6 +103,7 @@ final class PDFStage {
     func settle(_ milliseconds: Int = 350) async {
         try? await Task.sleep(for: .milliseconds(milliseconds))
         window.layoutIfNeeded()
+        if canvas == nil { canvas = session.canvas }
     }
 
     /// 什么都不做的时候主线程占多少（0 到 1）。界面自己绕圈重画会一直占满。
@@ -128,7 +132,6 @@ final class PDFStage {
     /// 页面坐标（左上角原点）换成窗口坐标（左下角原点）。
     private func location(page: Int, _ point: CGPoint) -> NSPoint? {
         guard let scroll = canvasScrollView else { return nil }
-        let canvas = session.canvas
         let frame = canvas.layout.frame(of: page)
         let shown = CGPoint(x: frame.minX + point.x * canvas.zoom - canvas.visible.minX, y: frame.minY + point.y * canvas.zoom - canvas.visible.minY)
         let area = scroll.convert(scroll.bounds, to: nil)
@@ -140,9 +143,9 @@ final class PDFStage {
         guard let bitmap = OffscreenWindow.render(window), let image = bitmap.cgImage, let content = window.contentView,
               let corner = location(page: page, .zero) else { return nil }
         let pixels = CGFloat(image.width) / content.bounds.width
-        let frame = session.canvas.layout.frame(of: page)
+        let frame = canvas.layout.frame(of: page)
         let crop = CGRect(x: corner.x * pixels, y: (content.bounds.height - corner.y) * pixels, width: frame.width * pixels, height: frame.height * pixels)
-        return image.cropping(to: crop.integral).flatMap { Raster($0, scale: pixels * session.canvas.zoom) }
+        return image.cropping(to: crop.integral).flatMap { Raster($0, scale: pixels * canvas.zoom) }
     }
 
     private func send(_ type: NSEvent.EventType, _ location: NSPoint, count: Int = 1) {
@@ -170,7 +173,7 @@ final class PDFStage {
 
     func drag(page: Int, from point: CGPoint, by distance: CGSize) async {
         guard let place = location(page: page, point) else { return }
-        let zoom = session.canvas.zoom
+        let zoom = canvas.zoom
         send(.leftMouseDown, place)
         for step in 1...8 {
             let share = CGFloat(step) / 8

@@ -62,6 +62,29 @@ public struct PDFExportOptionsView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            // 提示可能有好几条，手机上键盘还要占掉一半：上面的能滚，按钮一直看得见。
+            // 不用 ViewThatFits 在滚与不滚之间切换：键盘一弹出来就会换一个输入框，刚拿到的焦点又没了。
+            #if os(iOS)
+            ScrollView { choices.frame(maxWidth: .infinity, alignment: .leading) }.scrollBounceBehavior(.basedOnSize)
+            #else
+            choices
+            #endif
+            buttons
+        }
+        .padding(20)
+        #if os(macOS)
+        .frame(width: 380)
+        #else
+        .frame(maxWidth: 480, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity)
+        .presentationDetents([.medium, .large])
+        #endif
+        .background(FolioTheme.paper.color)
+        .task(id: choice) { await check() }
+    }
+
+    private var choices: some View {
+        VStack(alignment: .leading, spacing: 16) {
             Text(String(localized: "Export PDF")).font(.headline).foregroundStyle(FolioTheme.ink.color)
             VStack(alignment: .leading, spacing: 10) {
                 option(String(localized: "All pages (\(pageCount))"), selected: allPages) {
@@ -102,32 +125,25 @@ public struct PDFExportOptionsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("pdf-export-loss-\(loss.rawValue)")
             }
-            HStack {
-                Spacer()
-                Button(String(localized: "Cancel"), role: .cancel, action: cancel)
-                    .keyboardShortcut(.cancelAction)
-                    .accessibilityIdentifier("pdf-export-cancel")
-                Button(String(localized: "Export…")) { export(allPages ? nil : pages) }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
-                    .tint(FolioTheme.accent.color)
-                    .disabled(choice == .invalid || checking)
-                    .accessibilityIdentifier("pdf-export-confirm")
-            }
-            #if os(iOS)
-            .controlSize(.large)
-            #endif
         }
-        .padding(20)
-        #if os(macOS)
-        .frame(width: 380)
-        #else
-        .frame(maxWidth: 480, maxHeight: .infinity, alignment: .top)
-        .frame(maxWidth: .infinity)
-        .presentationDetents([.medium, .large])
+    }
+
+    private var buttons: some View {
+        HStack {
+            Spacer()
+            Button(String(localized: "Cancel"), role: .cancel, action: cancel)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("pdf-export-cancel")
+            Button(String(localized: "Export…")) { export(allPages ? nil : pages) }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .tint(FolioTheme.accent.color)
+                .disabled(choice == .invalid || checking)
+                .accessibilityIdentifier("pdf-export-confirm")
+        }
+        #if os(iOS)
+        .controlSize(.large)
         #endif
-        .background(FolioTheme.paper.color)
-        .task(id: choice) { await check() }
     }
 
     private var isWrong: Bool { !allPages && !ranges.isEmpty && pages == nil }

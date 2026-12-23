@@ -61,7 +61,8 @@ public struct PDFCanvasLayout: Equatable, Sendable {
     }
 }
 
-/// 画布的滚动位置、缩放和看得见的页。放在会话里而不是视图里：换标签、转屏重建视图时位置还在，菜单命令也够得着。
+/// 一个编辑器视图怎么看这份 PDF：滚动位置、缩放、看得见的页、当前页。每个 PDFEditorView 自己一份：
+/// iPad 上同一份 PDF 可以开在两个大小不同的窗口里，共用一份的话两边会抢着改缩放，停不下来。
 @MainActor
 @Observable
 public final class PDFCanvasModel {
@@ -92,9 +93,10 @@ public final class PDFCanvasModel {
     /// 屏幕上看得见的那块画布。
     @ObservationIgnored public private(set) var visible = CGRect.zero
     @ObservationIgnored var displayScale: CGFloat = 2 { didSet { if displayScale != oldValue { refreshVisible() } } }
-    /// 画布自己认出来的、或者已经跳到的那一页。会话的 page 和它一样，就不用再跳。
-    @ObservationIgnored private(set) var trackedPage = 0
-    @ObservationIgnored var pageDidChange: ((Int) -> Void)?
+    /// 这个视图正在看的那一页。
+    public private(set) var page = 0
+    /// 用户把这个视图滚到了别的页。
+    @ObservationIgnored var userTurnedPage: (() -> Void)?
     /// 跳到某页以后先不认当前页：最后一页滚不到顶，不这样会马上被改回前一页。用户再滚就恢复。
     @ObservationIgnored private var settledOffset: CGPoint?
     /// 页面按这个缩放画清晰的图。缩放过程中不变（旧图先拉伸着用），停下来再重画。
@@ -144,14 +146,14 @@ public final class PDFCanvasModel {
             guard abs(settledOffset.x - rect.minX) > 1 || abs(settledOffset.y - rect.minY) > 1 else { return }
             self.settledOffset = nil
         }
-        let page = layout.currentPage(in: visible)
-        guard page != trackedPage else { return }
-        trackedPage = page
-        pageDidChange?(page)
+        let current = layout.currentPage(in: visible)
+        guard current != page else { return }
+        page = current
+        userTurnedPage?()
     }
 
     /// 用户点了某一页上的东西：那一页就是当前页，画布不动。
-    func adopt(page: Int) { trackedPage = page }
+    func adopt(page: Int) { if page != self.page { self.page = page } }
 
     /// 窗口变大变小、转屏、键盘弹出。适合宽度时缩放也跟着变，正在看的地方留在原位。
     private func resize(to rect: CGRect) {
@@ -160,7 +162,7 @@ public final class PDFCanvasModel {
             visible = rect
             apply(zoom: manualZoom ?? fitZoom, keeping: nil, at: top)
             sharpZoom = layout.zoom
-            if trackedPage != 0 { show(page: trackedPage) }
+            if page != 0 { show(page: page) }
             revealFocus()
             return refreshVisible()
         }
@@ -229,7 +231,7 @@ public final class PDFCanvasModel {
     /// 把这一页的开头滚到最上面。不做动画：跳几百页时中间的页都不用画。
     func show(page: Int) {
         guard pageSizes.indices.contains(page) else { return }
-        trackedPage = page
+        adopt(page: page)
         guard visible != .zero else { return }
         scroll(to: CGPoint(x: visible.minX, y: layout.frame(of: page).minY - PDFCanvasLayout.spacing / 2))
         settledOffset = visible.origin

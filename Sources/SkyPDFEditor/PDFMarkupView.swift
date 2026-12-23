@@ -5,6 +5,7 @@ import SwiftUI
 /// 画布上的一项标注：点一下选中，双击改字，拖动搬走。
 struct PDFMarkupView: View {
     let session: PDFEditSession
+    let canvas: PDFCanvasModel
     /// 现在该显示的样子（拖到一半、正在输入都算上）。
     let markup: PDFMarkup
     let zoom: CGFloat
@@ -57,8 +58,8 @@ struct PDFMarkupView: View {
     }
 
     private func select() {
-        session.canvas.adopt(page: markup.page)
-        session.page = markup.page
+        canvas.adopt(page: markup.page)
+        session.activate(canvas)
         session.selection = markup.id
     }
 
@@ -67,7 +68,7 @@ struct PDFMarkupView: View {
         DragGesture(minimumDistance: 3, coordinateSpace: .global)
             .updating($dragging) { _, state, _ in state = true }
             .onChanged { value in
-                if !selected { select() }
+                if !selected || session.canvas !== canvas { select() }
                 guard let start = session.markups.first(where: { $0.id == markup.id }) else { return }
                 session.preview = PDFMarkupGeometry.moved(start, by: value.translation.divided(by: zoom), in: session.pageSizes[start.page])
             }
@@ -78,6 +79,7 @@ struct PDFMarkupView: View {
 /// 选中以后右下角（图片）或右边（文字）的手柄。单独画在所有标注上面，不会被别的标注挡住点不到。
 struct PDFResizeHandle: View {
     let session: PDFEditSession
+    let canvas: PDFCanvasModel
     let markup: PDFMarkup
     let zoom: CGFloat
     @GestureState private var dragging = false
@@ -118,6 +120,8 @@ struct PDFResizeHandle: View {
         DragGesture(minimumDistance: 1, coordinateSpace: .global)
             .updating($dragging) { _, state, _ in state = true }
             .onChanged { value in
+                canvas.adopt(page: markup.page)
+                session.activate(canvas)
                 session.preview = PDFMarkupGeometry.resized(markup, by: value.translation.divided(by: zoom), in: session.pageSizes[markup.page])
             }
             .onEnded { value in session.resize(markup.id, by: value.translation.divided(by: zoom)) }

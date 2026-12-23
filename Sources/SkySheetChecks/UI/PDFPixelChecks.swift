@@ -34,8 +34,8 @@ func pdfPixelChecks() async {
         let stage = PDFStage(session, size: NSSize(width: 1100, height: 1000))
         await stage.settle()
         for zoom in [CGFloat(1), 1.5625] {
-            session.canvas.actualSize()
-            if zoom > 1 { session.canvas.zoomIn(); session.canvas.zoomIn() }
+            stage.canvas.actualSize()
+            if zoom > 1 { stage.canvas.zoomIn(); stage.canvas.zoomIn() }
             for page in session.pageSizes.indices {
                 session.page = page
                 await stage.settle(500)
@@ -69,7 +69,7 @@ func pdfPixelChecks() async {
         let bare = try PDFEditSession(bytes: source, undoManager: nil)
         let bareStage = PDFStage(bare, size: NSSize(width: 1100, height: 1000))
         await bareStage.settle()
-        bare.canvas.actualSize()
+        bareStage.canvas.actualSize()
         for page in bare.pageSizes.indices {
             bare.page = page
             await bareStage.settle(500)
