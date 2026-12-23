@@ -34,6 +34,33 @@ func pdfChecks() {
     }
 }
 
+// MARK: - 走的是哪条路
+
+/// 从导出的文件里看得出来：在原文件后面追加的，开头和原文件一样；先去掉没选的页再追加的，开头是 PDFKit 写的，
+/// 但追加的页面对象里有标注那一层的名字；重画的，或者没有标注只挑页的，都没有那个名字。
+enum ExportRoute {
+    case appended, trimmed, rewritten
+
+    init(_ result: Data, from source: Data) {
+        self = result.starts(with: source) ? .appended : result.range(of: Data("/SkyFolioMarkup ".utf8)) != nil ? .trimmed : .rewritten
+    }
+}
+
+/// 同一份样例怎么走到三条路上：导出全部页；只导出第一页；加密的（打得开，但是读不了结构，追加不了）。
+enum ExportWay: String, CaseIterable {
+    case whole, onePage = "one page", locked
+
+    var pages: [Int]? { self == .onePage ? [0] : nil }
+    var route: ExportRoute { switch self { case .whole: .appended; case .onePage: .trimmed; case .locked: .rewritten } }
+
+    /// 加密由 PDFKit 做，不用密码就能打开，不许打印和复制。连「拆分合并」也不许的，PDFKit 不让换页，加了标注就导不出来。
+    func source(_ pdf: Data) -> Data {
+        guard self == .locked else { return pdf }
+        let options: [PDFDocumentWriteOption: Any] = [.ownerPasswordOption: "quay", .accessPermissionsOption: PDFAccessPermissions.allowsDocumentChanges.rawValue]
+        return PDFDocument(data: pdf)?.dataRepresentation(options: options) ?? Data()
+    }
+}
+
 // MARK: - 画出来看
 
 /// 一页在用户眼里的样子，一个点一个像素：自检是调试版，像素再多就慢了。

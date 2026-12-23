@@ -55,13 +55,16 @@ struct PDFCoveringAnnotations {
 
     /// 追加时要改放到最上层的：被表单栏以外的注释挡住的，还有后来加的、压在它们上面的。后一种不跟着挪，
     /// 用户放在照片上的字就到照片底下去了。
+    ///
+    /// 高亮碰到了就挪，不量：PDFKit 总按正片叠底画它，看着透明，文件里存的样子却可能是不透明的，别的阅读器照着画就盖住了
+    /// （2026-12-24 实测，PDFKit 重写过的自带外观的高亮就是这样）。挪上去不丢东西，和屏幕上看到的也一样。
     func raised(_ markups: [PDFMarkup]) -> [PDFMarkup] {
         let notes = Self.visible(on: page).filter { $0.type != "Widget" }
         return markups.reduce(into: []) { raised, markup in
             let canvas = PDFMarkupCanvas(markup, on: page)
-            if raised.contains(where: { $0.frame.insetBy(dx: -4, dy: -4).intersects(markup.frame) }) || canvas.hiddenShare(by: notes.filter(canvas.touches)) > 0.1 {
-                raised.append(markup)
-            }
+            let touching = notes.filter(canvas.touches)
+            if raised.contains(where: { $0.frame.insetBy(dx: -4, dy: -4).intersects(markup.frame) }) || touching.contains(where: { $0.type == "Highlight" })
+                || canvas.hiddenShare(by: touching) > 0.1 { raised.append(markup) }
         }
     }
 

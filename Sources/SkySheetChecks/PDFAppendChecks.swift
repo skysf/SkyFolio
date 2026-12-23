@@ -137,7 +137,7 @@ func pdfAppendChecks() {
         var (sample, catalog, info) = harborGuide()
         let source = sample.write(.table, catalog: catalog, info: info), mark = text(0, "Ink 墨")
         let part = try PDFExporter.export(source, markups: [mark], pages: [0, 2])
-        check(!part.starts(with: source), "chosen pages: written again")
+        checkEqual(ExportRoute(part, from: source), .trimmed, "chosen pages: route")
         checkEqual(try PDFExporter.losses(exporting: source, markups: [mark], pages: [0, 2]), [], "chosen pages: the Chinese text stays searchable")
         checkEqual(radicalMaps(part), 0, "chosen pages: no radicals in the text maps")
         checkEqual((0..<2).map { index in (try? PDFSource.open(part))?.page(at: index)?.string?.contains(index == 0 ? "港口引航手册" : "雾天每两分钟鸣笛一次") }, [true, true])
@@ -147,7 +147,7 @@ func pdfAppendChecks() {
         let broken = text.replacingOccurrences(of: "startxref\n\(start)", with: "startxref\n\(start - 20)").data(using: .isoLatin1) ?? Data()
         checkEqual(try PDFSource.open(broken).pageCount, 4, "test setup: PDFKit repairs it")
         let fixed = try PDFExporter.export(broken, markups: [mark])
-        check(!fixed.starts(with: broken), "a damaged file is written again")
+        checkEqual(ExportRoute(fixed, from: broken), .trimmed, "a damaged file: route")
         checkEqual(try PDFSource.open(fixed).findString("墨", withOptions: []).count, 1, "a damaged file: markup")
     }
 

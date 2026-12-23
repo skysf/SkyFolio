@@ -96,11 +96,16 @@ func pdfMarkupChecks() {
                 pdf.page(pages[0], "/MediaBox [0 0 200 200] /Rotate \(rotation)", content: "", annotations: [note])
                 pdf.page(pages[1], "/MediaBox [0 0 200 200]", content: "")
                 let source = pdf.finish(), mark = textMarkup(0, "Ink", x: 80, y: 88, width: 60)
-                // 全部导出时原来的注释一个不动；只导出这一页、要由 PDFKit 重写时，挡着的才画进页面，并且告诉用户。
-                for chosen in [nil, [0]] as [[Int]?] {
-                    let case_ = "\(name), \(rotation), \(chosen == nil ? "whole" : "one page")", stays = chosen == nil || !covers
-                    checkEqual(try PDFExporter.losses(exporting: source, markups: [mark], pages: chosen), stays ? [] : [.annotations], "\(case_): what the user is told")
-                    guard let page = try PDFSource.open(PDFExporter.export(source, markups: [mark], pages: chosen)).page(at: 0), let shown = seen(page) else { fail(case_); continue }
+                // 追加的两条路上，原来的注释一个不动；只有加密的、要重画的，挡着的才画进页面，并且告诉用户。
+                for way in ExportWay.allCases {
+                    let case_ = "\(name), \(rotation), \(way.rawValue)", stays = way != .locked || !covers, source = way.source(source)
+                    checkEqual(try PDFExporter.losses(exporting: source, markups: [mark], pages: way.pages), stays ? [] : [.annotations], "\(case_): what the user is told")
+                    let result = try PDFExporter.export(source, markups: [mark], pages: way.pages)
+                    checkEqual(ExportRoute(result, from: source), way.route, "\(case_): route")
+                    let document = try PDFSource.open(result)
+                    guard let page = document.page(at: 0), let shown = seen(page) else { fail(case_); continue }
+                    // 不能只听 PDFKit 的：它把高亮都画成透明的。追加的标注要真的排在注释后面，别的阅读器才也看得见。
+                    if covers, way != .locked { checkEqual(page.annotations.last?.type, "Stamp", "\(case_): the markup is on top in the file, too") }
                     check(shown.count(in: mark.frame, where: { $0 > 150 && $2 < 256 && $1 < 120 }) > 60, "\(case_): the markup shows")
                     check(page.string?.contains("Ink") == true, "\(case_): and is searchable")
                     checkEqual(page.annotations.contains { $0.contents == "Reviewed" && $0.type != "Popup" }, stays, "\(case_): the note with its comment")
@@ -127,19 +132,19 @@ func pdfMarkupChecks() {
         pdf.page(pages[1], "/MediaBox [0 0 400 400]", content: "")
         let source = pdf.finish(), photo = PDFMarkup(page: 0, frame: CGRect(x: 60, y: 80, width: 300, height: 100), content: .image(cornerImage(type: "public.png")))
         let caption = textMarkup(0, "Ink", x: 260, y: 100, width: 60, size: 30), aside = textMarkup(0, "Ink", x: 260, y: 300, width: 60, size: 30)
-        for pages in [nil, [0]] as [[Int]?] {
-            let name = pages == nil ? "whole" : "one page"
+        for way in ExportWay.allCases {
+            let name = way.rawValue, source = way.source(source)
             for (marks, readable) in [([photo, caption, aside], true), ([caption, photo, aside], false)] {
-                checkEqual(try PDFExporter.losses(exporting: source, markups: marks, pages: pages), pages == nil ? [] : [.annotations], "\(name): what the user is told")
-                let result = try PDFExporter.export(source, markups: marks, pages: pages)
+                checkEqual(try PDFExporter.losses(exporting: source, markups: marks, pages: way.pages), way == .locked ? [.annotations] : [], "\(name): what the user is told")
+                let result = try PDFExporter.export(source, markups: marks, pages: way.pages)
                 guard let page = try PDFSource.open(result).page(at: 0), let shown = seen(page) else { fail(name); continue }
-                checkEqual(result.starts(with: source), pages == nil, "\(name): route")
+                checkEqual(ExportRoute(result, from: source), way.route, "\(name): route")
                 check(shown.isClose(80, 90, [255, 0, 0]) && shown.isClose(80, 160, [0, 0, 255]), "\(name): the photo is above the stamp")
                 let ink = shown.count(in: caption.frame, where: isMagenta)
                 check(readable ? ink > 100 : ink == 0, "\(name), the caption \(readable ? "above" : "below") the photo: \(ink) pixels show")
                 check(shown.count(in: aside.frame, where: isMagenta) > 100, "\(name): the one beside it")
                 // 不相干的留在页面内容里，不要整页都变成注释。
-                if pages == nil { checkEqual(page.annotations.count, readable ? 3 : 2, "only what has to be raised is") }
+                if way != .locked { checkEqual(page.annotations.count, readable ? 3 : 2, "\(name): only what has to be raised is") }
             }
         }
     }
@@ -159,10 +164,13 @@ func pdfMarkupChecks() {
             let fields = name == "fields" ? strips.map { "\($0) 0 R" }.joined(separator: " ") : ""
             let source = pdf.finish(catalog: "/AcroForm << /Fields [\(fields)] /DR << \(pdf.fonts) >> >>")
             let photo = PDFMarkup(page: 0, frame: CGRect(x: 40, y: 60, width: 120, height: 100), content: .image(cornerImage(type: "public.png")))
-            for pages in [nil, [0]] as [[Int]?] {
-                let case_ = "\(name), \(pages == nil ? "whole" : "one page")"
-                checkEqual(try PDFExporter.losses(exporting: source, markups: [photo], pages: pages), name == "squares" && pages != nil ? [.annotations] : [], "\(case_): what the user is told")
-                guard let page = try PDFSource.open(PDFExporter.export(source, markups: [photo], pages: pages)).page(at: 0), let shown = seen(page) else { fail(case_); continue }
+            for way in ExportWay.allCases {
+                // 加密的文件补不了表单登记，那是另一样提示。
+                let case_ = "\(name), \(way.rawValue)", source = way.source(source), expected: [PDFExportLoss] = way != .locked ? [] : name == "squares" ? [.annotations] : [.forms]
+                checkEqual(try PDFExporter.losses(exporting: source, markups: [photo], pages: way.pages), expected, "\(case_): what the user is told")
+                let result = try PDFExporter.export(source, markups: [photo], pages: way.pages)
+                checkEqual(ExportRoute(result, from: source), way.route, "\(case_): route")
+                guard let page = try PDFSource.open(result).page(at: 0), let shown = seen(page) else { fail(case_); continue }
                 check(shown.isClose(55, 75, [255, 0, 0]) && shown.isClose(145, 75, [0, 200, 0]) && shown.isClose(55, 145, [0, 0, 255]), "\(case_): the photo shows")
                 if name == "fields" { checkEqual(page.annotations.count { $0.type == "Widget" }, 12, "\(case_): the fields are still there") }
             }
@@ -176,10 +184,12 @@ func pdfMarkupChecks() {
         pdf.page(pages[1], "/MediaBox [0 0 400 400]", content: "")
         let source = pdf.finish(), photo = PDFMarkup(page: 0, frame: CGRect(x: 5, y: 215, width: 390, height: 180), content: .image(cornerImage(type: "public.png")))
         let small = textMarkup(0, "Ink", x: 184, y: 186, width: 34, size: 16)
-        for pages in [nil, [0]] as [[Int]?] {
-            guard let page = try PDFSource.open(PDFExporter.export(source, markups: [photo, small], pages: pages)).page(at: 0), let shown = seen(page) else { fail("no page"); continue }
+        for way in ExportWay.allCases {
+            let source = way.source(source), result = try PDFExporter.export(source, markups: [photo, small], pages: way.pages)
+            checkEqual(ExportRoute(result, from: source), way.route, "\(way.rawValue): route")
+            guard let page = try PDFSource.open(result).page(at: 0), let shown = seen(page) else { fail("no page"); continue }
             let ink = shown.count(in: small.frame, where: isMagenta)
-            check(ink > 40, "\(pages == nil ? "whole" : "one page"): \(ink) pixels of the small mark show")
+            check(ink > 40, "\(way.rawValue): \(ink) pixels of the small mark show")
         }
     }
 
@@ -196,12 +206,12 @@ func pdfMarkupChecks() {
         for (name, picture) in patterns {
             for (x, width) in [(60, 187.5), (77.77, 61.3), (60.25, 450)] as [(CGFloat, CGFloat)] {
                 let mark = PDFMarkup(page: 0, frame: CGRect(x: x, y: 120, width: width, height: width), content: .image(picture))
-                for chosen in [nil, [0]] as [[Int]?] {
-                    let case_ = "\(name), \(width) pt wide, \(chosen == nil ? "whole" : "one page")"
+                for way in ExportWay.allCases {
+                    let case_ = "\(name), \(width) pt wide, \(way.rawValue)", source = way.source(source)
                     do {
-                        checkEqual(try PDFExporter.losses(exporting: source, markups: [mark], pages: chosen), [], case_)
-                        let result = try PDFExporter.export(source, markups: [mark], pages: chosen)
-                        checkEqual(result.starts(with: source), chosen == nil, "\(case_): route")
+                        checkEqual(try PDFExporter.losses(exporting: source, markups: [mark], pages: way.pages), [], case_)
+                        let result = try PDFExporter.export(source, markups: [mark], pages: way.pages)
+                        checkEqual(ExportRoute(result, from: source), way.route, "\(case_): route")
                         guard let page = try PDFSource.open(result).page(at: 0), let bare = try PDFSource.open(source).page(at: 0) else { fail(case_); continue }
                         check(PDFFinalPicture.shows([mark], on: page, original: bare), "\(case_): the picture is seen")
                         check(!PDFFinalPicture.shows([mark], on: bare, original: bare), "\(case_): and missed when it is gone")
@@ -216,11 +226,12 @@ func pdfMarkupChecks() {
             let pages = pdf.reservePages(3), scan = pdf.stream(finePixels(3_000, 3_000, body), "/Type /XObject /Subtype /Image /Width 3000 /Height 3000 /ColorSpace /DeviceGray /BitsPerComponent 8")
             for page in pages { pdf.page(page, "/MediaBox [0 0 400 400]", content: page == pages[2] ? "" : "q 361.7 0 0 361.7 20 20 cm /P Do Q", resources: "/XObject << /P \(scan) 0 R >>") }
             let source = pdf.finish(), mark = textMarkup(0, "Ink", x: 100, y: 100, width: 90, size: 40)
-            for chosen in [nil, [0, 1]] as [[Int]?] {
+            for way in ExportWay.allCases {
+                let source = way.source(source), chosen = way == .onePage ? [0, 1] : nil
                 do {
-                    checkEqual(try PDFExporter.losses(exporting: source, markups: [mark], pages: chosen), [], "\(name) under the markup, \(chosen == nil ? "whole" : "some pages")")
-                    checkEqual(try PDFExporter.export(source, markups: [mark], pages: chosen).starts(with: source), chosen == nil, "\(name): route")
-                } catch { fail("\(name) under the markup, \(chosen == nil ? "whole" : "some pages"): \(error)") }
+                    checkEqual(try PDFExporter.losses(exporting: source, markups: [mark], pages: chosen), [], "\(name) under the markup, \(way.rawValue)")
+                    checkEqual(ExportRoute(try PDFExporter.export(source, markups: [mark], pages: chosen), from: source), way.route, "\(name) under the markup, \(way.rawValue): route")
+                } catch { fail("\(name) under the markup, \(way.rawValue): \(error)") }
             }
             let document = try PDFSource.open(source)
             guard let page = document.page(at: 0), let blank = document.page(at: 2) else { fail("no page"); continue }
@@ -238,10 +249,12 @@ func pdfMarkupChecks() {
             pdf.page(pages[1], "/MediaBox [0 0 200 200]", content: "")
             let source = pdf.finish(), text = PDFMarkupText(string: "Ink", fontSize: 40, color: gray(level))
             let mark = PDFMarkup(page: 0, frame: CGRect(x: 55, y: 70, width: 90, height: 50), content: .text(text)), wanted = Int((level * 255).rounded())
-            for chosen in [nil, [0]] as [[Int]?] {
-                let case_ = "gray \(level), \(chosen == nil ? "whole" : "one page")"
-                checkEqual(try PDFExporter.losses(exporting: source, markups: [mark], pages: chosen), chosen == nil ? [] : [.annotations], "\(case_): what the user is told")
-                guard let page = try PDFSource.open(PDFExporter.export(source, markups: [mark], pages: chosen)).page(at: 0), let bare = try PDFSource.open(source).page(at: 0), let shown = seen(page) else { fail(case_); continue }
+            for way in ExportWay.allCases {
+                let case_ = "gray \(level), \(way.rawValue)", source = way.source(source)
+                checkEqual(try PDFExporter.losses(exporting: source, markups: [mark], pages: way.pages), way == .locked ? [.annotations] : [], "\(case_): what the user is told")
+                let result = try PDFExporter.export(source, markups: [mark], pages: way.pages)
+                checkEqual(ExportRoute(result, from: source), way.route, "\(case_): route")
+                guard let page = try PDFSource.open(result).page(at: 0), let bare = try PDFSource.open(source).page(at: 0), let shown = seen(page) else { fail(case_); continue }
                 let ink = shown.count(in: mark.frame) { red, green, blue in [red, green, blue].allSatisfy { abs($0 - wanted) <= 4 } }
                 check(ink > 200, "\(case_): \(ink) pixels of the text show")
                 check(!PDFFinalPicture.shows([mark], on: bare, original: bare), "\(case_): missed when it is gone")
@@ -275,7 +288,7 @@ func pdfMarkupChecks() {
             let marks = ["empty", "filled", "clear", "aboard"].map { textMarkup(0, "Ink", x: spots[$0]!.minX + 30, y: spots[$0]!.minY + 34, width: 26, size: 14) }
             checkEqual(try PDFExporter.losses(exporting: source, markups: marks, pages: chosen), [], "rotate \(rotation): nothing is lost")
             let result = try PDFExporter.export(source, markups: marks, pages: chosen), exported = try PDFSource.open(result)
-            checkEqual(result.starts(with: source), chosen == nil, "rotate \(rotation): route")
+            checkEqual(ExportRoute(result, from: source), chosen == nil ? .appended : .trimmed, "rotate \(rotation): route")
             guard let new = exported.page(at: 0), let content = ShownPicture(new),
                   // 连注释一起画，和阅读器里看到的一样。
                   let seen = ShownPicture(size: PDFPageGeometry(new).size, draw: { new.draw(with: .cropBox, to: $0) }) else { fail("no page"); continue }

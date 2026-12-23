@@ -28,10 +28,12 @@ func pdfFallbackChecks() {
         check(own.hasPicture, "test setup: the picture is found when its page is exported")
         for (name, marks, pages) in [("one page", [], [0]), ("one page, marked", [textMarkup(0, "Ink 墨")], [0]), ("around it", [textMarkup(2, "Ink 墨")], [0, 2])] as [(String, [PDFMarkup], [Int])] {
             let result = try PDFExporter.export(source, markups: marks, pages: pages), left = search(result)
+            checkEqual(ExportRoute(result, from: source), marks.isEmpty ? .rewritten : .trimmed, "\(name): route")
             checkEqual(left.found, [], "\(name): words")
             check(!left.hasPicture, "\(name): the picture")
             checkEqual(left.unread, 0, "\(name): every stream was looked into")
-            checkEqual((String(data: result, encoding: .isoLatin1) ?? "").matches(of: /\/Type \/Page\b(?!s)/).count, pages.count, "\(name): page objects")
+            // 加了标注的页改写过，前后两版都在文件里，都是留下的页。
+            checkEqual((String(data: result, encoding: .isoLatin1) ?? "").matches(of: /\/Type \/Page\b(?!s)/).count, pages.count + Set(marks.map(\.page)).count, "\(name): page objects")
         }
     }
 
@@ -63,6 +65,7 @@ func pdfFallbackChecks() {
             let source = sample(boxes, sharing), mark = textMarkup(0, "Ink", x: 20, y: 20, width: 60)
             checkEqual(try PDFExporter.losses(exporting: source, markups: [], pages: [0]), expected, name)
             checkEqual(try PDFExporter.losses(exporting: source, markups: [mark], pages: [0]), expected, "\(name), marked")
+            checkEqual(ExportRoute(try PDFExporter.export(source, markups: [mark], pages: [0]), from: source), .trimmed, "\(name), marked: route")
             checkEqual(try PDFExporter.losses(exporting: source, markups: [mark]), [], "\(name), every page exported")
         }
     }
@@ -95,15 +98,37 @@ func pdfFallbackChecks() {
         let pages = pdf.reservePages(2), scan = pdf.stream(Data((0..<3_600).map { UInt8(180 + $0 % 60) }), "/Type /XObject /Subtype /Image /Width 60 /Height 60 /ColorSpace /DeviceGray /BitsPerComponent 8")
         for page in pages { pdf.page(page, "/MediaBox [0 0 400 400]", content: "q 400 0 0 400 0 0 cm /P Do Q", resources: "/XObject << /P \(scan) 0 R >>") }
         let source = pdf.finish(), odd = Data("junk\n".utf8) + source
-        for (name, words) in [("English", ["Approved", "harbor"]), ("Chinese", ["港口", "已确认", "入口：东门"]), ("Thai", ["ท่าเรือ", "อนุมัติ", "น้ำขึ้น"]), ("Hindi", ["बंदरगाह", "स्वीकृत"]), ("Korean", ["항구", "승인"]), ("Arabic", ["ميناء", "موافق"])] {
+        // 用户写的整句，标点、声调、表情一个都不能少，读出来还要和导出全部页时一模一样。空白不算：系统把全角标点的宽度记成半个字，
+        // 阅读器会在后面多读出一个空格，两条路都这样（2026-12-24 实测），所以带标点的整句拿去查找反而找不到，要去掉空白来比。
+        for (sentence, isFound) in [("入口：东门，水深 12 米（已确认）！", false), ("“港口”、《潮汐表》；真的？", false), ("น้ำขึ้นที่ท่าเรือวันนี้", true), ("Tide is high, ready", true), ("潮汐🌊已确认 🚢 Approved", false)] {
+            let mark = textMarkup(0, sentence, x: 20, y: 80, width: 370, size: 18)
+            @MainActor func read(_ file: Data, _ chosen: [Int]?, _ expected: ExportRoute) throws -> (document: PDFDocument, text: String) {
+                let losses = try PDFExporter.losses(exporting: file, markups: [mark], pages: chosen), result = try PDFExporter.export(file, markups: [mark], pages: chosen)
+                let document = try PDFSource.open(result)
+                checkEqual(losses, [], "\(sentence): what the user is told")
+                checkEqual(ExportRoute(result, from: file), expected, "\(sentence): route")
+                return (document, document.page(at: 0)?.string ?? "")
+            }
+            let whole = try read(source, nil, .appended)
+            for (route, file, chosen) in [("one page", source, [0]), ("a damaged file", odd, nil)] as [(String, Data, [Int]?)] {
+                let (document, text) = try read(file, chosen, .trimmed)
+                checkEqual(text, whole.text, "\(sentence), \(route): reads the same as in a whole export")
+                if isFound { check(!document.findString(sentence, withOptions: []).isEmpty, "\(sentence), \(route): found as a whole") }
+                // 表情会被读到别处去，它前后的字仍然连着。
+                let plain = text.filter { !$0.isWhitespace }
+                for part in sentence.split(whereSeparator: { "🌊🚢".contains($0) }) { check(plain.contains(part.filter { !$0.isWhitespace }), "\(sentence), \(route): “\(part)” in “\(plain)”") }
+                for emoji in sentence.filter({ "🌊🚢".contains($0) }) { check(plain.contains(emoji), "\(sentence), \(route): \(emoji)") }
+            }
+        }
+        for (name, words) in [("English", ["Approved", "harbor"]), ("Chinese", ["港口", "已确认", "入口："]), ("Thai", ["ท่าเรือ", "อนุมัติ", "น้ำขึ้น"]), ("Hindi", ["बंदरगाह", "स्वीकृत"]), ("Korean", ["항구", "승인"]), ("Arabic", ["ميناء", "موافق"])] {
             let mark = textMarkup(0, words.joined(separator: " "), x: 40, y: 80, width: 320, size: 24)
             for (route, file, chosen) in [("one page", source, [0]), ("a damaged file", odd, nil)] as [(String, Data, [Int]?)] {
                 let losses = try PDFExporter.losses(exporting: file, markups: [mark], pages: chosen), result = try PDFExporter.export(file, markups: [mark], pages: chosen)
-                check(!result.starts(with: file), "\(name), \(route): written again")
+                checkEqual(ExportRoute(result, from: file), .trimmed, "\(name), \(route): route")
                 let exported = try PDFSource.open(result), isFound = words.allSatisfy { !exported.findString($0, withOptions: []).isEmpty }
                 check(losses == [.text] || (isFound && losses == []), "\(name), \(route): found \(isFound), the user is told \(losses)")
                 // 有的文字换一台机器就换一种字体，搜不搜得准不好说；英文总是准的。
-                if name == "English" { checkEqual(losses, [], "\(name), \(route)") }
+                if ["English", "Chinese"].contains(name) { checkEqual(losses, [], "\(name), \(route)") }
             }
         }
     }
@@ -164,11 +189,13 @@ func pdfFallbackChecks() {
             let mark = textMarkup(0, "Ink", x: 20, y: 20, width: 60)
             checkEqual(try PDFExporter.losses(exporting: source, markups: [], pages: [0, 2]), expected, name)
             checkEqual(try PDFExporter.losses(exporting: source, markups: [mark], pages: [0, 2]), expected, "\(name), marked")
+            checkEqual(ExportRoute(try PDFExporter.export(source, markups: [mark], pages: [0, 2]), from: source), .trimmed, "\(name), marked: route")
             checkEqual(try PDFExporter.losses(exporting: source, markups: [mark]), [], "\(name), every page exported")
             // 前面多了几个字节，读不了结构，全部导出也只能重写。
             let odd = Data("junk\n".utf8) + source
             guard (try? PDFSource.open(odd)) != nil else { fail("\(name): test setup"); continue }
             checkEqual(try PDFExporter.losses(exporting: odd, markups: [mark]), expected, "\(name), every page, written again")
+            checkEqual(ExportRoute(try PDFExporter.export(odd, markups: [mark]), from: odd), .trimmed, "\(name), every page, written again: route")
         }
         // 不让复制、打印的：PDFKit 重写以后限制还在；哪天系统不这么做了，就得说。
         let locked = lockedPDF(user: nil, owner: "quay", pages: 2), mark = textMarkup(0, "Allowed", x: 20, y: 20, width: 90)
