@@ -87,7 +87,7 @@ private func pdfOpeningChecks(_ folder: URL) async throws {
     do {
         _ = try SkyPDFDocument(contentsOf: url, ofType: DocumentKind.pdf.contentTypes[0])
         fail("the main thread read the file again")
-    } catch { check(error.localizedDescription.contains(PDFSourceError.passwordProtected.localizedDescription), "the reason found in the background is the one shown") }
+    } catch { checkEqual((error as NSError).localizedFailureReason, PDFSourceError.passwordProtected.localizedDescription, "the reason found in the background is the one shown") }
     // 读完以后文件又变了：先打开读好的，再在后台换成新的。
     SkyPDFDocument.prepared[url.standardizedFileURL] = .success(try SkyPDFDocument.Prepared(url))
     try PDFSamples.plain(pages: 6).write(to: url)
@@ -261,6 +261,7 @@ private func pdfUnconfirmedChecks(_ folder: URL) async throws {
     try long.write(to: url)
     document = try await openPDF(url)
     checkEqual(document.session?.markups, [far, added].compactMap { $0 }, "with the original file back, everything is where it was")
+    check(document.tab?.sourceChanged == false, "and there is nothing left to ask")
 
     // 开着的时候换来换去也一样。
     try short.write(to: url)
@@ -268,6 +269,7 @@ private func pdfUnconfirmedChecks(_ folder: URL) async throws {
     try long.write(to: url)
     try await document.reload(from: url, backups: BackupStore(root: folder.appendingPathComponent("Backups")))
     checkEqual(document.session?.markups[0], far)
+    check(document.tab?.sourceChanged == false, "the reminder goes away when the file changes back")
     try short.write(to: url)
     try await document.reload(from: url, backups: BackupStore(root: folder.appendingPathComponent("Backups")))
     document.acceptChangedSource()
