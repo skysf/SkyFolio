@@ -33,6 +33,17 @@ func pdfRotationChecks() async {
             check(abs(top(1)) < 20, "page 2 still starts at the top in \(name) (\(top(1)), \(stage.scrollState))")
             checkEqual(stage.canvas.page, 1, "and is the current page in \(name)")
         }
+        // 最后一页滚不到顶，屏幕上露得多的是前一页；转屏以后当前页还得是用户点的那一页。
+        let last = session.pageSizes.count - 1
+        session.page = last
+        await stage.settle()
+        for (size, name) in [(portrait, "portrait"), (landscape, "landscape")] {
+            stage.window.setContentSize(size)
+            await stage.settle()
+            checkEqual(stage.canvas.page, last, "the last page is still the current one in \(name)")
+        }
+        session.page = 1
+        await stage.settle()
         // 横屏打字：工具栏收起、输入框弹出，键盘再占掉一大半。
         session.addText()
         await stage.settle()
