@@ -538,6 +538,8 @@ struct DocumentLibrary: View {
                     }
                     open(targetURL, projectID: inheritedProjectID, parentScope: inheritedScope)
                 }, close: { self.document = nil; refresh() })
+            case .pdf(let pdf):
+                MobilePDFEditor(pdf: pdf, close: { self.document = nil; refresh() })
             case .word:
                 WordSystemPreview(access: document.access).accessibilityIdentifier("word-preview")
             }
@@ -695,8 +697,8 @@ struct DocumentLibrary: View {
         // 若该工作簿仍在当前会话缓存中，先核对磁盘是否被其他设备修改：未变则直接恢复原实例（保留撤销栈与活动工作表），
         // 已变化则失效缓存并从磁盘重新加载，避免展示旧值。
         let cacheKey = targetURL.standardizedFileURL.path
-        // 文档切换都走 open 的 Markdown 保存门槛，不能直接用工作簿缓存替换未保存的编辑器。
-        if case .markdown = document?.content {
+        // 文档切换都走 open 的 Markdown、PDF 保存门槛，不能直接用工作簿缓存替换未保存的编辑器。
+        if document?.content.needsSaving == true {
             let parent = resolvedParentScope(for: item.projectID) ?? resolvedParentScope(forURL: targetURL)
             open(targetURL, bookmark: item.bookmark, projectID: item.projectID, parentScope: parent)
             return
@@ -858,7 +860,7 @@ struct DocumentLibrary: View {
                       parentScope: URL? = nil, reusingAccess: DocumentFileAccess? = nil,
                       replacingEditor: Bool = false) {
         guard let kind = DocumentKind(url: url) else {
-            problem = String(localized: "Choose an Excel, CSV, TSV, Markdown or Word Open XML file.")
+            problem = String(localized: "Choose an Excel, CSV, TSV, Markdown, Word Open XML or PDF file.")
             return
         }
         guard replacingEditor || book?.finish() != false else { return }
@@ -874,6 +876,10 @@ struct DocumentLibrary: View {
                     problem = String(localized: "Finish or resolve the current Markdown edits before opening another file.")
                     return
                 }
+                if case .pdf(let pdf) = document?.content, !(await pdf.finish()) {
+                    problem = String(localized: "Your latest PDF markups aren’t saved. Retry the save or close the PDF before opening another file.")
+                    return
+                }
                 if kind.isWorkbook {
                     let loaded = try await MobileWorkbook.open(access)
                     if opening == request {
@@ -883,7 +889,7 @@ struct DocumentLibrary: View {
                         recordSessionOpen(access.url, bookmark: persistedBookmark, projectID: resolvedProjectID)
                     }
                 } else {
-                    let loaded = try await MobileDocument.open(access, kind: kind)
+                    let loaded = try await MobileDocument.open(access, kind: kind, previousURL: store.previousURL(of: access.url))
                     if opening == request {
                         document = MobileDocument(access: loaded.access, content: loaded.content, projectID: resolvedProjectID)
                         book = nil
@@ -918,6 +924,7 @@ private struct MobileFileBadge: View {
         case "md", "markdown": FolioTheme.ink.color
         case "docx", "dotx", "docm": Color(red: 0.14, green: 0.33, blue: 0.64)
         case "pptx", "potx", "ppsx": Color(red: 0.75, green: 0.26, blue: 0.09)
+        case "pdf": FolioTheme.accent.color
         default: FolioTheme.secondaryInk.color
         }
     }
@@ -1061,17 +1068,26 @@ private struct MobileNewProjectSheet: View {
 private struct MobileDocument: Sendable {
     enum Content: Sendable {
         case markdown(MobileMarkdown)
+        case pdf(MobilePDF)
         case word
+
+        /// 切到别的文件之前要先把最后的改动存好。
+        var needsSaving: Bool { if case .word = self { false } else { true } }
     }
 
     let access: DocumentFileAccess
     let content: Content
     let projectID: UUID?
 
-    static func open(_ access: DocumentFileAccess, kind: DocumentKind, projectID: UUID? = nil) async throws -> MobileDocument {
+    static func open(_ access: DocumentFileAccess, kind: DocumentKind, previousURL: URL?, projectID: UUID? = nil) async throws -> MobileDocument {
         if kind == .markdown {
             let content = try await MobileMarkdown.open(access)
             return MobileDocument(access: access, content: .markdown(content), projectID: projectID)
+        }
+        if kind == .pdf {
+            let content = try await MobilePDF.open(access, previousURL: previousURL)
+            // 已经开着的那份直接沿用，画面、撤销和滚动位置都不动。
+            return MobileDocument(access: content.access, content: .pdf(content), projectID: projectID)
         }
         try await Task.detached(priority: .userInitiated) {
             let bytes = try access.read { try DocumentBytes.read($0, limit: DocxReader.byteLimit) }

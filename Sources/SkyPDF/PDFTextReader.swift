@@ -5,6 +5,7 @@ import SkyDocs
 /// 给 AI 读的文字。每页一个二级标题（Page 1、Page 2……），下面是这一页的段落，沿用文档工具的章节和块编号。
 /// 没有文字层的页（扫描件）写进 unreadable，不能让 AI 以为那页是空白。
 ///
+/// 只给用户在屏幕上看得到的：裁剪框外的字、隐藏的表单栏和注释都不给。里面常是内部编号这类用户不知道会交出去的东西。
 /// 文件自带的注释按「页面上直接看得见吗」分：写在页面上的字（FreeText）和填好的表单跟着正文，
 /// 要点开才看得见的（便签、划线的批注）放进 comments，由 read_document 的 include 取，和 Word 的批注一样。
 public enum PDFTextReader {
@@ -69,6 +70,8 @@ enum PDFPageText {
     /// 每段是它的几行。行距明显变大、字号变了、换到旁边一栏，就算新的一段；拿不准就合在一起，行还是分开的。
     static func paragraphs(_ page: PDFPage) -> [[String]] {
         let geometry = PDFPageGeometry(page)
+        // 裁剪框外的字 PDFKit 本来就不给，这里不用再裁（2026-12-24 实测）。改成按裁剪框选反而少字：
+        // 贴着底边、看得见的一行，字框有一点伸到框外就整行没了。
         let lines = (page.selection(for: page.bounds(for: .mediaBox))?.selectionsByLine() ?? []).compactMap { line -> (text: String, frame: CGRect)? in
             guard let text = line.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
             return (text, geometry.shownRect(line.bounds(for: page)))
@@ -122,7 +125,8 @@ struct PDFPageNotes {
     var comments: [PDFAnnotation] = []
 
     init(_ page: PDFPage) {
-        for annotation in page.annotations {
+        let crop = page.bounds(for: .cropBox)
+        for annotation in page.annotations where Self.isShown(annotation, in: crop) {
             let contents = annotation.contents?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             switch annotation.type {
             case "Widget": if let field = Self.field(annotation) { fields.append(field) }
@@ -131,6 +135,18 @@ struct PDFPageNotes {
             default: if !contents.isEmpty { comments.append(annotation) }
             }
         }
+    }
+
+    /// 用户在屏幕上看得到它吗。shouldDisplay 只管「不上屏幕」（NoView），「隐藏」（Hidden）的照样是 true，
+    /// 而 PDFKit 两种都不画（2026-12-24 实测），所以隐藏那一位要自己看。
+    private static func isShown(_ annotation: PDFAnnotation, in crop: CGRect) -> Bool {
+        let hidden = 1 << 1
+        let flags = (annotation.value(forAnnotationKey: .flags) as? NSNumber)?.intValue ?? 0
+        guard annotation.shouldDisplay, flags & hidden == 0 else { return false }
+        let visible = annotation.bounds.intersection(crop)
+        // 表单栏和写在页面上的字，没有面积就什么也不画，表单拿它当看不见的存储格。
+        // 批注只记了一个点的也算看得见：别的阅读器会在那里画图标，或者列在批注栏里。
+        return ["Widget", "FreeText"].contains(annotation.type) ? !visible.isEmpty : !visible.isNull
     }
 
     /// 只给填了的：没填的一张表能有几百个，名字又多半是机器起的。

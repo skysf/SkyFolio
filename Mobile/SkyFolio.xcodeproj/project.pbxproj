@@ -21,6 +21,9 @@
 		DB01D0A3BCDE4410BC793001 /* MobileMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB01D0A3BCDE4410BC793002 /* MobileMarkdown.swift */; };
 		DB01D0A3BCDE4410BC793003 /* MobileMarkdownEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB01D0A3BCDE4410BC793004 /* MobileMarkdownEditor.swift */; };
 		DB01D0A3BCDE4410BC793005 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = DB01D0A3BCDE4410BC793006 /* PrivacyInfo.xcprivacy */; };
+		DB01D0A3BCDE4410BC793007 /* MobilePDF.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB01D0A3BCDE4410BC793008 /* MobilePDF.swift */; };
+		DB01D0A3BCDE4410BC793009 /* MobilePDFEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB01D0A3BCDE4410BC79300A /* MobilePDFEditor.swift */; };
+		DB01D0A3BCDE4410BC79300B /* PDFUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB01D0A3BCDE4410BC79300C /* PDFUITests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -47,6 +50,9 @@
 		DB01D0A3BCDE4410BC793002 /* MobileMarkdown.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobileMarkdown.swift; sourceTree = "<group>"; };
 		DB01D0A3BCDE4410BC793004 /* MobileMarkdownEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobileMarkdownEditor.swift; sourceTree = "<group>"; };
 		DB01D0A3BCDE4410BC793006 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		DB01D0A3BCDE4410BC793008 /* MobilePDF.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobilePDF.swift; sourceTree = "<group>"; };
+		DB01D0A3BCDE4410BC79300A /* MobilePDFEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobilePDFEditor.swift; sourceTree = "<group>"; };
+		DB01D0A3BCDE4410BC79300C /* PDFUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PDFUITests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -89,6 +95,8 @@
 				467257EBFE18E995EE4D29EA /* MobileWorkbook.swift */,
 				DB01D0A3BCDE4410BC793004 /* MobileMarkdownEditor.swift */,
 				DB01D0A3BCDE4410BC793002 /* MobileMarkdown.swift */,
+				DB01D0A3BCDE4410BC79300A /* MobilePDFEditor.swift */,
+				DB01D0A3BCDE4410BC793008 /* MobilePDF.swift */,
 				EA18814CA413EE1BDA8A0E87 /* SkyFolioApp.swift */,
 				1CB41FC25E998B69DC1653C8 /* WorkbookEditor.swift */,
 				E32E78C8C13E6DEDD160B1E6 /* WorkbookGrid.swift */,
@@ -103,6 +111,7 @@
 			isa = PBXGroup;
 			children = (
 				F4C36ABE759D14084DECE477 /* WorkbookUITests.swift */,
+				DB01D0A3BCDE4410BC79300C /* PDFUITests.swift */,
 			);
 			name = UITests;
 			path = UITests;
@@ -238,6 +247,8 @@
 				6B446893A127B36D5D705E4D /* MobileWorkbook.swift in Sources */,
 				DB01D0A3BCDE4410BC793003 /* MobileMarkdownEditor.swift in Sources */,
 				DB01D0A3BCDE4410BC793001 /* MobileMarkdown.swift in Sources */,
+				DB01D0A3BCDE4410BC793009 /* MobilePDFEditor.swift in Sources */,
+				DB01D0A3BCDE4410BC793007 /* MobilePDF.swift in Sources */,
 				CAD9EEEE72A8140148C1A793 /* SkyFolioApp.swift in Sources */,
 				11BDF51B73BEB6EEE008D5B4 /* WorkbookEditor.swift in Sources */,
 				3BA0A2D3838B293DB02C8262 /* WorkbookGrid.swift in Sources */,
@@ -249,6 +260,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				2B774EAF5CF2092972C27623 /* WorkbookUITests.swift in Sources */,
+				DB01D0A3BCDE4410BC79300B /* PDFUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

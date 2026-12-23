@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import Synchronization
 
 public enum PDFDraftError: Error, LocalizedError, Equatable {
     /// 草稿在，但读不懂：说明坏了、图片缺了或变了，或者是更新的版本写的。
@@ -40,74 +41,93 @@ public struct PDFDraftStore: Sendable {
 
     /// 没有草稿返回 nil；草稿在但读不懂就抛错，不能当成没有，不然下次保存会盖掉它。
     public func load(for file: URL, source: Data) throws -> Draft? {
-        try Self.lock.withLock {
+        try Self.known.withLock { known in
             let folder = folder(for: file)
-            guard let manifest = try manifest(in: folder) else { return nil }
-            let markups = try manifest.items.map { item in
-                let content: PDFMarkup.Content
-                switch item.content {
-                case .text(let text): content = .text(text)
-                case .image(let digest):
-                    guard let data = try? Data(contentsOf: folder.appendingPathComponent(digest)), Self.digest(data) == digest else {
-                        throw PDFDraftError.unreadable
+            do {
+                guard let manifest = try manifest(in: folder) else { return nil }
+                // 同一张图可以盖在每一页上：只读一次，各页共用内存里的那一份。
+                var photos: [String: Data] = [:]
+                let markups = try manifest.items.map { item in
+                    let content: PDFMarkup.Content
+                    switch item.content {
+                    case .text(let text): content = .text(text)
+                    case .image(let digest):
+                        guard let data = photos[digest] ?? photo(digest, in: folder, &known) else { throw PDFDraftError.unreadable }
+                        photos[digest] = data
+                        content = .image(data)
                     }
-                    content = .image(data)
+                    return PDFMarkup(id: item.id, page: item.page, frame: item.frame, content: content)
                 }
-                return PDFMarkup(id: item.id, page: item.page, frame: item.frame, content: content)
+                known[folder.path]?.failed = false
+                return Draft(markups: markups, sourceChanged: manifest.source != Self.digest(source))
+            } catch {
+                known[folder.path, default: Known()].failed = true
+                throw error
             }
-            return Draft(markups: markups, sourceChanged: manifest.source != Self.digest(source))
         }
     }
 
-    /// 空数组等于删掉草稿。读不懂的旧草稿挪到一边，不盖掉、也不删。
+    /// 空数组等于删掉草稿。读不全的旧草稿整份挪到一边，不盖掉、也不删；这份从头写全，图片用内存里的好数据。
+    /// 同一份文件的几次保存，由调用方按改动的先后一个一个调（Mac 和移动端都是这样）；这里只保证不会两个同时写。
     /// 要算原 PDF 和图片的哈希（每 100 MB 大约 0.1 秒），大文件请放在后台调。
     public func save(_ markups: [PDFMarkup], for file: URL, source: Data) throws {
-        try Self.lock.withLock {
+        try Self.known.withLock { known in
             let fm = FileManager.default
             let folder = folder(for: file)
-            let previous: Manifest?
-            do { previous = try manifest(in: folder) } catch PDFDraftError.unreadable {
-                try fm.moveItem(at: folder, to: folder.appendingPathExtension("unreadable-\(UUID().uuidString)"))
+            var previous = try? manifest(in: folder)
+            // 说明读不懂（nil）、上次打开没读出来、图片缺了或变了，都算读不全：用户没看到里面有什么，盖掉就找不回来了。
+            if previous == nil || known[folder.path]?.failed == true || !hasPhotos(of: previous, in: folder, &known) {
+                if fm.fileExists(atPath: folder.appendingPathComponent(Self.manifestName).path) { try setAside(folder, "unreadable", &known) }
+                known[folder.path] = nil
                 previous = nil
             }
             guard !markups.isEmpty else {
                 if fm.fileExists(atPath: folder.path) { try fm.removeItem(at: folder) }
+                known[folder.path] = nil
                 return
             }
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            var images: Set<String> = []
+            var digests: [Data: String] = [:], images: Set<String> = []
             let items = try markups.map { markup in
                 let content: Item.Content
                 switch markup.content {
                 case .text(let text): content = .text(text)
                 case .image(let data):
-                    let digest = Self.digest(data)
-                    if images.insert(digest).inserted, !(previous?.images.contains(digest) ?? false && holds(digest, in: folder, count: data.count)) {
-                        try write(data, to: folder.appendingPathComponent(digest))
+                    // 盖在很多页上的同一张图只算一次哈希：Data 比较先看是不是同一块内存，比算哈希快得多。
+                    let digest = digests[data] ?? Self.digest(data)
+                    digests[data] = digest
+                    if images.insert(digest).inserted, previous?.images.contains(digest) != true {
+                        let url = folder.appendingPathComponent(digest)
+                        try write(data, to: url)
+                        known[folder.path, default: Known()].photos[digest] = FileStamp(url)
                     }
                     content = .image(digest)
                 }
                 return Item(id: markup.id, page: markup.page, frame: markup.frame, content: content)
             }
             // 先有图片，再换说明：说明在，它提到的图片就一定都在。旧图片最后才收。
-            try write(JSONEncoder().encode(Manifest(version: Manifest.current, source: Self.digest(source), items: items)),
-                      to: folder.appendingPathComponent(Self.manifestName))
+            let next = Manifest(version: Manifest.current, source: Self.digest(source), file: SourceFile(file) ?? previous?.file, items: items)
+            try write(JSONEncoder().encode(next), to: folder.appendingPathComponent(Self.manifestName))
             for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where name != Self.manifestName && !images.contains(name) {
                 try? fm.removeItem(at: folder.appendingPathComponent(name))
+                known[folder.path]?.photos[name] = nil
             }
         }
     }
 
-    /// 文件改名或挪走以后，草稿跟着走。新位置原来的草稿属于被换掉的那份文件，挪到一边不删。
+    /// 文件改名或挪走以后，草稿跟着走。新位置原来的草稿属于被换掉的那份文件，挪到一边不删；
+    /// 挪过来的文件自己没有草稿时也一样，不然打开就是别人的标注。
     public func move(from old: URL, to new: URL) throws {
-        try Self.lock.withLock {
+        try Self.known.withLock { known in
             let fm = FileManager.default
             let from = folder(for: old), to = folder(for: new)
-            guard from != to, fm.fileExists(atPath: from.path) else { return }
-            if fm.fileExists(atPath: to.path) {
-                try fm.moveItem(at: to, to: to.appendingPathExtension("replaced-\(UUID().uuidString)"))
-            }
+            guard from != to else { return }
+            let arrives = fm.fileExists(atPath: from.path)
+            // 旧位置没有草稿，也可能是早就搬过来了：同一次改名来问两遍，第二遍不能把它自己的草稿当成别人的。
+            if fm.fileExists(atPath: to.path), arrives || !belongs(to, to: new) { try setAside(to, "replaced", &known) }
+            guard arrives else { return }
             try fm.moveItem(at: from, to: to)
+            known[to.path] = known.removeValue(forKey: from.path)
         }
     }
 
@@ -118,6 +138,8 @@ public struct PDFDraftStore: Sendable {
         let version: Int
         /// 存草稿时原 PDF 的 SHA-256。
         let source: String
+        /// 存草稿时原 PDF 是磁盘上的哪个文件。两份内容一样的合同只有它分得开。
+        let file: SourceFile?
         let items: [Item]
 
         var images: Set<String> {
@@ -137,9 +159,82 @@ public struct PDFDraftStore: Sendable {
         let content: Content
     }
 
+    /// 磁盘上的一个文件是哪一个。改名、挪动都不变；序号删了可能再用，所以连创建时间一起认。
+    private struct SourceFile: Codable, Equatable {
+        let number: UInt64
+        let created: Int64
+
+        init?(_ url: URL) {
+            var info = stat()
+            guard stat(url.path, &info) == 0 else { return nil }
+            number = UInt64(info.st_ino)
+            created = info.st_birthtimespec.nanoseconds
+        }
+    }
+
     private static let manifestName = "draft.json"
-    /// 几个窗口或后台任务可能同时存，先后排队，免得一个在收旧图片、另一个刚要用它。
-    private static let lock = NSLock()
+
+    // MARK: - 这次运行里见过的草稿
+
+    private struct Known {
+        /// 图片的文件名 → 核对过内容的那一刻，磁盘上那个文件的样子。
+        var photos: [String: FileStamp] = [:]
+        /// 上次打开没读出来。就算下次又读得出来了（当时磁盘正忙、没有权限），用户也没见过里面的标注。
+        var failed = false
+        /// 从磁盘上读过几次图片，只给自检看。
+        var reads = 0
+    }
+
+    /// 一个文件此刻的样子。内容改了，就算大小没变、修改时间又被拨回去，changed 也会变：它只能由系统写。
+    private struct FileStamp: Equatable {
+        let number: UInt64
+        let size, modified, changed: Int64
+
+        init?(_ url: URL) {
+            var info = stat()
+            guard stat(url.path, &info) == 0 else { return nil }
+            number = UInt64(info.st_ino)
+            size = Int64(info.st_size)
+            modified = info.st_mtimespec.nanoseconds
+            changed = info.st_ctimespec.nanoseconds
+        }
+    }
+
+    /// 按草稿文件夹的路径记。它也是全部读写共用的锁：几个窗口或后台任务可能同时存，先后排队，
+    /// 免得一个在收旧图片、另一个刚要用它。
+    private static let known = Mutex<[String: Known]>([:])
+
+    /// 自检用：拖动、反复保存时不该再涨。
+    package static var photoReads: Int { known.withLock { $0.values.reduce(0) { $0 + $1.reads } } }
+
+    /// 读一张图片并核对内容，缺了、变了返回 nil。
+    private func photo(_ digest: String, in folder: URL, _ known: inout [String: Known]) -> Data? {
+        let url = folder.appendingPathComponent(digest)
+        known[folder.path, default: Known()].reads += 1
+        // 先记样子再读：读的时候正好被改了，下次样子对不上，会重新核对。
+        guard let stamp = FileStamp(url), let data = try? Data(contentsOf: url), Self.digest(data) == digest else { return nil }
+        known[folder.path]?.photos[digest] = stamp
+        return data
+    }
+
+    /// 说明里提到的图片都还是好的吗。拖动时一秒要存好几次，没变过的文件只看一眼样子，不重读几十 MB。
+    private func hasPhotos(of manifest: Manifest?, in folder: URL, _ known: inout [String: Known]) -> Bool {
+        (manifest?.images ?? []).allSatisfy { name in
+            if let checked = known[folder.path]?.photos[name], checked == FileStamp(folder.appendingPathComponent(name)) { return true }
+            return photo(name, in: folder, &known) != nil
+        }
+    }
+
+    /// 这份草稿是不是存给这个文件的。说明读不懂就不动它：打开时会照实说读不了，下次保存再挪开。
+    private func belongs(_ folder: URL, to file: URL) -> Bool {
+        guard let manifest = try? manifest(in: folder) else { return true }
+        return manifest.file != nil && manifest.file == SourceFile(file)
+    }
+
+    private func setAside(_ folder: URL, _ reason: String, _ known: inout [String: Known]) throws {
+        try FileManager.default.moveItem(at: folder, to: folder.appendingPathExtension("\(reason)-\(UUID().uuidString)"))
+        known[folder.path] = nil
+    }
 
     /// iOS 更新 App 以后沙盒的绝对路径会变，主目录下的文件按相对路径认，和 WorkbookHistory 同一个办法。
     private func folder(for file: URL) -> URL {
@@ -155,11 +250,6 @@ public struct PDFDraftStore: Sendable {
         guard let manifest = try? JSONDecoder().decode(Manifest.self, from: Data(contentsOf: url)),
               manifest.version == Manifest.current else { throw PDFDraftError.unreadable }
         return manifest
-    }
-
-    private func holds(_ name: String, in folder: URL, count: Int) -> Bool {
-        let attributes = try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path)
-        return attributes?[.size] as? Int == count
     }
 
     /// 写进临时文件、落盘，再换上去。系统的 .atomic 只保证程序看不到写了一半的文件；
@@ -183,4 +273,8 @@ public struct PDFDraftStore: Sendable {
     private static func digest(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
+}
+
+private extension timespec {
+    var nanoseconds: Int64 { Int64(tv_sec) * 1_000_000_000 + Int64(tv_nsec) }
 }
