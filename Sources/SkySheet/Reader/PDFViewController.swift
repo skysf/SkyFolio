@@ -5,12 +5,6 @@ import SkyPDF
 import SkyPDFEditor
 import SwiftUI
 
-struct PDFExportOptions: Identifiable {
-    let id = UUID()
-    let source: Data
-    let markups: [PDFMarkup]
-}
-
 struct PDFExportFailure: Error { let reason: String }
 
 /// PDF 标签页里除了编辑器以外的状态：提示条、导出面板。
@@ -24,8 +18,11 @@ final class PDFTabModel {
     var sourceChanged = false
     var draftError: String?
     var problem: String?
-    var isBusy = false
-    var exportOptions: PDFExportOptions?
+    /// 正在后台做的事，显示在提示条上。一次只做一件。
+    var working: String?
+    var isBusy: Bool { working != nil }
+    /// 导出选项开着时的那份内容。
+    var exportRequest: PDFExportRequest?
     var exportResult: Result<URL, PDFExportFailure>?
     /// 输入框收起以后，键盘要还给文档视图，不然接着按删除键、⌘Z 都没反应。
     @ObservationIgnored var editingEnded: (() -> Void)?
@@ -188,17 +185,18 @@ private struct PDFTabView: View {
             PDFEditorView(session: tab.session, chooseImage: { tab.document?.chooseImage() }, export: { tab.document?.exportPDF(nil) })
         }
         .background(FolioTheme.paper.color)
-        .sheet(item: $tab.exportOptions, onDismiss: {
+        // 不用 sheet(item:)：原文件变了要换一份内容，面板不该关了又开。
+        .sheet(isPresented: Binding(get: { tab.exportRequest != nil }, set: { if !$0 { tab.exportRequest = nil } }), onDismiss: {
             guard let chosen else { return }
             self.chosen = nil
-            tab.document?.chooseExportDestination(pages: chosen.pages)
-        }) { options in
-            PDFExportOptionsView(source: options.source, markups: options.markups, pageCount: tab.session.pageSizes.count,
-                                 cancel: { tab.exportOptions = nil },
-                                 export: { pages in
-                                     chosen = PDFPageChoice(pages: pages)
-                                     tab.exportOptions = nil
-                                 })
+            tab.document?.chooseExportDestination(chosen.request, pages: chosen.pages)
+        }) {
+            if let request = tab.exportRequest {
+                PDFExportOptionsView(request, cancel: { tab.exportRequest = nil }, export: { pages in
+                    chosen = PDFPageChoice(request: request, pages: pages)
+                    tab.exportRequest = nil
+                })
+            }
         }
     }
 
@@ -216,8 +214,8 @@ private struct PDFTabView: View {
         if let problem = tab.problem {
             PDFNotice(problem, warning: true) { Button(String(localized: "OK")) { tab.problem = nil } }
         }
-        if tab.isBusy {
-            PDFNotice(String(localized: "Preparing the PDF…")) { ProgressView().controlSize(.small) }
+        if let working = tab.working {
+            PDFNotice(working) { ProgressView().controlSize(.small) }
         }
         switch tab.exportResult {
         case .success(let url):
@@ -235,7 +233,10 @@ private struct PDFTabView: View {
     }
 }
 
-private struct PDFPageChoice { let pages: [Int]? }
+private struct PDFPageChoice {
+    let request: PDFExportRequest
+    let pages: [Int]?
+}
 
 private struct PDFNotice<Actions: View>: View {
     let text: String

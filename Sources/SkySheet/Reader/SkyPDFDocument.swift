@@ -32,47 +32,45 @@ final class SkyPDFDocument: ReadOnlyDocument {
         PDFDraftStore(root: SafetyFolders.applicationSupport.appendingPathComponent("PDF Drafts", isDirectory: true))
     }
 
-    nonisolated override func load(_ url: URL) throws -> Snapshot { try Self.parse(url) }
+    /// 外面改了文件，重新读。顺便问草稿库：这一份是不是用户上次确认过的那份（改坏了又换回来）。
+    nonisolated override func load(_ url: URL) throws -> Snapshot {
+        var snapshot = try Self.parse(url)
+        let draft = try? Self.draftStore.load(for: url, source: snapshot.bytes)
+        snapshot.pdf?.isConfirmed = draft.map { !$0.sourceChanged } ?? false
+        return snapshot
+    }
 
     private nonisolated static func parse(_ url: URL) throws -> Snapshot {
+        // 先记是哪个文件再读：读的时候正好被换掉，下次一比就看得出来。
+        let stamp = PDFFileStamp(url)
         let bytes = try DocumentBytes.read(url, limit: PDFSource.byteLimit)
         return Snapshot(bytes: bytes, model: DocumentModel(blocks: []), markdown: nil,
-                        pdf: ParsedPDF(document: try PDFEditSession.prepare(bytes)))
+                        pdf: ParsedPDF(document: try PDFEditSession.prepare(bytes), stamp: stamp))
     }
 
     override func read(from url: URL, ofType typeName: String) throws {
-        // NSDocument 在主线程上同步读。平常 WorkbookDocumentController 已经在后台读好了；
-        // 没有准备好的，或者准备好以后文件又变了，才在这里现读。
+        // NSDocument 在主线程上同步读。WorkbookDocumentController 已经在后台读好了，读不了的也有了结论，都不在这里重来；
+        // 只有不经过它的（离屏截图）才现读。
         try MainActor.assumeIsolated {
-            let ready = Self.prepared.removeValue(forKey: url.standardizedFileURL)
-            let current = ready.flatMap { $0.stamp == Prepared.stamp(of: url) ? $0 : nil }
             let opened: Prepared
-            do { opened = try current ?? Prepared(url) } catch {
+            do { opened = try Self.prepared.removeValue(forKey: url.standardizedFileURL)?.get() ?? Prepared(url) } catch {
                 // 系统报的是「某某文件打不开」，只会接上 failureReason；不给的话用户不知道是因为有密码。
                 throw NSError(domain: NSCocoaErrorDomain, code: NSFileReadUnknownError,
                               userInfo: [NSLocalizedFailureReasonErrorKey: error.localizedDescription, NSUnderlyingErrorKey: error])
             }
             loadedDraft = opened.draft
             snapshot = opened.snapshot
+            // 读完到现在这一会儿文件又变了：先打开，再照「外面改了文件」在后台换成新的。
+            missedReload = opened.snapshot.pdf?.stamp != PDFFileStamp(url)
         }
     }
 
     /// 读一份 PDF 的全部重活：读字节、解析、算哈希找草稿。大文件、交叉引用表坏掉的文件要好几秒。
     struct Prepared: Sendable {
-        fileprivate let stamp: Stamp?
         fileprivate let snapshot: Snapshot
         fileprivate let draft: Result<PDFDraftStore.Draft?, any Error>
 
-        struct Stamp: Equatable, Sendable { let date: Date?, size: Int? }
-
-        fileprivate static func stamp(of url: URL) -> Stamp? {
-            // 新建一个 URL：URL 会记住以前查过的结果。
-            let values = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-            return values.map { Stamp(date: $0.contentModificationDate, size: $0.fileSize) }
-        }
-
         nonisolated init(_ url: URL) throws {
-            stamp = Self.stamp(of: url)
             let snapshot = try SkyPDFDocument.parse(url)
             self.snapshot = snapshot
             draft = Result { try SkyPDFDocument.draftStore.load(for: url, source: snapshot.bytes) }
@@ -80,11 +78,12 @@ final class SkyPDFDocument: ReadOnlyDocument {
     }
 
     /// 后台读好、等着马上被 read(from:ofType:) 取走的。
-    static var prepared: [URL: Prepared] = [:]
+    static var prepared: [URL: Result<Prepared, any Error>] = [:]
 
     override func makeWindowControllers() {
         guard prepareSession(savingDrafts: true), let tab else { return }
         host(PDFViewController(tab: tab))
+        if missedReload { scheduleReload() }
     }
 
     /// 建编辑会话。整窗截图也走这里，只是不存草稿。
@@ -106,7 +105,7 @@ final class SkyPDFDocument: ReadOnlyDocument {
         tab.sourceChanged = changed && !markups.isEmpty
         tab.problem = problem
         self.tab = tab
-        if savingDrafts { writer = PDFDraftWriter(store: Self.draftStore, file: url, source: snapshot.bytes) }
+        if savingDrafts { writer = PDFDraftWriter(store: Self.draftStore, file: url, source: tab.sourceChanged ? nil : snapshot.bytes) }
         return true
     }
 
@@ -115,6 +114,8 @@ final class SkyPDFDocument: ReadOnlyDocument {
         session.didChange = { [weak self] markups in
             guard let self else { return }
             revision += 1
+            // 标注全删光了，就没有位置要核对了。
+            if markups.isEmpty, tab?.sourceChanged == true { confirmPositions() }
             saveDraft(markups)
             if missedReload { scheduleReload() }
         }
@@ -148,13 +149,19 @@ final class SkyPDFDocument: ReadOnlyDocument {
 
     func retryDraft() {
         guard let session else { return }
-        saveDraft(session.markups)
+        saveDraft(session.draftMarkups)
     }
 
-    /// 用户看过「原文件变了」的提示：现在的位置就是对的，重新存一份，下次不再提醒。
+    /// 用户看过「原文件变了」的提示：现在的位置就是对的，按新的原文件重新存一份，下次不再提醒。
     func acceptChangedSource() {
-        tab?.sourceChanged = false
+        confirmPositions()
         retryDraft()
+    }
+
+    private func confirmPositions() {
+        tab?.sourceChanged = false
+        session?.confirmPositions()
+        writer?.replaceSource(snapshot?.bytes)
     }
 
     /// 平常永远是「没有没存的改动」：标注一改就进草稿。只有草稿存不下去时才算脏，关闭和退出时系统才会来问。
@@ -187,17 +194,24 @@ final class SkyPDFDocument: ReadOnlyDocument {
         stopReadingText()
         // 撤销栈里记的是旧会话的步骤，页数、纸张都可能变了，不能再退回去。
         undoManager?.removeAllActions()
-        let next = makeSession(parsed, markups: old.markups)
+        old.didChange = nil
+        old.editingChanged = nil
+        // 从草稿的样子接着来：原来的页码、位置还在里面，文件换回来时能回到原处。
+        let next = makeSession(parsed, markups: old.draftMarkups)
         next.page = min(old.page, next.pageSizes.count - 1)
         tab.session = next
-        tab.sourceChanged = !old.markups.isEmpty
-        writer?.replaceSource(snapshot.bytes)
+        // 没确认之前，草稿里仍记旧的那份原文件：就这么关掉，下次打开还要提示。
+        let confirmed = parsed.isConfirmed || next.markups.isEmpty
+        tab.sourceChanged = !confirmed
+        writer?.replaceSource(confirmed ? snapshot.bytes : nil)
         revision += 1
+        // 正开着的导出选项说的是旧的那份，换成新的，让用户再看一遍。
+        if tab.exportRequest != nil { tab.exportRequest = PDFExportRequest(session: next, source: snapshot.bytes, afterChange: true) }
     }
 
     override func didRelocate(to url: URL) {
         guard let session, let writer else { return }
-        writer.relocate(to: url, markups: session.markups) { [weak self] error in self?.draftFinished(error) }
+        writer.relocate(to: url, markups: session.draftMarkups) { [weak self] error in self?.draftFinished(error) }
     }
 
     // MARK: - 关闭
@@ -250,4 +264,8 @@ final class SkyPDFDocument: ReadOnlyDocument {
 /// 在后台解析好的 PDF，交给主线程上的编辑会话。只交一次，交出去以后后台不再碰它，所以可以跨线程。
 struct ParsedPDF: @unchecked Sendable {
     let document: PDFDocument
+    /// 读的是磁盘上的哪个文件。改了名、通知还没到时，靠它认出导出的位置正是原文件。
+    let stamp: PDFFileStamp?
+    /// 重新读到的正是用户上次确认过位置的那一份。
+    var isConfirmed = false
 }

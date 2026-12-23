@@ -680,7 +680,9 @@ struct DocumentLibrary: View {
         open(targetURL, bookmark: entry.bookmark, projectID: entry.projectID, parentScope: parentScope)
     }
 
-    private func openSessionItem(_ item: MobileSessionItem) {
+    private static let unsavedPDF = String(localized: "Your latest PDF markups aren’t saved. Retry the save or close the PDF before opening another file.")
+
+    private func openSessionItem(_ item: MobileSessionItem, pdfSaved: Bool = false) {
         let targetURL = item.bookmark.flatMap(WorkspaceStore.resolveBookmark) ?? item.url
         if let projectID = item.projectID, let project = projects.first(where: { $0.id == projectID }) {
             do {
@@ -697,8 +699,20 @@ struct DocumentLibrary: View {
         // 若该工作簿仍在当前会话缓存中，先核对磁盘是否被其他设备修改：未变则直接恢复原实例（保留撤销栈与活动工作表），
         // 已变化则失效缓存并从磁盘重新加载，避免展示旧值。
         let cacheKey = targetURL.standardizedFileURL.path
+        // PDF 先存好最后的标注，再照常往下走：切回工作簿要沿用原来的实例，撤销栈和活动工作表都在。
+        if !pdfSaved, case .pdf(let pdf) = document?.content, openWorkbooks[cacheKey] != nil {
+            let request = UUID()
+            opening = request
+            Task {
+                let saved = await pdf.finish()
+                guard opening == request else { return }
+                opening = nil
+                if saved { openSessionItem(item, pdfSaved: true) } else { problem = Self.unsavedPDF }
+            }
+            return
+        }
         // 文档切换都走 open 的 Markdown、PDF 保存门槛，不能直接用工作簿缓存替换未保存的编辑器。
-        if document?.content.needsSaving == true {
+        if !pdfSaved, document?.content.needsSaving == true {
             let parent = resolvedParentScope(for: item.projectID) ?? resolvedParentScope(forURL: targetURL)
             open(targetURL, bookmark: item.bookmark, projectID: item.projectID, parentScope: parent)
             return
@@ -877,7 +891,7 @@ struct DocumentLibrary: View {
                     return
                 }
                 if case .pdf(let pdf) = document?.content, !(await pdf.finish()) {
-                    problem = String(localized: "Your latest PDF markups aren’t saved. Retry the save or close the PDF before opening another file.")
+                    problem = Self.unsavedPDF
                     return
                 }
                 if kind.isWorkbook {
