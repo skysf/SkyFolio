@@ -135,14 +135,15 @@ final class PDFStage {
             + "target \(canvas.request.map { "\($0.point.y) #\($0.id)" } ?? "none"), content \(canvas.layout.contentSize.height)"
     }
 
-    /// 像用户拖滚动条那样，直接把画布滚到这一页开头。
+    /// 用户用滚轮把画布滚到这一页开头。
+    /// 不直接挪滚动视图：macOS 15 的 SwiftUI 把一次跳转摆两遍，第二遍晚几十毫秒，中间直接挪的会被盖掉；
+    /// 真的滚轮事件不会（2026-12-24 在 macOS 15.8 上逐次记录过）。
     func userScrolls(to page: Int) {
         guard let scroll = canvasScrollView else { return }
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: canvas.layout.frame(of: page).minY - 4))
-        scroll.reflectScrolledClipView(scroll.contentView)
+        wheel(by: Int32((canvas.layout.frame(of: page).minY - 4 - scroll.documentVisibleRect.minY).rounded()))
     }
 
-    /// 鼠标滚轮往下滚这么多点。
+    /// 鼠标滚轮往下滚这么多点。事件在本进程里造好，直接交给这个滚动视图，不发给系统。
     func wheel(by distance: Int32) {
         guard let source = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -distance, wheel2: 0, wheel3: 0),
               let event = NSEvent(cgEvent: source) else { return }

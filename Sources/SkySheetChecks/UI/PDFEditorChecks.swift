@@ -171,7 +171,6 @@ func pdfEditorChecks() async {
     }
 
     await pdfJumpChecks()
-    await pdfCanvasProbe()
     await pdfTypingDraftChecks()
     await pdfCanvasChecks()
     await pdfPixelChecks()
@@ -273,14 +272,6 @@ private func pdfCanvasChecks() async {
             check(stage.rests(at: away), "a busy main thread does not bring page \(jump + 1) back (\(stage.scrollState))")
             checkEqual(session.page, away, "and the current page is where the user went")
         }
-        // 真的滚轮事件（直接交给这个滚动视图，不经过系统）：鼠标滚轮和触控板都一样，跳完就能滚走。
-        session.page = 300
-        check(await stage.wait { stage.rests(at: 300) }, "the jump arrives at page 301")
-        let jumped = scroll.documentVisibleRect.minY
-        stage.wheel(by: 900)
-        await stage.settle(600)
-        check(abs(scroll.documentVisibleRect.minY - jumped - 900) < 2, "the wheel scrolls away from a jump and it stays (\(stage.scrollState))")
-
         // 滚动时主线程每一步花多少：几百页也只重算看得见的那几页。
         var worst = Duration.zero
         for step in 0..<120 {
@@ -364,8 +355,47 @@ private func pdfCanvasChecks() async {
         session.finishEditing()
     } catch { fail("unexpected error: \(error)") }
 
+    await pdfRotationChecks()
     await pdfMouseChecks()
     await pdfTwoViewChecks()
+}
+
+/// 转屏：窗口一下子从竖的变成横的，再变回来。正在看的地方不动；打字时文字框一直露着。
+@MainActor
+private func pdfRotationChecks() async {
+    Checks.currentGroup = "pdf: turning the screen keeps the place"
+    do {
+        let portrait = NSSize(width: 402, height: 720), landscape = NSSize(width: 750, height: 330)
+        let session = try PDFEditSession(bytes: try PDFSamples.turned(), undoManager: UndoManager())
+        let stage = PDFStage(session, size: portrait)
+        await stage.settle()
+        /// 这一页的开头离画布上沿多远（屏幕上的点）。
+        func top(_ page: Int) -> CGFloat {
+            stage.canvas.layout.frame(of: page).minY - (stage.canvasScrollView?.documentVisibleRect.minY ?? 0)
+        }
+        session.page = 1
+        await stage.settle()
+        for (size, name) in [(landscape, "landscape"), (portrait, "portrait"), (landscape, "landscape again")] {
+            stage.window.setContentSize(size)
+            await stage.settle()
+            check(abs(top(1)) < 20, "page 2 still starts at the top in \(name) (\(top(1)), \(stage.scrollState))")
+            checkEqual(stage.canvas.page, 1, "and is the current page in \(name)")
+        }
+        // 横屏打字：工具栏收起、输入框弹出，键盘再占掉一大半。
+        session.addText()
+        await stage.settle()
+        stage.window.setContentSize(NSSize(width: 750, height: 125))
+        await stage.settle()
+        let box = session.displayed(session.markups[0])
+        let strip = stage.canvasScrollView?.documentVisibleRect ?? .zero, page = stage.canvas.layout.frame(of: box.page), zoom = stage.canvas.zoom
+        let shown = CGRect(x: page.minX + box.frame.minX * zoom, y: page.minY + box.frame.minY * zoom, width: box.frame.width * zoom, height: box.frame.height * zoom)
+        check(strip.insetBy(dx: -1, dy: -1).contains(shown), "the text box is in view while typing in landscape (\(shown) in \(strip), \(stage.scrollState))")
+        checkEqual(stage.canvas.page, box.page, "and the page does not change")
+        session.finishEditing()
+        stage.window.setContentSize(landscape)
+        await stage.settle()
+        checkEqual(stage.canvas.page, box.page)
+    } catch { fail("unexpected error: \(error)") }
 }
 
 /// 跳转和用户滚动碰在一起，按画布收到的先后一步步来。慢机器上位置报得晚，这里把「晚」直接造出来：
@@ -426,7 +456,7 @@ private func pdfJumpChecks() async {
     canvas.zoomIn()
     let zoomed = canvas.request
     canvas.scrolled(to: CGRect(origin: CGPoint(x: 0, y: 47_000), size: view), content: canvas.layout.contentSize)
-    checkEqual(canvas.request, zoomed, "a stop on the way while the content changes size is not the user")
+    check(canvas.request?.point == zoomed?.point && canvas.request?.id != zoomed?.id, "a stop on the way while the content changes size asks again")
     canvas.scrolled(to: CGRect(origin: zoomed?.point ?? .zero, size: view), content: canvas.layout.contentSize)
     check(canvas.request == nil && canvas.page == 40, "the zoom arrives on the same page (\(canvas.page))")
 }

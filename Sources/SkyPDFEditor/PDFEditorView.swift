@@ -29,6 +29,8 @@ private struct PDFEditorContent: View {
     @State private var canvas: PDFCanvasModel
     @State private var width: CGFloat = 0
     @State private var height: CGFloat = 0
+    /// 手机横过来时两侧的安全区（刘海、圆角）。
+    @State private var sides = EdgeInsets()
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
@@ -81,7 +83,8 @@ private struct PDFEditorContent: View {
                 }
                 PDFCanvasView(session: session, canvas: canvas).overlay(alignment: .topTrailing) { if isNarrow, !isTyping { pageNumber } }
             }
-            if isTyping { PDFTextPanel(session: session, isShort: isCramped) }
+            // 换一个文字框就换一个输入框，重新全选，也不会把上一个的撤销带过来。
+            if isTyping, let id = session.editing?.id { PDFTextPanel(session: session, id: id, isShort: isCramped).id(id) }
             if barAtBottom, !isCramped {
                 FolioTheme.rule.color.frame(height: 0.5)
                 bar
@@ -95,6 +98,13 @@ private struct PDFEditorContent: View {
             width = size.width
             height = size.height
         }
+        // 滚动容器会自己伸进挨着的安全区，画布以为有那么宽，页面就排到裁掉的地方去了（2026-12-24 iPhone 横屏）。
+        // 整块先铺满两侧，再自己让出同样的宽度，滚动容器就挨不着安全区了。
+        .padding(.leading, sides.leading)
+        .padding(.trailing, sides.trailing)
+        .background(FolioTheme.paper.color)
+        .ignoresSafeArea(.container, edges: .horizontal)
+        .background { Color.clear.onGeometryChange(for: EdgeInsets.self, of: \.safeAreaInsets) { sides = $0 } }
         .disabled(session.isLocked)
         .onAppear { session.attach(canvas) }
         .onDisappear { session.detach(canvas) }
