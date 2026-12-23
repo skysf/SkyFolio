@@ -75,6 +75,17 @@ struct ShownPicture {
         zip(color(x, y), expected).allSatisfy { abs($0 - $1) <= 48 }
     }
 
+    func count(in area: CGRect, where matches: (Int, Int, Int) -> Bool) -> Int {
+        var count = 0
+        for y in Int(area.minY)..<Int(area.maxY) {
+            for x in Int(area.minX)..<Int(area.maxX) {
+                let shade = color(CGFloat(x), CGFloat(y))
+                if matches(shade[0], shade[1], shade[2]) { count += 1 }
+            }
+        }
+        return count
+    }
+
     /// 某种颜色的墨迹占的范围，左上角原点、单位是点。
     func bounds(where matches: (Int, Int, Int) -> Bool) -> CGRect {
         var left = width, right = -1, top = height, bottom = -1

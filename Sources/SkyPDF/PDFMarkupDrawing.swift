@@ -34,14 +34,27 @@ public struct PDFMarkupImage {
         context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
     }
 
-    /// PDF 里没有 HEIC 这种压缩，系统会改成无损存：一张 3.6 MB 的照片让文件大 18 MB（2026-12-24 实测）。
-    /// 导出前换成高质量 JPEG，方向照写进去。别的格式，还有带透明的，原样返回。
+    /// 导出前换成适合放进 PDF 的字节，方向照样带着。别的格式、带透明的 HEIC，还有哪一步没做成的，都原样返回。
+    ///
+    /// - JPEG 会连同 EXIF 整份嵌进 PDF。拍摄地点、相机这些不该跟着导出的文件发给别人，所以去掉；像素不重新压缩。
+    /// - PDF 里没有 HEIC 这种压缩，系统会改成无损存：一张 3.6 MB 的照片让文件大 18 MB，换成高质量 JPEG 是 4 MB（2026-12-24 实测）。
     static func forExport(_ data: Data) -> Data {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil), let type = CGImageSourceGetType(source) as String?,
-              ["public.heic", "public.heif", "public.heics", "public.avif"].contains(type), let photo = PDFMarkupImage(data),
-              [.none, .noneSkipFirst, .noneSkipLast].contains(photo.image.alphaInfo) else { return data }
+              let photo = PDFMarkupImage(data) else { return data }
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(output, "public.jpeg" as CFString, 1, nil) else { return data }
+        if type == "public.jpeg" {
+            // 照片信息整个换成只有方向的一份。系统另有「只去掉位置」的选项，但方向会跟着丢；两个选项一起给，位置又留下了。
+            let details = CGImageMetadataCreateMutable()
+            CGImageMetadataSetValueMatchingImageProperty(details, kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFOrientation,
+                                                         photo.orientation.rawValue as CFNumber)
+            let copied = CGImageDestinationCopyImageSource(destination, source, [
+                kCGImageDestinationMetadata: details, kCGImageDestinationMergeMetadata: false
+            ] as CFDictionary, nil)
+            return copied ? output as Data : data
+        }
+        guard ["public.heic", "public.heif", "public.heics", "public.avif"].contains(type),
+              [.none, .noneSkipFirst, .noneSkipLast].contains(photo.image.alphaInfo) else { return data }
         CGImageDestinationAddImage(destination, photo.image, [
             kCGImagePropertyOrientation: photo.orientation.rawValue, kCGImageDestinationLossyCompressionQuality: 0.9
         ] as CFDictionary)

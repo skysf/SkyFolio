@@ -24,8 +24,8 @@ public enum PDFExportError: Error, LocalizedError, Equatable {
     }
 }
 
-/// 把标注画进一份新 PDF。没加标注的页原样保留；加了标注的页重画页面内容，再把链接、表单、旋转和目录指向搬过去
-/// （做法和实测见 docs/plans/2026-12-23-pdf.md 第三节）。
+/// 把标注画进一份新 PDF。没加标注的页由 PDFKit 照搬；加了标注的页重画页面内容，再把链接、表单、旋转和目录指向搬过去
+/// （做法和实测见 docs/plans/2026-12-23-pdf.md 第三节）。放在后台调；外面的 Task 取消时抛 CancellationError。
 public enum PDFExporter {
     /// pages 是从 0 开始的页码，nil 表示全部；导出的页总是按原来的先后排。返回的是读回来核对过的 PDF 字节。
     /// 指到没导出的页的链接和目录项会去掉，不留点了没反应、或者跳错页的。
@@ -80,7 +80,13 @@ private struct Job {
         let boxes = kept.map { PDFExportCheck.boxes(originals[$0]) }
         let numbers = Dictionary(originals.enumerated().map { (ObjectIdentifier($0.element), $0.offset) }, uniquingKeysWith: { first, _ in first })
         let newNumbers = Dictionary(uniqueKeysWithValues: kept.enumerated().map { ($0.element, $0.offset) })
-        let redrawn = try redraw()
+        let covering = markups.reduce(into: [:]) { $0[$1.key] = PDFCoveringAnnotations(on: originals[$1.key], over: $1.value) }.filter { !$0.value.isEmpty }
+        let redrawn = try redraw(covering)
+        // 有遮挡的页，栏一改就画不出原来的样子了，先留一张。别的页到核对时再画，几百页的图不用都占着内存。
+        let pictures = covering.reduce(into: [:]) { result, item in
+            result[item.key] = PDFExportCheck.Picture(originals[item.key], covering: item.value, markups: markups[item.key] ?? [])
+        }
+        covering.values.forEach { $0.clearFieldBackgrounds() }
 
         /// 指向的页没有导出时返回 nil。PDFKit 写文件时把 mediaBox 的原点挪到 (0, 0)，内容和注释的框都跟着挪，
         /// 只有目标点不挪（2026-12-24 实测），不在这里减掉原点，点链接就会跳偏。
@@ -109,7 +115,7 @@ private struct Job {
                 }
             }
             if let replacement = redrawn[number] {
-                for annotation in page.annotations {
+                for annotation in page.annotations where covering[number]?.replaces(annotation) != true {
                     page.removeAnnotation(annotation)
                     replacement.addAnnotation(annotation)
                 }
@@ -140,9 +146,8 @@ private struct Job {
                 throw PDFExportError.verificationFailed
             }
             guard let added = markups[number] else { continue }
-            guard PDFExportCheck.looksRight(page, original: originals[number], markups: added) else {
-                throw PDFExportError.verificationFailed
-            }
+            guard let expected = pictures[number] ?? PDFExportCheck.Picture(originals[number], markups: added),
+                  PDFExportCheck.looksRight(page, expected: expected, markups: added) else { throw PDFExportError.verificationFailed }
         }
         return result
     }
@@ -168,7 +173,7 @@ private struct Job {
 
     /// 重画所有加了标注的页。一起画进同一份 PDF，这些页共用的字体和图片才只存一份；一页一份的话，
     /// 158 页的手册画 100 页会从 0.7 MB 变成 7.5 MB（2026-12-23 实测）。
-    private func redraw() throws -> [Int: PDFPage] {
+    private func redraw(_ covering: [Int: PDFCoveringAnnotations]) throws -> [Int: PDFPage] {
         let numbers = markups.keys.sorted()
         guard let first = numbers.first else { return [:] }
         let data = NSMutableData()
@@ -191,6 +196,7 @@ private struct Job {
             context.drawPDFPage(content)
             context.restoreGState()
             context.concatenate(PDFPageGeometry(originals[number]).toPage)
+            covering[number]?.draw(in: context)
             for var markup in markups[number] ?? [] {
                 if case .image(let data) = markup.content { markup.content = .image(PDFMarkupImage.forExport(data)) }
                 guard markup.draw(in: context) else { throw PDFExportError.renderFailed(page: number + 1) }
