@@ -103,7 +103,35 @@ final class PDFStage {
     func settle(_ milliseconds: Int = 350) async {
         try? await Task.sleep(for: .milliseconds(milliseconds))
         window.layoutIfNeeded()
+        await wait { session.canvas != nil }
         if canvas == nil { canvas = session.canvas }
+        // 忙的机器上光等固定的时间不够，再等画布自己说停稳了。
+        await wait { canvas?.isAtRest == true }
+    }
+
+    /// 等条件成立，最多等 limit。机器忙的时候慢一点也不算错，真不成立才算。
+    @discardableResult
+    func wait(_ limit: Duration = .seconds(8), until ready: () -> Bool) async -> Bool {
+        let end = ContinuousClock.now + limit
+        while !ready() {
+            guard ContinuousClock.now < end else { return false }
+            window.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return true
+    }
+
+    /// 像用户拖滚动条那样，直接把画布滚到这一页开头。
+    func userScrolls(to page: Int) {
+        guard let scroll = canvasScrollView else { return }
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: canvas.layout.frame(of: page).minY - 4))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// 滚动容器真的停在这一页开头附近。
+    func rests(at page: Int) -> Bool {
+        guard let scroll = canvasScrollView else { return false }
+        return abs(scroll.documentVisibleRect.minY - min(canvas.layout.frame(of: page).minY, canvas.layout.contentSize.height - canvas.visible.height)) < 20
     }
 
     /// 什么都不做的时候主线程占多少（0 到 1）。界面自己绕圈重画会一直占满。

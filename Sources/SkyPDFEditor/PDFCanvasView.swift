@@ -31,6 +31,9 @@ struct PDFCanvasView: View {
             if request.id > 0 { position.scrollTo(point: request.point) }
         }
         .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, rect in canvas.scrolled(to: rect) }
+        .onScrollPhaseChange { _, phase in
+            if phase == .tracking || phase == .interacting || phase == .decelerating { canvas.userScrolls() }
+        }
         .simultaneousGesture(magnify)
         .background(FolioTheme.header.color)
         .accessibilityIdentifier("pdf-canvas")

@@ -63,10 +63,7 @@ final class PDFViewController: NSViewController, NSMenuItemValidation {
             content.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             content.trailingAnchor.constraint(equalTo: container.trailingAnchor),
         ])
-        tab.editingEnded = { [weak container] in
-            // 输入框这时还没从窗口里拿走，等它走了再接。
-            Task { @MainActor in container?.takeKeyboardBack() }
-        }
+        tab.editingEnded = { [weak container] in container?.takeKeyboardBack() }
         view = container
     }
 
@@ -172,9 +169,10 @@ final class PDFKeyView: NSView {
 
     private var ownsKeyboard: Bool { (window?.firstResponder as? NSView)?.isDescendant(of: self) ?? false }
 
-    /// 输入框没了以后焦点会落到窗口上，把它接回来；已经在别处（比如另一边分屏）就不抢。
+    /// 打完字就把键盘从输入框接过来，不等它被拿走：什么时候拿走由 SwiftUI 定，等早了等于没接，之后焦点落到窗口上，
+    /// 删除键就没反应了。键盘已经在别处（比如另一边分屏）就不抢。
     func takeKeyboardBack() {
-        guard let window, window.firstResponder === window || (window.firstResponder as? NSView)?.window == nil else { return }
+        guard let window, window.firstResponder === window || ownsKeyboard else { return }
         window.makeFirstResponder(self)
     }
 }
