@@ -8,13 +8,16 @@ public struct PDFExportOptionsView: View {
     let cancel: () -> Void
     let export: ([Int]?) -> Void
     /// 选了哪些页会丢什么。nil 表示宿主已经查好，不随页码变。
-    private let findLosses: (@Sendable ([Int]?) -> [PDFExportLoss])?
+    private let findLosses: (@Sendable ([Int]?) throws -> [PDFExportLoss])?
     /// 给的是哪一份内容。原文件变了、宿主换了一份，就重新查。
     private var request: UUID?
     private var afterChange = false
     @State private var losses: [PDFExportLoss]
     /// 正在查。查完之前不让导出，不然用户还没看到提示就过去了。
     @State private var checking: Bool
+    /// 没查出来的原因。不知道会丢什么，就不能当成什么都不会丢：说明原因，不让导出，可以再查一次。
+    @State private var problem: String?
+    @State private var attempt = 0
     @State private var allPages = true
     @State private var ranges = ""
     @FocusState private var typing: Bool
@@ -30,11 +33,14 @@ public struct PDFExportOptionsView: View {
 
     /// 保不住什么由这里自己查，换了页码会重查。要把 PDF 解析一遍，在后台做，大文件不卡界面。
     public init(source: Data, markups: [PDFMarkup], pageCount: Int, cancel: @escaping () -> Void, export: @escaping ([Int]?) -> Void) {
+        self.init(pageCount: pageCount, findLosses: { try PDFExporter.losses(exporting: source, markups: markups, pages: $0) }, cancel: cancel, export: export)
+    }
+
+    init(pageCount: Int, findLosses: @escaping @Sendable ([Int]?) throws -> [PDFExportLoss], cancel: @escaping () -> Void, export: @escaping ([Int]?) -> Void) {
         self.pageCount = pageCount
         self.cancel = cancel
         self.export = export
-        // 查不出来就不提示，照常让导出：真有问题，导出那一步会报。
-        findLosses = { pages in (try? PDFExporter.losses(exporting: source, markups: markups, pages: pages)) ?? [] }
+        self.findLosses = findLosses
         _losses = State(initialValue: [])
         _checking = State(initialValue: true)
     }
@@ -51,13 +57,16 @@ public struct PDFExportOptionsView: View {
     private enum Choice: Equatable { case all, pages([Int]), invalid }
     private var choice: Choice { allPages ? .all : pages.map(Choice.pages) ?? .invalid }
 
-    private struct Question: Equatable { let choice: Choice, request: UUID? }
+    private struct Question: Equatable { let choice: Choice, request: UUID?, attempt: Int }
 
     private func check() async {
         guard let findLosses else { return }
         let wanted: [Int]?
         switch choice {
-        case .invalid: return losses = []
+        case .invalid:
+            losses = []
+            problem = nil
+            return
         case .all: wanted = nil
         case .pages(let pages): wanted = pages
         }
@@ -65,11 +74,14 @@ public struct PDFExportOptionsView: View {
         // 正在打页码：停一下再查，不为每个数字解析一遍。
         if wanted != nil { try? await Task.sleep(for: .milliseconds(150)) }
         guard !Task.isCancelled else { return }
-        let job = Task.detached(priority: .userInitiated) { findLosses(wanted) }
+        let job = Task.detached(priority: .userInitiated) { Result { try findLosses(wanted) } }
         // 换了页码就不用把旧的查完。
         let found = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
         guard !Task.isCancelled else { return }
-        losses = found
+        switch found {
+        case .success(let known): (losses, problem) = (known, nil)
+        case .failure(let error): (losses, problem) = ([], error.localizedDescription)
+        }
         checking = false
     }
 
@@ -95,7 +107,7 @@ public struct PDFExportOptionsView: View {
         .presentationDetents([.medium, .large])
         #endif
         .background(FolioTheme.paper.color)
-        .task(id: Question(choice: choice, request: request)) { await check() }
+        .task(id: Question(choice: choice, request: request, attempt: attempt)) { await check() }
     }
 
     private var choices: some View {
@@ -140,6 +152,18 @@ public struct PDFExportOptionsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("pdf-export-hint")
             }
+            if let problem {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(String(localized: "SkyFolio couldn’t check what this export would lose. \(problem)"), systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(FolioTheme.accent.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("pdf-export-error")
+                    Button(String(localized: "Try Again")) { attempt += 1 }
+                        .disabled(checking)
+                        .accessibilityIdentifier("pdf-export-retry")
+                }
+            }
             ForEach(losses, id: \.self) { loss in
                 Label(Self.explanation(loss), systemImage: "exclamationmark.triangle")
                     .font(.callout)
@@ -159,7 +183,7 @@ public struct PDFExportOptionsView: View {
             Button(String(localized: "Export…")) { export(allPages ? nil : pages) }
                 .keyboardShortcut(.defaultAction)
                 .modifier(PDFProminentButton())
-                .disabled(choice == .invalid || checking)
+                .disabled(choice == .invalid || checking || problem != nil)
                 .accessibilityIdentifier("pdf-export-confirm")
         }
         #if os(iOS)
