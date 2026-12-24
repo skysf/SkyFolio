@@ -7,21 +7,19 @@
 > - 第一次回复作者时，用两三句话提醒他还剩哪些事，先说第一节「接下来先做」和第二节「要作者做的」。
 > - 做完一项就从这里删掉，提交说明里写上 PR 号；新发现、这次不修的问题也记到这里。
 >
-> 最后更新：2026-12-23。
+> 最后更新：2026-12-24。
 >
 > 2026-11-29 以后合进来、这一页当时没记的：PR #32 M7 Markdown、M8 Word 只读；PR #33 统一工作区主页（项目栏、多标签、分屏、
 > 新建文件、多 AI 客户端连接面板、MCP 的 `list_workspace` / `create_file` / `manage_workspace`，方案见
 > `docs/plans/2026-11-29-workspace-home.md`）；PR #34 一键连接 WorkBuddy。三项的真机验收都在第二节。
 
-## 一、接下来先做（作者 2026-12-23 更新顺序）
+## 一、接下来先做（作者 2026-12-23 定的顺序）
 
-1. **M11 PDF**（方案见 `docs/plans/2026-12-23-pdf.md`）：三端打开、标注、导出 PDF，AI 能读文字。
-   - 实现在 PR #58。真机检查清单是 `docs/testing/m11-pdf.md`。
-   - 移动端送审前，在本机用 iOS 27 的模拟器跑一遍 `scripts/check-ios.sh`：CI 还没有 iOS 27，PDF 的最终代码没在 27 上跑过。
-   - Mac 版测过没问题以后，旧的 Mac 小工具 PDFMark 下线：官网撤掉它、SkyFolio 介绍里加上 PDF，再删它的仓库、源码和本机安装。
-2. **Excel 公式兼容性**（作者报告 FUN-004 后续，2026-11-28 确认兼容目标）。
+1. **Excel 公式兼容性**（作者报告 FUN-004 后续，2026-11-28 确认兼容目标）。
    - PR 3 的动态数组（`FILTER`、`UNIQUE`、`SORT`）和表格结构化引用求值待实现。动手前先写方案，用 Excel 保存的结果对照重算。
    - 以后解析筛选规则，区分手动隐藏和筛选隐藏。当前 `SUBTOTAL` 的 1–11 遇到引用中来源不明的隐藏行时显示 Excel 缓存值。
+2. **M11 PDF 的 iPhone、iPad 版**（代码在 PR #58，已合并；Mac 版 0.10.0 已发布）：等 0.9.0 审核有结果，跟下一个版本送审。
+   送审前在本机用 iOS 27 的模拟器跑一遍 `scripts/check-ios.sh`：CI 还没有 iOS 27，PDF 的最终代码没在 27 上跑过。
 
 ## 二、要作者做的
 
@@ -60,6 +58,9 @@
    在 iCloud Drive 上让 Mac AI 编辑，再由 iPad、iPhone 打开或重新载入同一文件核对结果。
 9. **等 GitHub 客服处理清理申请**（2026-12-18 已提交）。有回复就转给 AI 核对；工单和核对办法
    在本机 `SampleData/github-support-request.md`，不进仓库。
+10. **M11 PDF 真机验收**：按 [PDF 清单](docs/testing/m11-pdf.md) 走一遍，先看 Mac 0.10.0（本机已装），手机和平板等新的 TestFlight 包。
+11. **在 GitHub 网页上删掉旧 PDF 小工具的仓库** `skysf/pdfmark-app`（Settings 最下面的 Delete this repository）。
+    2026-12-24 官网上的介绍、本机的 App 和源码都已经删了，只剩这一处；删了以后它的历史就找不回来了。
 
 ## 三、作者使用报告里还没做的
 
@@ -251,7 +252,8 @@ PR #17（2026-11-16、17）修读文件、保存、恢复时留下的。都是�
   审核通过后自动上架。截图：iPhone 6.9 寸 3 张、iPad 13 寸横屏 4 张，虚构的咖啡店数据。2026-12-17 已送审，苹果要补资料，已补（第二节第 4 条）。
   上架以后改简介、截图要跟着新版本一起送审，推广文字随时能改。
 - **官网、支持页面、隐私政策** 2026-12-17 已上线（个人网站 PR #42）：`skylu.ai/projects/skyfolio/`、`/support/`、`/privacy/`，
-  用 SkyFolio 自己的配色（作者定：先放个人网站，做大了再买独立域名）。Mac 下载指向 0.8.5。
+  用 SkyFolio 自己的配色（作者定：先放个人网站，做大了再买独立域名）。Mac 下载 2026-12-24 起指向 0.10.0，介绍里加上了 PDF（个人网站 PR #45）。
+  还有两句没改，等作者点头：隐私政策没写到「没导出的 PDF 标注也存在本机」；产品页「Saves as you go」说改动自动存回原文件，对 PDF 不成立。
   iPhone、iPad 那节标着 "Coming soon"，上架后换成 App Store 按钮。
 - **Mac 版和 iCloud 容器**（读代码看出来的，没实测）：商店外的 Developer ID 版没有 iCloud entitlement，
   `WorkspaceStore.detectICloudLocation` 只能直接找 `~/Library/Mobile Documents/iCloud~ai~skylu~skyfolio`。这个目录要等移动端在同一个账号下
