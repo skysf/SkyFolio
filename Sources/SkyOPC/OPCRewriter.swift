@@ -13,11 +13,11 @@ extension OPCPackage {
         }
     }
 
-    public func rewritten(replacing: [String: Data], adding: [NewPart] = []) throws(PackageError) -> Data {
-        let changes = try byEntryName(replacing)
+    public func rewritten(replacing: [String: Data], adding: [NewPart] = [], removing: Set<String> = []) throws(PackageError) -> Data {
+        let changes = try byEntryName(replacing), gone = entryNames(removing)
         var writer = ZipWriter()
         do {
-            for entry in zip.entries {
+            for entry in zip.entries where !gone.contains(entry.name) {
                 if let data = changes[entry.name] {
                     try writer.addFile(entry.name, contents: data, modified: entry.modified)
                 } else {
@@ -32,11 +32,11 @@ extension OPCPackage {
     }
 
     /// 核对重新打好的包：没动的条目解压出来一个字节不差，换掉的、新加的正是要写的，不多不少。
-    public func verify(_ rewritten: Data, replacing: [String: Data], adding: [NewPart] = []) throws(PackageError) {
-        let changes = try byEntryName(replacing)
+    public func verify(_ rewritten: Data, replacing: [String: Data], adding: [NewPart] = [], removing: Set<String> = []) throws(PackageError) {
+        let changes = try byEntryName(replacing), gone = entryNames(removing)
         let saved = try OPCPackage(data: rewritten).zip
-        guard saved.entries.map(\.name) == zip.entries.map(\.name) + adding.map(\.name) else { throw .rewriteMismatch("") }
-        for entry in zip.entries where !entry.isDirectory {
+        guard saved.entries.map(\.name) == zip.entries.map(\.name).filter({ !gone.contains($0) }) + adding.map(\.name) else { throw .rewriteMismatch("") }
+        for entry in zip.entries where !entry.isDirectory && !gone.contains(entry.name) {
             let expected: Data
             if let new = changes[entry.name] { expected = new } else { expected = try contents(of: entry, in: zip) }
             guard let after = saved.entry(named: entry.name), try contents(of: after, in: saved) == expected else { throw .rewriteMismatch(entry.name) }
@@ -49,6 +49,8 @@ extension OPCPackage {
     private func contents(of entry: ZipEntry, in zip: ZipArchive) throws(PackageError) -> Data {
         do { return try zip.contents(of: entry) } catch { throw .zip(error) }
     }
+
+    private func entryNames(_ parts: Set<String>) -> Set<String> { Set(parts.compactMap { entry($0)?.name }) }
 
     /// 部件名不分大小写，zip 里的条目名是哪种写法就按哪种写。
     private func byEntryName(_ parts: [String: Data]) throws(PackageError) -> [String: Data] {

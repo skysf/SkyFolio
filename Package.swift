@@ -29,6 +29,10 @@ let package = Package(
         .target(name: "MD4C", path: "ThirdParty/md4c", exclude: ["LICENSE", "SOURCE.md"]),
         .target(name: "SkyMarkdown", dependencies: ["SkyDocs", "SkyText", "MD4C"]),
         .target(name: "SkyWord", dependencies: ["SkyDocs", "SkyOPC"]),
+        // Word 和 PPT 共用的：文字里的位置、格式改动、粘贴来的内容、页面更新。只用 Foundation。
+        .target(name: "SkyRichText"),
+        // PPT：打开、改、画成网页、给 AI 读。
+        .target(name: "SkySlides", dependencies: ["SkyDocs", "SkyOPC", "SkyRichText"]),
         .target(name: "SkyDocumentPreview", dependencies: ["SkyDocs", "SkyMarkdown"]),
         // PDF：标注模型、导出、草稿、给 AI 读的文字。只用系统的 PDFKit，三端共用。
         .target(name: "SkyPDF", dependencies: ["SkyDocs"]),
