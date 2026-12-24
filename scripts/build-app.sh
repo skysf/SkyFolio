@@ -65,6 +65,16 @@ cp packaging/Info.plist "${APP}/Contents/Info.plist"
 # 打包时间：用户问 AI「SkyFolio 是什么时候的」，get_status 当场答，不用上网找。
 /usr/libexec/PlistBuddy -c "Set :SkyFolioBuildDate $(date -u +%Y-%m-%dT%H:%M:%SZ)" "${APP}/Contents/Info.plist"
 
+# 第三方代码的许可声明（设计第 7 条）：MIT 这类许可证要求分发时带上。App 包和下面的 DMG 里各放一份。
+NOTICES="${APP}/Contents/Resources/THIRD-PARTY-NOTICES.txt"
+{
+  echo "SkyFolio includes the following third-party software."
+  for license in ThirdParty/*/LICENSE; do
+    printf '\n\n===== %s =====\n' "$(basename "$(dirname "${license}")")"
+    cat "${license}"
+  done
+} > "${NOTICES}"
+
 echo "==> 生成图标"
 ICON_WORK="$(mktemp -d)"
 swift scripts/make-icon.swift "${ICON_WORK}/${APP_NAME}.iconset" >/dev/null
@@ -94,6 +104,7 @@ rm -rf "${DMG_ROOT}"
 mkdir -p "${DMG_ROOT}"
 cp -R "${APP}" "${DMG_ROOT}/"
 ln -s /Applications "${DMG_ROOT}/Applications"
+cp "${NOTICES}" "${DMG_ROOT}/THIRD-PARTY-NOTICES.txt"
 
 # 公证过的包从网上或 AirDrop 拿到，第一次打开 macOS 只问一句「从互联网下载」，点「打开」就行。
 cat > "${DMG_ROOT}/首次打开必读 - Read Me First.txt" <<'READMEEOF'

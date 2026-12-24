@@ -70,7 +70,9 @@ SkySheet 是一个**给 AI 用的**轻量 macOS 表格工具：
   （带了的要么也按这套规矩搬，要么替掉）；只搬用得到的部分；自己写自检钉住用到的行为（比如解析器喂畸形输入不能崩）。
 - 上游的安全修复由我们跟：作者对每个上游仓库点 Watch（Releases、Security alerts）；每次发版前对总表逐个核一遍上游从记下的提交以来的安全修复，
   有就单开一个 PR 搬过来、更新记录。解析别人文件的代码优先看。
-- 分发时带上版权声明：关于窗口里的「第三方许可」，包里和 DMG 里的 `THIRD-PARTY-NOTICES`（由打包脚本从 `ThirdParty/*/LICENSE` 拼出来）。
+- 分发时带上版权声明：Mac 的关于窗口、iPhone 和 iPad 的 About 里显示「第三方许可」（`ThirdPartyNotice`，自检逐字核对它和原文件），
+  包里和 DMG 里各放一份 `THIRD-PARTY-NOTICES.txt`（由打包脚本从 `ThirdParty/*/LICENSE` 拼出来）。2026-12-24 做好；
+  在那之前公开下载过的 Mac 版（到 0.10.0 为止）都没带。
 - 别人的测试数据同样要许可证兼容、带许可证和出处，放在 `Fixtures/` 下按来源分的子目录。
 - 第一个项目搬进来时 `check-all.sh` 加守卫：`ThirdParty/` 下每个目录都有 `LICENSE` 和 `SOURCE.md`；`Package.swift` 里没有 `dependencies:`。
 

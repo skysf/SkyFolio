@@ -1,4 +1,5 @@
 import AppKit
+import SkyDocs
 import SkySheetMCPKit
 
 @MainActor
@@ -66,6 +67,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 打开统一工作区主页（方案 B）：展示项目、最近文件、新建与 AI 连接，而不是直接弹访达选择框。
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
         !runsDeveloperTool && !launchedByAI
+    }
+
+    /// 系统的关于窗口，「鸣谢」那一块放开源说明和第三方许可（设计第 7 条：分发时要带上）。
+    @objc func showAbout(_ sender: Any?) {
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: Self.credits])
+    }
+
+    static var credits: NSAttributedString {
+        let small = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        let text = NSMutableAttributedString()
+        func add(_ string: String, _ font: NSFont) {
+            text.append(NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
+        }
+        add(String(localized: "SkyFolio is open source under the AGPL-3.0 license: github.com/skysf/SkyFolio") + "\n\n", small)
+        add(String(localized: "Third-Party Licenses") + "\n\n", .boldSystemFont(ofSize: NSFont.smallSystemFontSize))
+        for notice in ThirdPartyNotice.all {
+            add("\(notice.name) — \(notice.use)\n", .boldSystemFont(ofSize: NSFont.smallSystemFontSize))
+            add(notice.license + "\n\n", small)
+        }
+        return text
     }
 
     @objc func showSettings(_ sender: Any?) {

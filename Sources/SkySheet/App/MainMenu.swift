@@ -9,7 +9,7 @@ enum MainMenu {
         let main = NSMenu()
         let appName = "SkyFolio"
         main.addItem(submenu(appName, [
-            item(String(localized: "About \(appName)"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            item(String(localized: "About \(appName)"), #selector(AppDelegate.showAbout(_:))),
             .separator(),
             item(String(localized: "Settings…"), #selector(AppDelegate.showSettings(_:)), key: ","),
             item(String(localized: "AI Connections…"), #selector(AppDelegate.showAIConnections(_:))),

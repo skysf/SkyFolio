@@ -211,5 +211,30 @@ func claudeDesktopConfigChecks() {
         checkEqual(attribute(.modificationDate, path) as? Date, written, "connecting twice does not touch the file")
         try AIClientConfig.update(at: path, disconnect)
         checkEqual(FileManager.default.contents(atPath: path), original, "disconnecting restores the file byte for byte")
+
+        // 读完以后、写回之前，客户端自己改了配置：拿新内容重做，它的修改留着。
+        let edited = Data("{\n  \"mcpServers\": {},\n  \"theme\": \"dark\"\n}".utf8)
+        var calls = 0
+        try AIClientConfig.update(at: path) { data throws(AIClientConfig.FormatError) in
+            calls += 1
+            if calls == 1 { try? edited.write(to: URL(fileURLWithPath: path)) }
+            return try connect(data)
+        }
+        checkEqual(calls, 2, "redone on top of the other program's change")
+        let merged = String(decoding: FileManager.default.contents(atPath: path) ?? Data(), as: UTF8.self)
+        check(merged.contains("\"theme\": \"dark\"") && merged.contains(helper), "both changes are in the file")
+        // 一直在变：不写，报出来。
+        try original.write(to: URL(fileURLWithPath: path))
+        var version = 0
+        var refused: String?
+        do {
+            try AIClientConfig.update(at: path) { data throws(AIClientConfig.FormatError) in
+                version += 1
+                try? Data("{\"version\": \(version)}".utf8).write(to: URL(fileURLWithPath: path))
+                return try connect(data)
+            }
+        } catch let error as AIClientConfig.FormatError { refused = error.message }
+        check(refused?.contains("keeps changing") == true, "gives up when the file never settles")
+        checkEqual(FileManager.default.contents(atPath: path), Data("{\"version\": \(version)}".utf8), "the other program's last version stays")
     }
 }

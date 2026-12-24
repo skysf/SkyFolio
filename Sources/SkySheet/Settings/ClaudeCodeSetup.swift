@@ -79,9 +79,21 @@ final class ClaudeCodeSetup {
             busy = false
             refresh()
         }
-        _ = await ChildProcess.exitStatus(cli, ["mcp", "remove", "--scope", "user", AIClientConfig.serverName])
+        let status = await ChildProcess.exitStatus(cli, ["mcp", "remove", "--scope", "user", AIClientConfig.serverName])
+        if let failure = Self.disconnectFailure(exit: status, configAfter: FileManager.default.contents(atPath: configPath)) {
+            message = failure
+            return
+        }
         try? AIClientConfig.update(at: settingsPath, ClaudeCodeConfig.disallowing(in:))
         message = String(localized: "Disconnected. Restart Claude Code to finish.")
+    }
+
+    /// 断开没成的话说明原因。以配置文件为准，不看退出码：本来就没有这一条时 `claude mcp remove` 也报非零，那不算失败。
+    static func disconnectFailure(exit status: Int32, configAfter: Data?) -> String? {
+        guard AIClientConfig.command(in: configAfter) != nil else { return nil }
+        return String(localized: """
+            Could not disconnect: claude mcp remove exited with \(status), and SkyFolio is still in Claude Code's settings.
+            """)
     }
 
     func copyPrompt() {

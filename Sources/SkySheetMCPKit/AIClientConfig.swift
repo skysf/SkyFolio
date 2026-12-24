@@ -127,16 +127,23 @@ public enum AIClientConfig {
     /// 第一次改之前在旁边备份一份原文件（`.skyfolio-backup`），改坏了能找回来。备份用复制、权限跟着原文件：
     /// Claude 桌面版的配置只许自己读（0600），写一份新文件会变成谁都能读。
     /// 它是软链接（dotfiles 常这么放）就写进它指向的文件：原子写是「写临时文件再改名」，直接写会把链接换成普通文件。
+    /// 客户端或编辑器可能正好在我们读完以后改了它：写回之前再读一次，变了就拿新内容重做，不拿旧内容盖掉别人的修改。
+    /// 连着几次都在变就不写，报出来。
     public static func update(at path: String, _ transform: (Data?) throws(FormatError) -> Data?) throws {
         let target = URL(fileURLWithPath: path).resolvingSymlinksInPath()
-        let original = try readExistingIfPresent(at: target)
-        guard let next = try transform(original) else { return }
-        let backup = path + ".skyfolio-backup"
-        if original != nil, !FileManager.default.fileExists(atPath: backup) {
-            try FileManager.default.copyItem(atPath: target.path, toPath: backup)
+        for _ in 0..<4 {
+            let original = try readExistingIfPresent(at: target)
+            guard let next = try transform(original) else { return }
+            let backup = path + ".skyfolio-backup"
+            if original != nil, !FileManager.default.fileExists(atPath: backup) {
+                try FileManager.default.copyItem(atPath: target.path, toPath: backup)
+            }
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard try readExistingIfPresent(at: target) == original else { continue }
+            try next.write(to: target, options: .atomic)
+            return
         }
-        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try next.write(to: target, options: .atomic)
+        throw FormatError(message: "another program keeps changing it. Try again in a moment.")
     }
 
     /// 识别带 `url`（或 `serverUrl`/`httpUrl`、或 `type` 为 http/sse）的远程 MCP 条目，防止覆盖用户的远程配置和请求头。
