@@ -166,8 +166,9 @@ public enum Recalculator {
         let state = RecalcState(workbook: workbook, todaySerial: DateSerial.serial(from: today, system: workbook.dateSystem),
                                 plan: plan)
         if options.today == nil { state.dayFraction = CivilDate.dayFraction() }
-        let original = workbook
-        state.clearSpills { plan.unsupported[$0] != nil }
+        // INDIRECT、OFFSET 读到哪排不进先后：它们可能比铺格子的公式先算。那一片先留着上一遍的结果给它们读，轮到铺的时候再清；
+        // 一上来就全清掉的话，它们每一遍读到的都是空格子，算多少遍也不对。
+        state.clearSpills { plan.unsupported[$0] != nil || (plan.hasUnknownReferences && plan.arrays[$0] != nil && plan.parsed[$0] != nil) }
         var ranges: [FormulaLocation: CellRange] = [:]
 
         for location in plan.unsupported.keys {
@@ -181,6 +182,7 @@ public enum Recalculator {
             guard let node = plan.parsed[location] else { continue }
             let context = RecalcContext(state: state, currentSheet: location.sheet, currentCell: location.address)
             let array = plan.arrays[location]
+            if array != nil { state.clearSpill(at: location) }
             let evaluator = Evaluator(context: context, arrays: array != nil)
             let value = evaluator.evaluate(node)
             var result = array == nil ? evaluator.scalar(value) : .empty
@@ -194,7 +196,7 @@ public enum Recalculator {
             }
             if state.deferred[location] != nil {
                 state.values[location] = workbook.sheets[location.sheet].cells[location.address]?.formula?.cachedValue ?? .error(.name)
-                if array != nil { state.restoreSpill(at: location, from: original) }
+                if array != nil { state.restoreSpill(at: location) }
             } else {
                 // =A1 引用一个空格子显示 0，和 Excel 一样。
                 state.values[location] = result == .empty ? .number(0) : result
@@ -203,7 +205,7 @@ public enum Recalculator {
 
         var report = RecalcReport()
         var reshaped: [FormulaLocation] = []
-        var changed = false
+        var changed = state.spillsChanged
         // 铺出来的格子已经写在 state.workbook 里，公式的结果再写上去。
         workbook = state.workbook
         for (location, value) in state.values {
@@ -224,7 +226,7 @@ public enum Recalculator {
             cell.formula = formula
             workbook.sheets[location.sheet].cells[location.address] = cell
         }
-        options.cache?.noteCalculated(workbook, from: original, reshaped: reshaped)
+        options.cache?.noteCalculated(workbook, from: state.original, reshaped: reshaped)
         report.circular = plan.circular
         return (report, reshaped.isEmpty && !(plan.hasUnknownReferences && changed))
     }
@@ -234,6 +236,10 @@ public enum Recalculator {
 final class RecalcState {
     /// 数组公式铺出来的格子边算边写在里面，后面的公式读得到。
     var workbook: Workbook
+    /// 这一遍开始时的样子。
+    let original: Workbook
+    /// 铺出来的格子有没有哪一格和这一遍开始时不一样。
+    var spillsChanged = false
     let todaySerial: Int
     var dayFraction: Decimal = 0
     let readsStoredResults: Bool
@@ -246,6 +252,7 @@ final class RecalcState {
 
     init(workbook: Workbook, todaySerial: Int, plan: RecalcPlan? = nil) {
         self.workbook = workbook
+        original = workbook
         self.todaySerial = todaySerial
         readsStoredResults = plan == nil
         deferred = plan?.unsupported.mapValues(\.english) ?? [:]

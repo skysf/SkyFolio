@@ -106,6 +106,11 @@ enum LayoutCommands {
                 \(locked.cell.a1) on “\(locked.sheet)” is part of the data table in \(range.a1), and a data table can't be \
                 changed in part. Nothing was changed.
                 """)
+        case .arrayFormula(let range):
+            String(localized: """
+                \(locked.cell.a1) on “\(locked.sheet)” is filled by the array formula in \(range.start.a1), which covers \
+                \(range.a1). Change that formula instead. Nothing was changed.
+                """)
         }
         explain(message, in: window)
     }

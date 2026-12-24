@@ -176,7 +176,8 @@ enum LookupFunctions {
         }
     }
 
-    private static func indexed(_ range: CellRange, row: Int, column: Int?) throws(CellError) -> CellRange {
+    /// 静态依赖收集（RecalcPlan）和求值共用这一条。
+    static func indexed(_ range: CellRange, row: Int, column: Int?) throws(CellError) -> CellRange {
         // 多行多列的区域只给了行号：整行。
         let wholeRow = column == nil && range.rowCount > 1 && range.columnCount > 1
         guard row == 0 || column == 0 || wholeRow else { return CellRange(try indexCell(in: range, row: row, column: column)) }

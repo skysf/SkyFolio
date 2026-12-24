@@ -32,11 +32,20 @@ extension FormulaRewriter {
                 let upper = name.uppercased()
                 if !upper.hasPrefix("_XLFN."), let prefix = storagePrefixes[upper] { edits.insert(prefix, at: token.range.lowerBound) }
             case .spill:
+                if index > 0, case .reference(let reference) = tokens[index - 1].kind, reference.end != nil,
+                   let colon = text[tokens[index - 1].range].lastIndex(of: ":") {
+                    // `A1:F1#` 的 `#` 只管 F1，sheet 名要跟着写一遍。
+                    let written = text[tokens[index - 1].range]
+                    let sheet = written.lastIndex(of: "!").map { String(written[...$0]) } ?? ""
+                    edits.insert("_xlfn.ANCHORARRAY(" + sheet, at: text.index(after: colon))
+                    edits.replace(token.range, with: ")")
+                    continue
+                }
                 guard let first = operandStart(endingAt: index - 1, in: tokens) else { continue }
                 edits.insert("_xlfn.ANCHORARRAY(", at: tokens[first].range.lowerBound)
                 edits.replace(token.range, with: ")")
             case .op("@"):
-                guard let last = operandEnd(startingAt: index + 1, in: tokens) else { continue }
+                guard let last = operandEnd(index + 1, tokens) else { continue }
                 edits.replace(token.range, with: "_xlfn.SINGLE(")
                 edits.insert(")", at: tokens[last].range.upperBound)
             default: continue
@@ -55,9 +64,9 @@ extension FormulaRewriter {
             case .function(let name):
                 let plain = FormulaParser.canonicalFunctionName(name)
                 guard storagePrefixes[plain] != nil, plain.count < name.count else { continue }
-                // 只有里面就是一个引用（或名字、函数）的才写成 # 和 @，复杂的留着函数的样子。
+                // 里面是一个引用（或名字、函数）的才写成 #，@ 还能管一个 `A1:INDEX(…)`；复杂的留着函数的样子。
                 if plain == "ANCHORARRAY" || plain == "SINGLE", let close = closing(index, in: tokens),
-                   operandEnd(startingAt: index + 1, in: tokens) == close - 1 {
+                   (plain == "SINGLE" ? operandEnd : spillableEnd)(index + 1, tokens) == close - 1 {
                     edits.replace(token.range, with: plain == "SINGLE" ? "@" : "")
                     edits.replace(tokens[close].range, with: plain == "SINGLE" ? "" : "#")
                 } else {
@@ -70,6 +79,26 @@ extension FormulaRewriter {
             }
         }
         return edits.applied()
+    }
+
+    /// 两种写法解析出来是不是同一个公式。读不懂的没法比，当成一样（那种公式我们不换写法里的结构）。
+    public static func meanTheSame(_ formula: String, _ other: String) -> Bool {
+        guard let first = try? FormulaParser.parse(formula) else { return true }
+        return plain(first) == (try? FormulaParser.parse(other)).map(plain)
+    }
+
+    /// LET 的名字在文件里带前缀，比的时候两边都去掉。
+    private static func plain(_ node: FormulaNode) -> FormulaNode {
+        switch node {
+        case .name(let name): name.hasPrefix(variablePrefix) ? .name(String(name.dropFirst(variablePrefix.count))) : node
+        case .negate(let operand): .negate(plain(operand))
+        case .unaryPlus(let operand): .unaryPlus(plain(operand))
+        case .percent(let operand): .percent(plain(operand))
+        case .binary(let op, let left, let right): .binary(op, plain(left), plain(right))
+        case .dynamicRange(let left, let right): .dynamicRange(plain(left), plain(right))
+        case .call(let name, let arguments): .call(name, arguments.map(plain))
+        case .number, .text, .bool, .error, .array, .reference, .structured, .missing, .binding, .variable: node
+        }
     }
 
     // MARK: - 小工具
@@ -112,10 +141,10 @@ extension FormulaRewriter {
         return nil
     }
 
-    /// 一个引用、名字，或者函数、括号的整个调用（连后面的 #），最后一个词是第几个。
-    private static func operandEnd(startingAt index: Int, in tokens: [FormulaToken]) -> Int? {
+    /// 一个引用、名字，或者函数、括号的整个调用（连后面的 #），最后一个词是第几个。和 FormulaParser.spillable 一致。
+    private static func spillableEnd(_ index: Int, _ tokens: [FormulaToken]) -> Int? {
         guard tokens.indices.contains(index) else { return nil }
-        let end: Int
+        var end: Int
         switch tokens[index].kind {
         case .reference, .structured, .name: end = index
         case .function, .openParen:
@@ -123,7 +152,18 @@ extension FormulaRewriter {
             end = close
         default: return nil
         }
-        return tokens.indices.contains(end + 1) && tokens[end + 1].kind == .spill ? end + 1 : end
+        while tokens.indices.contains(end + 1), tokens[end + 1].kind == .spill { end += 1 }
+        return end
+    }
+
+    /// 上面那些，再连上用 `:` 拼在后面的（`A1:INDEX(…)`）。和 FormulaParser.operand 一致。
+    private static func operandEnd(_ index: Int, _ tokens: [FormulaToken]) -> Int? {
+        guard var end = spillableEnd(index, tokens) else { return nil }
+        while tokens.indices.contains(end + 1), tokens[end + 1].kind == .colon {
+            guard let next = spillableEnd(end + 2, tokens) else { return nil }
+            end = next
+        }
+        return end
     }
 
     private static func operandStart(endingAt index: Int, in tokens: [FormulaToken]) -> Int? {

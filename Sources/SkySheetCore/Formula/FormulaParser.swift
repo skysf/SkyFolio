@@ -116,23 +116,34 @@ struct FormulaParser {
 
     /// 一个引用、函数或值，连同紧贴着它的 `@`（只取一格）、`:`（拼成区域）、`#`（铺到的整块）。
     /// `@`、`#` 是 Excel 界面上的写法，文件里写成 SINGLE(…)、ANCHORARRAY(…)，解析出来都是函数。
+    /// `#` 只管紧挨着的那一个，`@` 管后面整个区域：两种写法互换时（FormulaForms）按同一条规矩找边界，不然存一次公式的意思就变了。
     private mutating func operand() throws(FormulaSyntaxError) -> FormulaNode {
         if case .op("@")? = peek {
             position += 1
             return .call("SINGLE", [try operand()])
         }
-        var node = try primary()
-        while true {
-            switch peek {
-            case .colon?:
-                position += 1
-                node = .dynamicRange(node, try primary())
-            case .spill?:
-                position += 1
-                node = .call("ANCHORARRAY", [node])
-            default: return node
-            }
+        var node = try spillable()
+        while case .colon? = peek {
+            position += 1
+            node = .dynamicRange(node, try spillable())
         }
+        return node
+    }
+
+    private mutating func spillable() throws(FormulaSyntaxError) -> FormulaNode {
+        var node = try primary()
+        // `A1:F1#` 切出来 `A1:F1` 是一个词，`#` 只管后面那个角：A1 到 F1 铺到的最后一格。
+        if case .reference(let reference) = node, let last = reference.end, case .spill? = peek {
+            position += 1
+            let corner = ReferenceToken(sheet: reference.sheet, start: last, end: nil)
+            node = .dynamicRange(.reference(ReferenceToken(sheet: reference.sheet, start: reference.start, end: nil)),
+                                 .call("ANCHORARRAY", [.reference(corner)]))
+        }
+        while case .spill? = peek {
+            position += 1
+            node = .call("ANCHORARRAY", [node])
+        }
+        return node
     }
 
     /// 数组常量：同一行用逗号隔开，换行用分号，每行一样长。里面只能写常量。

@@ -129,6 +129,56 @@ func tableReferenceChecks() {
         checkEqual(parts["xl/tables/table1.xml"], untouched["xl/tables/table1.xml"], "other tables are unchanged")
     }
 
+    group("tables: AI cannot rename a column that original sheets use") {
+        var workbook = salesWorkbook()
+        workbook.sheets[0].role = .ai(AIAuthorship(created: AIAuthorship.Mark(.ai(client: "Claude Code", model: nil), date: Date(timeIntervalSince1970: 0))))
+        workbook.sheets[1].cells[0, 0] = Cell(formula: CellFormula(source: "SUM(Sales[Price])"))
+        let before = workbook
+        do {
+            try workbook.editSparingOriginalFormulas { $0.enter(.value(.text("Cost")), at: CellAddress(a1: "B1")!, sheet: 0) }
+            fail("renaming Price went through: \(workbook.sheets[1].cells[0, 0]?.formula?.source ?? "-")")
+        } catch let error as OriginalFormulasWouldChange {
+            checkEqual(error.cells, ["Out!A1"], "the original formula that would change")
+        }
+        check(workbook == before, "nothing changed")
+        try workbook.editSparingOriginalFormulas { $0.enter(.value(.text("Remark")), at: CellAddress(a1: "C1")!, sheet: 0) }
+        checkEqual(workbook.sheets[0].tables[0].columns, ["Qty", "Price", "Remark"], "a column nobody refers to can be renamed")
+    }
+
+    group("formulas: everything they read is calculated first") {
+        // 每条都把被读的公式放在后面，第一次算完再改一格：漏了依赖的话显示的是上一遍的旧值。
+        func recalculated(_ cells: [String: String], change a1: String, to value: String, read: String = "A1") -> [CellValue?] {
+            var workbook = Workbook(sheets: [makeSheet("Sheet1", id: 1, cells)])
+            let cache = RecalcCache()
+            Recalculator.recalculate(&workbook, options: RecalcOptions(today: checkToday, cache: cache))
+            let first = workbook.sheets[0].cells[CellAddress(a1: read)!]?.value
+            workbook.enter(.value(num(value)), at: CellAddress(a1: a1)!, sheet: 0)
+            Recalculator.recalculate(&workbook, options: RecalcOptions(today: checkToday, cache: cache))
+            return [first, workbook.sheets[0].cells[CellAddress(a1: read)!]?.value]
+        }
+        for criteria in ["INDEX(B1:B2,0)", "INDEX(B1:B2,E1)", "INDEX(B1:B2,,1)", "INDEX(B1:B2,E1,1)", "INDEX(B1:B2,0,F1)"] {
+            checkEqual(recalculated(["A1": "=SUMIF(\(criteria),1,C1:C2)", "B1": "1", "B2": "1", "C1": "10", "C2": "=D1", "D1": "20", "E1": "0", "F1": "1"],
+                                    change: "D1", to: "50"), [num("30"), num("60")], "SUMIF(\(criteria),…)")
+        }
+        checkEqual(recalculated(["A1": "=SUMIF(INDEX(B1:B2,1),1,C1:C2)", "B1": "1", "B2": "1", "C1": "10", "C2": "=A1"], change: "C1", to: "50"),
+                   [num("10"), num("50")], "one fixed cell still reads one cell")
+        let nested = ["B1": "=SUBTOTAL(9,C1:C2)", "B2": "5", "C1": "10", "E1": "4"]
+        for option in ["4", "E1", "6"] {
+            checkEqual(recalculated(nested.merging(["A1": "=AGGREGATE(9,\(option),B1:B2)"]) { $1 }, change: "C1", to: "20"),
+                       [num("15"), num("25")], "AGGREGATE option \(option) counts nested subtotals")
+        }
+        checkEqual(recalculated(nested.merging(["A1": "=AGGREGATE(9,0,B1:B2)"]) { $1 }, change: "C1", to: "20"), [num("5"), num("5")], "option 0 skips them")
+
+        var workbook = Workbook(sheets: [makeSheet("Sheet1", id: 1, ["A1": "=LEN(Label)", "B1": "1"])])
+        workbook.definedNames = [DefinedName(name: "Label", formula: "\"\u{E9}\"")]
+        let cache = RecalcCache()
+        Recalculator.recalculate(&workbook, options: RecalcOptions(today: checkToday, cache: cache))
+        checkEqual(workbook.sheets[0].cells[0, 0]?.value, num("1"), "one scalar")
+        workbook.definedNames[0].formula = "\"e\u{301}\""
+        Recalculator.recalculate(&workbook, options: RecalcOptions(today: checkToday, cache: cache))
+        checkEqual(workbook.sheets[0].cells[0, 0]?.value, num("2"), "the same letter spelled with two scalars replans")
+    }
+
     group("tables: copying and deleting their sheet") {
         var workbook = salesWorkbook()
         workbook.sheets[0].cells[CellAddress(a1: "C2")!] = Cell(formula: CellFormula(source: "Sales[[#This Row],[Qty]]*2"))

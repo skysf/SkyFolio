@@ -215,6 +215,11 @@ struct RecalcPlan {
             formulaColumns[sheet] = columns.keys.sorted().map { (column: $0, rows: columns[$0]!.sorted()) }
         }
 
+        for (location, range) in conflictingArrays(formulaColumns) {
+            parsed[location] = nil
+            unsupported[location] = Unsupported(.arrayRangeConflict(range))
+        }
+
         var dependencies: [FormulaLocation: [FormulaLocation]] = [:]
         var definiteDependencies: [FormulaLocation: [FormulaLocation]] = [:]
         for (location, node) in parsed {
@@ -260,6 +265,38 @@ struct RecalcPlan {
                 unsupported[location] = Unsupported(.possibleIndexCycle)
             }
         }
+    }
+
+    /// 写死区域的数组公式里，铺不得的那些：区域大得离谱，不从自己这一格开始，里面还有别的公式，或者和另一个数组叠在一起。
+    /// 规范的文件不会这样；真遇到了，铺下去会盖掉别的公式，整张表那么大的还会把内存撑爆。它们照旧显示文件里的结果。
+    private func conflictingArrays(_ formulaColumns: [Int: [(column: Int, rows: [Int])]]) -> [(FormulaLocation, CellRange)] {
+        var fixed: [Int: [(anchor: FormulaLocation, range: CellRange)]] = [:]
+        for (location, kind) in arrays {
+            if case .fixed(let range) = kind { fixed[location.sheet, default: []].append((location, range)) }
+        }
+        var result: [(FormulaLocation, CellRange)] = []
+        for (sheet, members) in fixed {
+            var sorted = members.sorted { $0.range.start.row < $1.range.start.row }
+            sorted.removeAll { anchor, range in
+                let hasOther = (formulaColumns[sheet] ?? []).contains { column, rows in
+                    guard (range.start.column...range.end.column).contains(column) else { return false }
+                    var index = rows.lowerBound(of: range.start.row)
+                    if column == anchor.address.column, index < rows.count, rows[index] == anchor.address.row { index += 1 }
+                    return index < rows.count && rows[index] <= range.end.row
+                }
+                let isBad = range.start != anchor.address || range.columnCount > Grid.limit / range.rowCount || hasOther
+                if isBad { result.append((anchor, range)) }
+                return isBad
+            }
+            // 从上往下扫：还没扫完的那些里，列也重叠的就是叠上了。
+            var open: [(anchor: FormulaLocation, range: CellRange)] = []
+            for member in sorted {
+                open.removeAll { $0.range.end.row < member.range.start.row }
+                if open.contains(where: { $0.range.intersection(member.range) != nil }) { result.append((member.anchor, member.range)) }
+                else { open.append(member) }
+            }
+        }
+        return result
     }
 
     /// 为什么算不了；能算返回 nil。
@@ -338,7 +375,7 @@ struct RecalcPlan {
                     body(sheet, range, possible ? .possibleTarget : .ordinary)
                     // 展开的范围已经覆盖目标；INDEX 的行列参数还需要单独收集依赖。
                     forEachReference(in: argument, use: .expandedTarget, body)
-                } else if name == "SUBTOTAL" || name == "AGGREGATE", index > 0 {
+                } else if name == "SUBTOTAL" && index > 0 || name == "AGGREGATE" && index > 1 && ignoresNestedSubtotals(arguments) {
                     forEachReference(in: argument, use: .subtotal, body)
                 } else {
                     forEachReference(in: argument, use: name == "INDEX" && index == 0 ? use : .ordinary, body)
@@ -348,8 +385,17 @@ struct RecalcPlan {
         }
     }
 
+    /// AGGREGATE 的选项 0–3 不算嵌套的小计，4–7 照算。选项写在别的格子里的，要算了才知道：当成照算，宁可多排一层先后。
+    private static func ignoresNestedSubtotals(_ arguments: [FormulaNode]) -> Bool {
+        guard arguments.count > 1, let option = literalInteger(arguments[1]) else { return false }
+        return option < 4
+    }
+
     private enum ReferenceSelection {
-        case wholeRange, fixedCell, possibleCell
+        /// `possible`：INDEX 的行列要算了才知道，落在那一块里的哪里都行；最大是几行几列（行列给 0 就是整行整列）。
+        case wholeRange, fixedCell, possible(rows: Int, columns: Int)
+
+        var isPossible: Bool { if case .possible = self { true } else { false } }
     }
 
     private enum ReferenceBounds {
@@ -358,7 +404,8 @@ struct RecalcPlan {
 
         var size: (rows: Int, columns: Int)? {
             switch self {
-            case .scalar, .reference(_, _, .fixedCell), .reference(_, _, .possibleCell): (1, 1)
+            case .scalar, .reference(_, _, .fixedCell): (1, 1)
+            case .reference(_, _, .possible(let rows, let columns)): (rows, columns)
             case .reference(_, let bounds, .wholeRange): (bounds.rowCount, bounds.columnCount)
             case .unknown: nil
             }
@@ -373,24 +420,29 @@ struct RecalcPlan {
             guard let source = arguments.first else { return .scalar }
             let bounds = referenceBounds(of: source)
             guard case .reference(let sheet, let area, let selection) = bounds else { return bounds }
-            if selection != .possibleCell, let cell = literalIndexCell(in: area, arguments: arguments) {
-                return .reference(sheet: sheet, bounds: CellRange(cell), selection: .fixedCell)
-            }
-            return .reference(sheet: sheet, bounds: area, selection: .possibleCell)
+            let (range, picked) = picked(arguments, from: area, isKnown: !selection.isPossible)
+            return .reference(sheet: sheet, bounds: range, selection: picked)
         case .call(let name, _): return FunctionLibrary.spec(named: name)?.canReturnReference == false ? .scalar : .unknown
         case .name, .structured, .dynamicRange, .variable, .binding: return .unknown
         default: return .scalar
         }
     }
 
-    private static func literalIndexCell(in range: CellRange, arguments: [FormulaNode]) -> CellAddress? {
-        guard arguments.count >= 2, let row = literalInteger(arguments[1]) else { return nil }
-        var column: Int?
-        if arguments.count > 2, arguments[2] != .missing {
-            guard let literal = literalInteger(arguments[2]) else { return nil }
-            column = literal
+    /// INDEX(区域, 行, [列]) 取出来的那一块。行列写死的，和求值用同一条规矩（LookupFunctions.indexed）；要算了才知道的，
+    /// 给最大可能的大小：SUMIF 按条件区域的大小展开求和区域，估小了就漏掉依赖，算出来是上一遍的旧值。
+    private static func picked(_ arguments: [FormulaNode], from area: CellRange, isKnown: Bool)
+        -> (bounds: CellRange, selection: ReferenceSelection) {
+        let row = arguments.count > 1 ? literalInteger(arguments[1]) : 0
+        let column = arguments.count > 2 ? literalInteger(arguments[2]) : nil
+        let hasColumn = arguments.count > 2
+        if isKnown, let row, column != nil || !hasColumn, let range = try? LookupFunctions.indexed(area, row: row, column: column) {
+            return (range, range.start == range.end ? .fixedCell : .wholeRange)
         }
-        return try? LookupFunctions.indexCell(in: range, row: row, column: column)
+        // 只有一行的区域，INDEX(区域, n) 的 n 是列号；多行多列只给行号，取的是一整行。
+        let isRowOfCells = area.rowCount == 1 && !hasColumn
+        let oneRow = row.map { $0 != 0 } == true && !isRowOfCells
+        let oneColumn = hasColumn ? column.map { $0 != 0 } == true : isRowOfCells && row.map { $0 != 0 } == true
+        return (area, .possible(rows: oneRow ? 1 : area.rowCount, columns: oneColumn ? 1 : area.columnCount))
     }
 
     private static func literalInteger(_ node: FormulaNode) -> Int? {
@@ -421,7 +473,7 @@ struct RecalcPlan {
         case .reference(let sheet, let bounds, let selection):
             guard let size = referenceBounds(of: arguments[0]).size else { return .unknown }
             // 动态 INDEX 的起点可随值变化，覆盖整个包围盒，编辑值时仍能复用计划。
-            let possible = selection == .possibleCell
+            let possible = selection.isPossible
             let starts = possible ? bounds : CellRange(bounds.start)
             let expanded = starts.extendingEnd(byRows: size.rows - 1, byColumns: size.columns - 1)
             return .range(sheet: sheet, range: expanded, possible: possible)

@@ -22,9 +22,10 @@ enum FormulaElements {
         return displayedValue
     }
 
-    /// #SPILL!、#CALC! 是新版 Excel 才有的错误，它自己在文件里也写成 #VALUE!（另外用元数据说明是哪一种），重算时再显示出来。
+    /// 我们算出来的 #SPILL!、#CALC! 是新版 Excel 才有的错误，它自己在文件里也写成 #VALUE!（另外用元数据说明是哪一种），
+    /// 重算时再显示出来。别的不认识的错误码（#GETTING_DATA……）是文件里原来就有的，照原样写回。
     static func storable(_ error: CellError) -> CellError {
-        if case .other = error { return .value }
+        if case .other(let code) = error, code == "#SPILL!" || code == "#CALC!" { return .value }
         return error
     }
 

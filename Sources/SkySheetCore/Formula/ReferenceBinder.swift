@@ -12,6 +12,12 @@ struct ReferenceBinder {
             tables = workbook.sheets.map(\.tables)
             defined = workbook.definedNames
         }
+
+        /// 名称的公式按标量比，道理同 FormulaLayout.Entry：é 换成 e + U+0301，LEN 的结果就不一样了。
+        static func == (lhs: Names, rhs: Names) -> Bool {
+            lhs.tables == rhs.tables && lhs.defined == rhs.defined
+                && zip(lhs.defined, rhs.defined).allSatisfy { ExactText($0.formula) == ExactText($1.formula) }
+        }
     }
 
     private let workbook: Workbook

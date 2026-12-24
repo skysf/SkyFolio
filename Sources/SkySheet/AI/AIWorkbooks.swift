@@ -80,7 +80,11 @@ struct AIContext {
         var trial = session.workbook
         var failure: Error?
         do {
-            try edit(&trial)
+            try trial.editSparingOriginalFormulas(edit)
+        } catch let conflict as OriginalFormulasWouldChange {
+            throw Self.refusal(conflict, sheet: "an Excel table column whose header this renames",
+                               effect: "Renaming it would rewrite them",
+                               instead: "Keep the header, or ask the user.")
         } catch {
             failure = error
         }
@@ -113,6 +117,11 @@ struct AIContext {
             return """
                 \(cell) is part of the Excel data table in \(range.a1), and a data table can't be changed in part, \
                 so nothing changed.
+                """
+        case .arrayFormula(let range):
+            return """
+                \(cell) is filled by the array formula in \(range.start.a1), which covers \(range.a1), so nothing changed. \
+                Change that formula, or clear the whole range.
                 """
         }
     }

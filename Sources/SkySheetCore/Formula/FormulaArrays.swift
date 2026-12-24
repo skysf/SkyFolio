@@ -50,7 +50,8 @@ enum FormulaArrays {
             let result = self.shape(of: body, variables: inner)
             return Shape(kind: result.kind, needsArrays: result.needsArrays || needs)
         case .call(let name, let arguments):
-            guard let spec = FunctionLibrary.spec(named: name) else { return Shape() }
+            // 参数个数不对的，求值时整个是错误，不会是一块。输入 =INDEX() 时也先走到这里，下面按位置取参数前得先认清。
+            guard let spec = FunctionLibrary.spec(named: name), spec.argumentCountIssue(arguments.count) == nil else { return Shape() }
             return call(spec, arguments, arguments.map(shape))
         }
     }

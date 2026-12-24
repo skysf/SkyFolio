@@ -14,6 +14,8 @@ public struct LockedFormulaChange: Error, Equatable, Sendable {
         case sharedFormula(CellRange)
         /// 模拟运算表占的区域。
         case dataTable(CellRange)
+        /// 老式数组公式（Ctrl+Shift+Enter 输入的）占的区域：重算会把整块重新写一遍，改了其中一格也留不住，Excel 同样不让改。
+        case arrayFormula(CellRange)
     }
 
     public var sheet: String
@@ -72,9 +74,9 @@ extension Workbook {
     /// 和 `before` 比，改动有没有碰到这些格子的内容（按 sheet 编号对上；整张删掉的不算，格子跟着表一起没了）。
     /// 先在副本上改、再拿它问：有就整个不做。
     public func lockedFormulaChange(since before: Workbook) -> LockedFormulaChange? {
-        guard before.sheets.contains(where: { !$0.storedFormulas.isEmpty }) else { return nil }
+        guard before.sheets.contains(where: { !$0.storedFormulas.isEmpty || !$0.spills.isEmpty }) else { return nil }
         let now = Dictionary(sheets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        for old in before.sheets where !old.storedFormulas.isEmpty {
+        for old in before.sheets where !old.storedFormulas.isEmpty || !old.spills.isEmpty {
             guard let new = now[old.id] else { continue }
             if let change = Self.lockedChange(from: old, to: new) { return change }
         }
@@ -94,11 +96,21 @@ extension Workbook {
         for (address, range) in old.lockedSharedFormulaRanges {
             locked.append((cell: address, reason: .sharedFormula(range)))
         }
+        for (anchor, range) in old.spills {
+            // 公式自己换掉或删掉了，整块跟着走；公式还在，它占的格子就不能单独改。
+            guard let formula = old.cells[anchor]?.formula, !formula.isDynamicArray, new.cells[anchor]?.formula == formula else { continue }
+            locked += old.cells.entries(in: range).filter { $0.value.isSpilled && new.cells[$0.address]?.isSpilled != true }
+                .map { (cell: $0.address, reason: .arrayFormula(range)) }
+        }
         func rank(_ reason: LockedFormulaChange.Reason) -> Int {
             if case .dataTable = reason { return 0 }
             return 1
         }
-        let changed = locked.filter { !untouched(old.cells[$0.cell], new.cells[$0.cell]) }
+        func isTouched(_ cell: CellAddress, _ reason: LockedFormulaChange.Reason) -> Bool {
+            if case .arrayFormula = reason { return true }   // 上面已经只挑了改过的
+            return !untouched(old.cells[cell], new.cells[cell])
+        }
+        let changed = locked.filter { isTouched($0.cell, $0.reason) }
             .min { ($0.cell, rank($0.reason)) < ($1.cell, rank($1.reason)) }
         return changed.map { LockedFormulaChange(sheet: old.name, cell: $0.cell, reason: $0.reason) }
     }
