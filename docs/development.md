@@ -58,6 +58,8 @@
 - Word 编辑：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --word-editing`，覆盖无损往返、每种编辑、几千次随机乱改（改完存盘、
   读回来核对）和 8,000 段长文档的速度。网页编辑器和 AI 改 Word 用 `nice -n 10 scripts/check-ui.sh word`：字由系统的文字输入接口打进
   从不上屏的窗口，和用户打字走同一条路，也有拼音输入。改了 `SkyOfficeEditor/EditorScript.swift` 必须跑它。
+- 界面自检卡住时：5 分钟没有一项做完，它会打印卡在哪一组、各线程停在哪，然后失败退出（`Harness.swift` 的 `startWatchdog`）。
+  2026-12-24 有一轮 CI 就卡了 45 分钟才超时，本机连跑 6 遍没重现，原因还没找到；再出现时看这份输出。
 - 文档预览：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --readers`，覆盖 Markdown、Word、
   MCP、共用 OPC/XML 影响的工作簿读写。Mac 离屏预览和实际 MCP 分派用 `nice -n 10 scripts/check-ui.sh reader`。
 - PDF：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --pdf`，覆盖导出（旋转、裁剪框、图片方向、链接、表单、目录、只导出部分页、数字签名）、

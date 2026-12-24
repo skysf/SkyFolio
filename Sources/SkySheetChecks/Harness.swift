@@ -8,9 +8,38 @@ import SkyZip
 
 @MainActor
 enum Checks {
-    static var passed = 0
-    static var failures: [String] = []
-    static var currentGroup = ""
+    static var passed = 0 { didSet { pulse += 1 } }
+    static var failures: [String] = [] { didSet { pulse += 1 } }
+    static var currentGroup = "" { didSet { pulse += 1; place = currentGroup } }
+
+    /// 看门狗在别的线程上看的：有没有在往前走、走到哪一组了。只用来报告，读到旧的也没关系。
+    nonisolated(unsafe) fileprivate static var pulse = 0
+    nonisolated(unsafe) fileprivate static var place = ""
+}
+
+/// 几分钟没有一项检查做完，就是卡死了：打印卡在哪一组、各个线程停在哪，失败退出。
+/// 不然 CI 只会干等到超时，什么也看不到（2026-12-24 的一轮界面自检就这样丢了 45 分钟）。
+func startWatchdog(minutes: Double = 5) {
+    Thread.detachNewThread {
+        var last = -1, since = Date()
+        while true {
+            Thread.sleep(forTimeInterval: 5)
+            guard Checks.pulse == last else { last = Checks.pulse; since = Date(); continue }
+            guard Date().timeIntervalSince(since) > minutes * 60 else { continue }
+            print("STUCK for \(minutes) minutes in [\(Checks.place)]")
+            let process = Process(), output = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+            process.arguments = [String(ProcessInfo.processInfo.processIdentifier), "2", "-mayDie"]
+            process.standardOutput = output
+            process.standardError = FileHandle.nullDevice
+            if (try? process.run()) != nil {
+                let report = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                print(report.split(separator: "\n", omittingEmptySubsequences: false).prefix(400).joined(separator: "\n"))
+            }
+            fflush(stdout)
+            exit(1)
+        }
+    }
 }
 
 /// 一组检查。组里抛出的意外错误算这一组的一个失败，不中断后面的组。

@@ -11,6 +11,7 @@ application.appearance = NSAppearance(named: .aqua)
 ScreenGate.install()
 // 和正式 App 一样在任何文档之前建好，让子类成为 shared（NSDocument 的 init 会先建出一个普通的）。ui-29 用它。
 _ = WorkbookDocumentController()
+startWatchdog()
 let suites = ["editing", "copy-limit", "theme", "format", "appearance", "locale", "drawing", "ai", "reader", "word", "pdf", "workspace"]
 let requested = CommandLine.arguments.dropFirst().first
 let selected = requested.map { [$0] } ?? suites
@@ -41,6 +42,8 @@ Task { @MainActor in
         default: fatalError("Unknown UI check suite")
         }
         checkEqual(ScreenGate.onScreen, [], "\(suite): no window is on the screen")
+        print("\(suite): done, \(Checks.passed) passed so far")
+        fflush(stdout)
     }
     finishChecks()
 }
