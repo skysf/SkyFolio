@@ -71,7 +71,7 @@ extension WordFile {
     }
 
     private static func largestDrawingID(in element: MarkupElement) -> Int {
-        let own = element.local == "docPr" ? element["id"].flatMap(Int.init) ?? 0 : 0
+        let own = element.local == "docPr" ? element["id"].flatMap(Int.init).flatMap { $0 < 1_000_000_000 ? $0 : nil } ?? 0 : 0
         return element.elements.reduce(own) { max($0, largestDrawingID(in: $1)) }
     }
 

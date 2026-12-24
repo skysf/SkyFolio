@@ -44,16 +44,30 @@ extension WordFile {
 
     private func tableRows(_ table: Int) -> [MarkupElement] {
         guard let element = place(of: table)?.element, element.isTable else { return [] }
-        return element.elements.filter { $0.namespace == .word && $0.local == "tr" && $0.child("trPr")?.child("del") == nil }
+        return Self.shownRows(of: element)
     }
 
     private static func cell(in row: MarkupElement, column: Int) -> MarkupElement? {
-        var start = row.child("trPr")?.child("gridBefore")?["val"].flatMap(Int.init) ?? 0
+        var start = row.child("trPr")?.child("gridBefore")?.integer("val", 0...256) ?? 0
         for cell in WordPage.cells(in: row) {
             if start == column { return cell }
-            start += max(1, cell.child("tcPr")?.child("gridSpan")?["val"].flatMap(Int.init) ?? 1)
+            start += cell.child("tcPr")?.child("gridSpan")?.integer("val", 1...256) ?? 1
         }
         return nil
+    }
+
+    /// 一次要改好几处的（AI），先按原来的样子把每一处换成元素编号，再动手：前面删了一行、换了几个字，后面的也不会改错地方。
+    public func rowElement(in table: Int, row: Int) -> Int? {
+        let rows = tableRows(table)
+        return rows.indices.contains(row) ? rows[row].id : nil
+    }
+
+    /// 从最外面到这个元素，一层层的编号。
+    public func trail(to element: Int) -> [Int] { place(of: element)?.path.map(\.id) ?? [] }
+
+    /// 这一行里直接属于它自己的一段（格子里可能还套着表格）。
+    private static func anchor(in row: MarkupElement) -> Int? {
+        WordPage.cells(in: row).lazy.compactMap { $0.elements.first(where: \.isParagraph)?.id }.first
     }
 
     /// 第几行第几列（从 0 数）那一格里的段落。落在合并格子的中间就是 nil。
@@ -64,9 +78,9 @@ extension WordFile {
         return Self.paragraphs(in: cell).map(\.id)
     }
 
-    /// 换掉一格里的字，字的格式照旧；多行的一行一段。
-    public mutating func setCell(in table: Int, row: Int, column: Int, to text: String) throws -> [Int] {
-        guard let paragraphs = cellParagraphs(in: table, row: row, column: column), let first = paragraphs.first else { throw WordEditError.unsupportedPlace }
+    /// 换掉一格里的字，字的格式照旧；多行的一行一段。`paragraphs` 是 `cellParagraphs` 给的。
+    public mutating func setCell(_ paragraphs: [Int], to text: String) throws -> [Int] {
+        guard let first = paragraphs.first else { throw WordEditError.unsupportedPlace }
         if paragraphs.count > 1 { try deleteBlocks(Array(paragraphs.dropFirst())) }
         let lines = text.components(separatedBy: "\n").map(WordMarkdown.runs)
         try replaceParagraph(first, with: [.paragraph(.body, lines[0])])
@@ -78,21 +92,26 @@ extension WordFile {
         return [first]
     }
 
-    /// 在第几行后面加一行（-1 是最上面），填上 `cells`。
-    public mutating func insertRow(in table: Int, after row: Int, cells: [String]) throws {
-        let rows = tableRows(table)
-        guard let host = rows.indices.contains(max(0, row)) ? rows[max(0, row)] : nil, let anchor = Self.paragraphs(in: host).first else { throw WordEditError.unsupportedPlace }
-        try changeTable(at: anchor.id, .addRow(above: row < 0))
-        for (column, text) in cells.enumerated() where !text.isEmpty {
-            guard cellParagraphs(in: table, row: row + 1, column: column) != nil else { continue }
-            _ = try setCell(in: table, row: row + 1, column: column, to: text)
+    /// 在这一行（元素编号）的上面或下面加一行，填上 `cells`。返回新的一行。
+    @discardableResult
+    public mutating func insertRow(beside row: Int, above: Bool, cells: [String]) throws -> Int {
+        guard let host = place(of: row)?.element, let anchor = Self.anchor(in: host),
+              let added = try changeTable(at: anchor, .addRow(above: above)), let new = place(of: added.paragraph)?.path.last(where: { $0.local == "tr" }) else {
+            throw WordEditError.unsupportedPlace
         }
+        let targets = cells.enumerated().compactMap { column, text -> ([Int], String)? in
+            // 竖着合并的格子伸进这一行的那几列没有自己的内容，跳过。
+            guard !text.isEmpty, let cell = Self.cell(in: new, column: column),
+                  cell.child("tcPr")?.child("vMerge").map({ $0["val"] == "restart" }) ?? true else { return nil }
+            return (Self.paragraphs(in: cell).map(\.id), text)
+        }
+        for (paragraphs, text) in targets { _ = try setCell(paragraphs, to: text) }
+        return new.id
     }
 
-    public mutating func deleteRow(in table: Int, row: Int) throws {
-        let rows = tableRows(table)
-        guard rows.indices.contains(row), let anchor = Self.paragraphs(in: rows[row]).first else { throw WordEditError.unsupportedPlace }
-        try changeTable(at: anchor.id, .deleteRow)
+    public mutating func deleteRow(_ row: Int) throws {
+        guard let element = place(of: row)?.element, let anchor = Self.anchor(in: element) else { throw WordEditError.unsupportedPlace }
+        try changeTable(at: anchor, .deleteRow)
     }
 }
 
@@ -101,6 +120,13 @@ extension WordEditSession {
     public func shownBlock(of element: Int) -> Int? {
         guard let place = file.place(of: element) else { return nil }
         return place.path.first { $0.isTable || $0.isParagraph }?.id
+    }
+
+    /// 页面上两块谁在前。
+    public func precedes(_ first: Int, _ second: Int) -> Bool {
+        guard let a = file.place(of: first), let b = file.place(of: second) else { return first < second }
+        guard let level = zip(a.path, b.path).enumerated().first(where: { $0.element.0 !== $0.element.1 })?.offset, level > 0 else { return a.part < b.part }
+        return a.path[level - 1].elements.first { $0 === a.path[level] || $0 === b.path[level] } === a.path[level]
     }
 
     /// AI 那边叫它什么（b12、t1）。

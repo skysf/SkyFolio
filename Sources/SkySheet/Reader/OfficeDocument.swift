@@ -34,8 +34,15 @@ class OfficeDocument: ReadOnlyDocument {
     var saving: (any OfficeSaving)? { nil }
     /// 每改一次加一。
     var revision: Int { 0 }
-    /// 还在往里打的字先交过来。
-    func commitInput() {}
+    /// 还在往里打的字先交过来。没等到就返回 false：这时关掉会丢字。
+    func takeInput() -> Bool { true }
+    /// 上次没等到。当作还没存：退出时系统只问标着没存的文档。
+    private var missesInput = false
+    @discardableResult
+    final func commitInput() -> Bool {
+        missesInput = !takeInput()
+        return !missesInput
+    }
     /// 正在用输入法拼字。
     var isComposing: Bool { false }
     /// 现在的内容写成文件的字节，后台调。
@@ -52,7 +59,7 @@ class OfficeDocument: ReadOnlyDocument {
 
     nonisolated override class var writableTypes: [String] { DocumentKind.word.contentTypes }
     override class var autosavesInPlace: Bool { false }
-    override var isDocumentEdited: Bool { saving?.hasPendingEdits ?? (fileURL == nil && encoder != nil) }
+    override var isDocumentEdited: Bool { missesInput || saving?.hasPendingEdits ?? (fileURL == nil && encoder != nil) }
     override var reloadBaseline: Data? { saving?.savedBytes ?? snapshot?.bytes }
     override var canReload: Bool { !isDocumentEdited && !isComposing }
     /// 改没改由 `isDocumentEdited` 说了算，系统不用另记一份。
@@ -190,7 +197,10 @@ class OfficeDocument: ReadOnlyDocument {
     // MARK: - 关闭
 
     override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
-        commitInput()
+        guard commitInput() else {
+            presentError(SaveProblem(message: String(localized: "Your last edit is still being processed. Wait a moment, then close the document again.")))
+            return DocumentReply(document: self, delegate: delegate, selector: selector, info: contextInfo).send(false)
+        }
         saving?.flush()
         super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
     }

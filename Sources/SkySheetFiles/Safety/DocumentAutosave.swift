@@ -125,8 +125,15 @@ public final class DocumentAutosave<Content: AutosaveContent>: @unchecked Sendab
     private func processPending() -> Receipt? {
         while let change = pending.first {
             let bytes: Data
+            do { bytes = try change.source.encoded() } catch {
+                lastReceipt = Receipt(id: pending.last!.id, error: error)
+                // 这一版写不出来（太大、核对不过），再试也一样。后面每一版都是完整的一份，用户撤回来就又能写了，别让它堵着；
+                // 眼下只有它的话留着，报出去。磁盘、历史的毛病是暂时的，不走这里。
+                guard pending.count > 1 else { break }
+                pending.removeFirst()
+                continue
+            }
             do {
-                bytes = try change.source.encoded()
                 try change.source.record(in: history, id: change.id, title: change.title, aiRound: change.aiRound,
                                          encoded: bytes, opened: opened, fileName: url.lastPathComponent)
                 opened = nil

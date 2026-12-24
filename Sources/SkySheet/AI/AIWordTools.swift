@@ -9,15 +9,48 @@ import SkyWord
 /// 内容用一小套 Markdown 写，长什么样照文档里现成的段落来（WordFile.insertBlocks）。
 @MainActor
 enum AIWordTools {
-    /// 一条改动，定位和核对都做完了，还没动手。
+    /// 一条改动，定位和核对都做完了，还没动手。要动的地方都已经按原来的样子换成了元素编号和第几个字，所以先后可以重排：
+    /// 先改字（同一段从后往前），再加新的，最后换整块、删。
     private struct Plan {
+        enum Stage: Int { case text, insert, look, replace, remove, append }
+        let stage: Stage
+        /// 从最外层到要动的那个元素。
+        var trail: [Int] = []
+        /// 只动一段里的几个字。
+        var range: WordSelection?
+        /// 字数会变（只改格式的不会）。
+        var movesText = true
+        /// 接在后面的倒着加，出来才是给的顺序。
+        var isAfter = false
         let run: (inout WordFile) throws -> [Int]
         let block: String?
         let before: String
         let after: String
-        /// 动的是哪一块；整块换掉、删掉的不能和别的改动同时动它。
-        let target: Int?
-        let isWhole: Bool
+
+        /// 整个换掉、删掉它。
+        var isWhole: Bool { stage == .replace || stage == .remove }
+
+        /// 两条改动碰到同一处，先后不同结果就不同。
+        func collides(with other: Plan) -> Bool {
+            if let range, let theirs = other.range {
+                return (movesText || other.movesText) && range.start.paragraph == theirs.start.paragraph
+                    && range.start.offset < theirs.end.offset && theirs.start.offset < range.end.offset
+            }
+            func covers(_ whole: Plan, _ inner: Plan) -> Bool {
+                guard whole.isWhole, let element = whole.trail.last, inner.trail.contains(element) else { return false }
+                return !(inner.stage == .insert && inner.trail.last == element)   // 加在它旁边的不碰它
+            }
+            return covers(self, other) || covers(other, self)
+        }
+    }
+
+    /// 动手的先后。
+    private static func ordered(_ plans: [Plan]) -> [Plan] {
+        func key(_ index: Int) -> (Int, Int, Int) {
+            let plan = plans[index]
+            return (plan.stage.rawValue, plan.range.map { -$0.start.offset } ?? 0, plan.isAfter ? -index : index)
+        }
+        return plans.indices.sorted { key($0) < key($1) }.map { plans[$0] }
     }
 
     static func edit(_ document: WordDocument, _ arguments: AIToolArguments) throws -> AIToolResult {
@@ -28,8 +61,8 @@ enum AIWordTools {
         guard let edits = try arguments.array("edits"), (1...100).contains(edits.count) else { throw AIToolError("Pass 1 to 100 edits.") }
         let model = try session.model()
         let plans = try edits.map { try plan(AIToolArguments($0), raw: $0, session: session, model: model) }
-        for plan in plans where plan.isWhole {
-            guard plans.count(where: { $0.target == plan.target }) == 1 else { throw AIToolError("Several edits touch \(plan.block ?? "one block"). Combine them, or send separate calls.") }
+        for (index, plan) in plans.enumerated() {
+            guard !plans[..<index].contains(where: plan.collides) else { throw AIToolError("Several edits touch the same place in \(plan.block ?? "one block"). Combine them, or send separate calls.") }
         }
 
         let before = session.revision
@@ -47,7 +80,7 @@ enum AIWordTools {
         var touched: Set<Int> = []
         do {
             try document.applyAI(String(localized: "Edit Document with AI"), round: round.id) { file in
-                for plan in plans { touched.formUnion(try plan.run(&file)) }
+                for plan in ordered(plans) { touched.formUnion(try plan.run(&file)) }
                 return session.selection
             }
         } catch let error as AIToolError { throw error }
@@ -61,7 +94,7 @@ enum AIWordTools {
         document.aiMarks.formUnion(shown.compactMap { session.shownBlock(of: $0) })
         document.tab?.banner = String(localized: "\(round.client) edited \(round.changes) places")
         document.tab?.canUndoRound = true
-        if let first = plans.compactMap(\.target).first ?? shown.min(), let block = session.shownBlock(of: first) { document.editor?.page.show(block, at: "nearest") }
+        if let first = shown.compactMap({ session.shownBlock(of: $0) }).min(by: session.precedes) { document.editor?.page.show(first, at: "nearest") }
         AIDocumentTools.makeCurrent(document)
 
         var result: [String: JSONValue] = [
@@ -105,7 +138,7 @@ enum AIWordTools {
             let content = try text()
             let blocks = WordMarkdown.blocks(content)
             guard !blocks.isEmpty else { throw AIToolError("There is nothing to append.") }
-            return Plan(run: { try $0.insertBlocks(blocks, after: nil) }, block: nil, before: "", after: content, target: nil, isWhole: false)
+            return Plan(stage: .append, run: { try $0.insertBlocks(blocks, after: nil) }, block: nil, before: "", after: content)
         }
         let id = try arguments.requiredString("block").lowercased()
         guard let position = model.index(of: id), let element = session.names.element(named: id) else { throw AIToolError("No block \(id). Call read_document again.") }
@@ -114,80 +147,90 @@ enum AIWordTools {
             throw AIToolError("Block \(id) is a \(block.kind.rawValue), which can't be edited here. Choose a paragraph, heading or table.")
         }
         let isTable = block.kind == .table
-        func paragraph() throws -> Int {
-            guard !isTable else { throw AIToolError("\(id) is a table. Use replace_text, set_cell, insert_row, delete_row, insert_after or delete.") }
-            return element
+        let trail = session.file.trail(to: element)
+        let find = raw["find"]?.stringValue
+        if !isTable, session.file.joinsNext(element), operation != "replace_text", !(operation == "format" && find != nil) {
+            // 读到的一块其实是两段：中间的段落标记被修订删掉了、还没定。整块动只会动到前一段。
+            throw AIToolError("\(id) runs into the next paragraph through a tracked deletion. Ask the user to accept or reject that change in Word first; replace_text still works.")
         }
 
         switch operation {
         case "replace":
             try check(expect, [block.markdown, block.text], id)
-            let target = try paragraph()
-            let content = withoutMarker(try text(), session.page.marker(of: target))
+            guard !isTable else { throw AIToolError("\(id) is a table. Use replace_text, set_cell, insert_row, delete_row, insert_after or delete.") }
+            let content = withoutMarker(try text(), session.page.marker(of: element))
             let blocks = WordMarkdown.blocks(content)
-            return Plan(run: { file in
-                guard !blocks.isEmpty else { try file.replaceText(in: file.whole(target), with: ""); return [target] }
-                return try file.replaceParagraph(target, with: blocks)
-            }, block: id, before: block.markdown, after: content, target: element, isWhole: true)
+            return Plan(stage: .replace, trail: trail, run: { file in
+                guard !blocks.isEmpty else { try file.replaceText(in: file.whole(element), with: ""); return [element] }
+                return try file.replaceParagraph(element, with: blocks)
+            }, block: id, before: block.markdown, after: content)
         case "insert_after":
             try check(expect, [block.markdown, block.text], id)
             let content = try text()
             let blocks = WordMarkdown.blocks(content)
             guard !blocks.isEmpty else { throw AIToolError("There is nothing to insert.") }
-            return Plan(run: { try $0.insertBlocks(blocks, after: element) }, block: id, before: "", after: content, target: element, isWhole: false)
+            return Plan(stage: .insert, trail: trail, isAfter: true, run: { try $0.insertBlocks(blocks, after: element) }, block: id, before: "", after: content)
         case "delete":
             try check(expect, [block.markdown, block.text], id)
-            return Plan(run: { try $0.deleteBlocks([element]); return [] }, block: id, before: block.markdown, after: "", target: element, isWhole: true)
+            return Plan(stage: .remove, trail: trail, run: { try $0.deleteBlocks([element]); return [] }, block: id, before: block.markdown, after: "")
         case "replace_text":
             try check(expect, [block.markdown, block.text], id)
-            guard let find = raw["find"]?.stringValue, !find.isEmpty else { throw AIToolError("replace_text needs a nonempty find string.") }
+            guard let find, !find.isEmpty else { throw AIToolError("replace_text needs a nonempty find string.") }
             let new = try text()
             let matches = session.file.matches(of: find, in: element)
             guard let match = matches.first else { throw AIToolError("find is absent from \(id). Give the plain text, without Markdown marks or the list number.") }
             guard matches.count == 1 else { throw AIToolError("find occurs more than once in \(id). Include more surrounding text.") }
-            return Plan(run: { file in
-                // 同一段里前面的改动可能挪了位置，动手时重新找一遍。
-                guard let match = file.matches(of: find, in: element).first else { throw AIToolError("Two edits in \(id) overlap. Send separate calls.") }
+            return Plan(stage: .text, trail: session.file.trail(to: match.start.paragraph), range: match, run: { file in
                 try file.replaceText(in: match, with: new)
                 return [match.start.paragraph]
-            }, block: id, before: find, after: new, target: match.start.paragraph == element ? element : nil, isWhole: false)
+            }, block: id, before: find, after: new)
         case "set_cell":
             guard isTable, let table = block.table else { throw AIToolError("set_cell needs a table id such as t1.") }
             let row = try arguments.requiredInt("row"), column = try arguments.requiredInt("column")
             guard table.rows.indices.contains(row), table.rows[row].indices.contains(column) else { throw AIToolError("Row \(row), column \(column) is outside \(id). Both are zero-based.") }
             try check(expect ?? "", [table.rows[row][column]], "That cell")
             let content = try text()
-            guard session.file.cellParagraphs(in: element, row: row, column: column) != nil else { throw AIToolError("Row \(row), column \(column) is inside a merged cell. Use its first cell.") }
-            return Plan(run: { try $0.setCell(in: element, row: row, column: column, to: content) }, block: id, before: table.rows[row][column], after: content, target: nil, isWhole: false)
+            guard let paragraphs = session.file.cellParagraphs(in: element, row: row, column: column), let first = paragraphs.first else {
+                throw AIToolError("Row \(row), column \(column) is inside a merged cell. Use its first cell.")
+            }
+            return Plan(stage: .replace, trail: session.file.trail(to: first).dropLast(), run: { try $0.setCell(paragraphs, to: content) },
+                        block: id, before: table.rows[row][column], after: content)
         case "insert_row", "delete_row":
             guard isTable, let table = block.table else { throw AIToolError("\(operation) needs a table id such as t1.") }
             let row = try arguments.requiredInt("row")
             if operation == "delete_row" {
-                guard table.rows.indices.contains(row) else { throw AIToolError("Row \(row) is outside \(id). Rows are zero-based.") }
+                guard table.rows.indices.contains(row), let target = session.file.rowElement(in: element, row: row) else { throw AIToolError("Row \(row) is outside \(id). Rows are zero-based.") }
                 try check(expect, [table.rows[row].joined(separator: " | ")], "That row")
-                return Plan(run: { try $0.deleteRow(in: element, row: row); return [element] }, block: id, before: table.rows[row].joined(separator: " | "), after: "", target: element, isWhole: true)
+                return Plan(stage: .remove, trail: trail + [target], run: { try $0.deleteRow(target); return [element] },
+                            block: id, before: table.rows[row].joined(separator: " | "), after: "")
             }
-            guard (-1..<table.rows.count).contains(row) else { throw AIToolError("insert_row adds a row after row; use -1 for the top. \(id) has \(table.rows.count) rows.") }
+            guard (-1..<table.rows.count).contains(row), let target = session.file.rowElement(in: element, row: max(0, row)) else {
+                throw AIToolError("insert_row adds a row after row; use -1 for the top. \(id) has \(table.rows.count) rows.")
+            }
             let cells = try arguments.stringArray("cells") ?? []
             guard cells.count <= table.columns else { throw AIToolError("\(id) has \(table.columns) columns; cells has \(cells.count).") }
-            return Plan(run: { try $0.insertRow(in: element, after: row, cells: cells); return [element] }, block: id, before: "", after: cells.joined(separator: " | "), target: element, isWhole: true)
+            return Plan(stage: .insert, trail: trail + [target], isAfter: row >= 0, run: { [try $0.insertRow(beside: target, above: row < 0, cells: cells)] },
+                        block: id, before: "", after: cells.joined(separator: " | "))
         case "format":
             try check(expect, [block.markdown, block.text], id)
             let changes = try textChanges(arguments)
             let align = try arguments.string("align"), style = try arguments.string("style")
             guard !changes.isEmpty || align != nil || style != nil else { throw AIToolError("format needs bold, italic, underline, strike, color, highlight, size, font, align or style.") }
             if let align, !["left", "center", "right", "justify"].contains(align) { throw AIToolError("align is left, center, right or justify.") }
-            let find = raw["find"]?.stringValue
-            if let find, session.file.matches(of: find, in: element).count != 1 { throw AIToolError("find must occur exactly once in \(id).") }
-            return Plan(run: { file in
-                let ranges = find.map { file.matches(of: $0, in: element) } ?? file.wholeParagraphs(in: element)
-                for range in ranges {
-                    if let style { try file.setStyle(range, try file.style(style)) }
-                    for change in changes { try file.format(range, change) }
-                    if let align { try file.align(range, align == "justify" ? "both" : align) }
-                }
-                return ranges.map(\.start.paragraph)
-            }, block: id, before: find ?? block.text, after: find ?? block.text, target: nil, isWhole: false)
+            func apply(_ range: WordSelection, _ file: inout WordFile) throws -> Int {
+                if let style { try file.setStyle(range, try file.style(style)) }
+                for change in changes { try file.format(range, change) }
+                if let align { try file.align(range, align == "justify" ? "both" : align) }
+                return range.start.paragraph
+            }
+            guard let find else {
+                return Plan(stage: .look, trail: trail, run: { file in try file.wholeParagraphs(in: element).map { try apply($0, &file) } },
+                            block: id, before: block.text, after: block.text)
+            }
+            let matches = session.file.matches(of: find, in: element)
+            guard let match = matches.first, matches.count == 1 else { throw AIToolError("find must occur exactly once in \(id).") }
+            return Plan(stage: .text, trail: session.file.trail(to: match.start.paragraph), range: match, movesText: false, run: { [try apply(match, &$0)] },
+                        block: id, before: find, after: find)
         default:
             throw AIToolError("Unknown edit op for Word: \(operation).")
         }

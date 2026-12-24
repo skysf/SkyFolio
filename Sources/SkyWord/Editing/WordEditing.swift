@@ -81,6 +81,16 @@ extension WordFile {
         }
     }
 
+    /// 整个拿掉之前：里面有不许删的内容控件就整步不做。
+    static func requireRemovable(_ element: MarkupElement) throws {
+        if WordParagraph.isKept(element) { throw WordEditError.unsupportedPlace }
+        for child in element.elements { try requireRemovable(child) }
+    }
+
+    private static func requireRemovable(_ content: WordParagraph, _ range: Range<Int>) throws {
+        if content.removesKept(range) { throw WordEditError.unsupportedPlace }
+    }
+
     private static func endsSection(_ paragraph: MarkupElement) -> Bool { paragraph.child("pPr")?.child("sectPr") != nil }
 
     /// 分节符存在段落的属性里：这一段的结尾也是一节的结尾。段落换了属性，它得留在原来的位置。
@@ -103,6 +113,7 @@ extension WordFile {
         let start = selection.start.offset, end = min(selection.end.offset, content.length)
         let caret: Int
         if start < end {
+            try Self.requireRemovable(content, start..<end)
             // 先写在选中的第一个字后面，再删掉选中的：新的字接着它的格式，整个替换一个链接的字也还是链接。
             let first = min(end, start + (content.text.utf16.count > start ? Self.firstCharacterLength(of: content.text, at: start) : 1))
             let length = content.insert(text, at: first, look: look) - first
@@ -129,9 +140,14 @@ extension WordFile {
         guard !selection.isCollapsed else { return selection.start }
         var (place, first) = try editable(selection.start.paragraph)
         if selection.start.paragraph == selection.end.paragraph {
+            try Self.requireRemovable(first, selection.start.offset..<selection.end.offset)
             first.delete(selection.start.offset..<selection.end.offset)
             replace(place, with: [.element(first.rebuilt())])
             return selection.start
+        }
+        for (paragraph, range, part) in try spans(of: selection) {
+            guard let names = names(in: part) else { throw WordEditError.unsupportedPlace }
+            try Self.requireRemovable(WordParagraph(paragraph, names: names), range)
         }
         let (endPlace, last) = try editable(selection.end.paragraph)
         guard place.part == endPlace.part, let names = names(in: place.part) else { throw WordEditError.unsupportedPlace }
@@ -141,19 +157,20 @@ extension WordFile {
         guard place.parent.id == endPlace.parent.id, let from, let to, from < to,
               !children[from..<to].contains(where: { $0.element.map(Self.endsSection) == true }) else {
             // 两头不在一层（一头在表格里），或者中间隔着分节符：只清空字，表格和分节都留着。
-            for (paragraph, range, _) in try spans(of: selection) {
+            for (paragraph, range, _) in try spans(of: selection) where !range.isEmpty {
                 var (place, content) = try editable(paragraph.id)
                 content.delete(range)
                 replace(place, with: [.element(content.rebuilt())])
             }
             return selection.start
         }
+        for node in children[(from + 1)..<to] { if let element = node.element { try Self.requireRemovable(element) } }
         first.delete(selection.start.offset..<first.length)
         let (head, tail) = last.split(at: selection.end.offset)
-        let between = children[(from + 1)..<to].compactMap(\.element).flatMap(Self.paragraphs).map { WordParagraph($0, names: names) }
+        let between = children[(from + 1)..<to].flatMap { Self.markers(in: $0, names: names) }
         // 整段删到开头的，留下的是后一段：用它自己的样式。
         let style = selection.start.offset == 0 && !tail.isBlank ? last.properties : first.properties
-        first.append(WordParagraph.orphans(in: between + [head]))
+        first.append(WordParagraph.orphans(in: between + head.items))
         first.append(tail)
         let merged = first.rebuilt(properties: .some(properties(style, carryingSectionOf: last.properties, names: names)))
         replace(Place(part: place.part, path: place.path.dropLast()), with: [.element(place.parent.with(children:
@@ -186,15 +203,29 @@ extension WordFile {
         return try join(paragraph, next.id) ?? end
     }
 
+    /// 前面（后面）挨着的那一块。中间只隔着书签这类看不见的边界可以越过去；独立的公式、嵌进来的文档这些也是一块，不能当没看见。
     private func neighbour(of place: Place, step: Int) -> MarkupElement? {
         let children = place.parent.children
         guard var index = children.firstIndex(where: { $0.element === place.element }) else { return nil }
         index += step
         while children.indices.contains(index) {
-            if let element = children[index].element, element.isParagraph || element.isTable || Self.isContainer(element) { return element }
+            // sectPr、tcPr 是这一层自己的属性，不是一块内容。
+            if let element = children[index].element, !Self.isBoundary(element), !["sectPr", "tcPr"].contains(element.local) { return element }
             index += step
         }
         return nil
+    }
+
+    private static func isBoundary(_ element: MarkupElement) -> Bool {
+        element.namespace == .word && (element.local.hasSuffix("Start") || element.local.hasSuffix("End") || element.local == "proofErr")
+    }
+
+    /// 一块里所有看不见的标记，段落外面单独放着的也算。
+    private static func markers(in node: MarkupNode, names: WordNames) -> [WordParagraph.Item] {
+        guard let element = node.element else { return [] }
+        if element.isParagraph { return WordParagraph(element, names: names).items }
+        if isBoundary(element) { return [WordParagraph.Item(chain: [], node: node, text: "", kind: .marker)] }
+        return element.children.flatMap { markers(in: $0, names: names) }
     }
 
     /// 两段接成一段。返回接上的地方；中间是分节符就不接，返回 nil。
@@ -206,6 +237,10 @@ extension WordFile {
         guard let from = children.firstIndex(where: { $0.element?.id == first }), let to = children.firstIndex(where: { $0.element?.id == second }) else {
             return nil
         }
+        // 两段中间的边界标记搬进合好的这一段；还有别的东西隔着就不接。
+        let between = children[(from + 1)..<to]
+        guard between.allSatisfy({ $0.element.map(Self.isBoundary) ?? true }) else { return nil }
+        head.append(between.flatMap { Self.markers(in: $0, names: names) })
         let offset = head.length
         // 空段落接上来的，留下有字的那一段：它的样式和编号都不变。
         let keepsSecond = head.isBlank
@@ -230,8 +265,8 @@ extension WordFile {
             guard let place = place(of: id), let names = names(in: place.part) else { throw WordEditError.missingParagraph }
             guard !place.path.contains(where: WordParagraph.isFixed) else { throw WordEditError.unsupportedPlace }
             let element = place.element
-            let contents = Self.paragraphs(in: element).map { WordParagraph($0, names: names) }
-            let orphans = WordParagraph.orphans(in: contents)
+            try Self.requireRemovable(element)
+            let orphans = WordParagraph.orphans(in: Self.markers(in: .element(element), names: names))
             let isLast = !place.parent.elements.contains { $0 !== element && ($0.isParagraph || $0.isTable) }
             let followsTable = neighbour(of: place, step: -1)?.isTable == true && neighbour(of: place, step: 1) == nil
             if Self.endsSection(element) || (element.isParagraph && followsTable) || isLast {
@@ -261,7 +296,9 @@ extension WordFile {
             try setList(nil, in: WordSelection(at: point))   // 空的列表项上按回车：列表到这里为止
             return point
         }
-        let plain = own?.replacingProperty("sectPr", with: nil, order: WordOrder.paragraph)
+        // 原来那个段落标记归后一半，标记上的修订（谁插入、谁删的）也跟着它，新的标记上不能再来一份。
+        let plain = own?.replacingProperty("sectPr", with: nil, order: WordOrder.paragraph).replacingProperty("pPrChange", with: nil, order: WordOrder.paragraph)
+            .withPlainMark()
         if point.offset == 0, content.length > 0 {
             // 光标在最前面：上面多一个空段落，字还是原来那一段（AI 手里的编号也就还对得上）。
             replace(place, with: [.element(names.make("p", [], plain.map { [.element($0)] } ?? [])), .element(place.element)])

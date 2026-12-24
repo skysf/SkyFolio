@@ -30,6 +30,11 @@ extension WordPage {
         }
         for story in file.stories {
             guard let before = old.file.trees[story.part]?.root, let after = file.trees[story.part]?.root, before !== after else { continue }
+            // 不是从那一版改出来的（恢复了历史版本、重新载入）：元素全是新编号，页面上一块也对不上。
+            guard before.id == after.id else {
+                update.redrawsAll = true
+                return update
+            }
             let pairs: [(MarkupElement, MarkupElement)]
             switch story.kind {
             case .body: pairs = before.child("body").flatMap { old in after.child("body").map { [(old, $0)] } } ?? []

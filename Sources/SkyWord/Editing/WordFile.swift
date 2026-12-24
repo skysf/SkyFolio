@@ -264,6 +264,8 @@ public enum WordEditError: Error, Equatable, LocalizedError {
     /// 这里做不了：内容控件锁着、表格结构不规则……
     case unsupportedPlace
     case unsupportedImage
+    /// 一次贴太多。
+    case tooMuch
     case verificationFailed
 
     public var errorDescription: String? {
@@ -272,6 +274,7 @@ public enum WordEditError: Error, Equatable, LocalizedError {
         case .missingParagraph: String(localized: "That part of the document has changed. Try again.")
         case .unsupportedPlace: String(localized: "SkyFolio can’t change this part of the document. Nothing was changed.")
         case .unsupportedImage: String(localized: "Word documents take PNG, JPEG, GIF, BMP or TIFF pictures.")
+        case .tooMuch: String(localized: "That’s too much to paste at once. Nothing was changed. Paste it in smaller parts, or open the file it came from.")
         case .verificationFailed: String(localized: "The saved document didn’t match your edits, so the original file was left as it was.")
         }
     }

@@ -87,6 +87,27 @@ struct WordParagraph {
         return lock == "contentLocked" || lock == "sdtContentLocked"
     }
 
+    /// 不许删的控件（和「不许改里面」是两回事）。
+    static func isKept(_ element: MarkupElement) -> Bool {
+        guard element.namespace == .word, element.local == "sdt", let lock = element.child("sdtPr")?.child("lock")?["val"] else { return false }
+        return lock == "sdtLocked" || lock == "sdtContentLocked"
+    }
+
+    /// 删掉这几个字，会不会连不许删的控件一起删了。
+    func removesKept(_ range: Range<Int>) -> Bool {
+        let starts = starts
+        func isInside(_ index: Int) -> Bool { items[index].length > 0 && starts[index] >= range.lowerBound && starts[index] + items[index].length <= range.upperBound }
+        for index in items.indices where isInside(index) {
+            if let element = items[index].element, Self.isKept(element) { return true }
+            for control in items[index].chain where Self.isKept(control) {
+                // 控件里的字一个不剩，控件也就没了。
+                let own = items.indices.filter { items[$0].length > 0 && items[$0].chain.contains { $0 === control } }
+                if own.allSatisfy(isInside) { return true }
+            }
+        }
+        return false
+    }
+
     private static func shown(_ element: MarkupElement) -> (String, Item.Kind) {
         switch element.namespace {
         case .word:
@@ -373,12 +394,8 @@ struct WordParagraph {
         return look
     }
 
-    private func newRun(_ look: MarkupElement?) -> MarkupElement { withProperties(names.make("r"), look.map(Self.withoutRevisions)) }
-
     /// 段落标记的格式里可能记着「这个段落标记是谁插入的」，不能抄到字上。
-    private static func withoutRevisions(_ look: MarkupElement) -> MarkupElement {
-        look.with(children: look.children.filter { $0.element.map { ["ins", "del", "moveFrom", "moveTo", "rPrChange"].contains($0.local) } != true })
-    }
+    private func newRun(_ look: MarkupElement?) -> MarkupElement { withProperties(names.make("r"), look?.withoutRevisions()) }
 
     private func withProperties(_ run: MarkupElement, _ look: MarkupElement?) -> MarkupElement {
         let rest = run.children.filter { $0.element.map { $0.local == "rPr" && $0.namespace == .word } != true }
@@ -460,8 +477,7 @@ struct WordParagraph {
     var isBlank: Bool { items.allSatisfy { $0.length == 0 } }
 
     /// 整段删掉时要留下来的：另一半在别处的边界标记，和没配上对的域的头或尾。丢了它们，别处的那一半就悬空了。
-    static func orphans(in paragraphs: [WordParagraph]) -> [Item] {
-        let items = paragraphs.flatMap(\.items)
+    static func orphans(in items: [Item]) -> [Item] {
         func key(_ element: MarkupElement) -> String? {
             for suffix in ["Start", "End"] where element.local.hasSuffix(suffix) { return element.local.dropLast(suffix.count) + "#" + (element["id"] ?? "") }
             return nil

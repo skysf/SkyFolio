@@ -24,7 +24,12 @@ public final class WordEditor {
                           content: { [weak session] in (session?.page.html() ?? "", session?.canEdit ?? false) },
                           handle: { [weak session] in session?.handle($0) ?? [:] })
         page.view.editorUndo.target = session
-        session.onUpdate = { [weak self] in self?.page.apply($0) }
+        session.onUpdate = { [weak self] update in
+            guard let self else { return }
+            page.apply(update)
+            // 整份换过（重新载入、恢复旧版）：能不能改可能也变了。
+            if update["html"] != nil { page.setEditable(self.session.canEdit) }
+        }
         session.onOpenLink = openLink
     }
 
