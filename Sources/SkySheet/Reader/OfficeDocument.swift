@@ -52,7 +52,11 @@ class OfficeDocument: ReadOnlyDocument {
     var revision: Int { content?.revision ?? 0 }
     var isComposing: Bool { content?.isComposing ?? false }
     /// 现在的内容写成文件的字节，后台调。
-    var encoder: (@Sendable () throws -> Data)? { content?.encode ?? snapshot?.office.map { file in { try file.encoded() } } }
+    var encoder: (@Sendable () throws -> Data)? {
+        if let content { return content.encode }
+        guard let file = snapshot?.office else { return nil }
+        return { @Sendable in try file.encoded() }
+    }
 
     nonisolated override func load(_ url: URL) throws -> Snapshot {
         let type = Self.file

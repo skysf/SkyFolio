@@ -82,7 +82,10 @@ final class OfficeContent<File: OfficeFile>: AnyOfficeContent {
     var canEdit: Bool { session.canEdit }
     var lockMessage: String? { session.file.lockMessage }
     var isBlank: Bool { session.file.isBlank }
-    var encode: @Sendable () throws -> Data { { [file = session.file] in try file.encoded() } }
+    var encode: @Sendable () throws -> Data {
+        let file = session.file
+        return { @Sendable in try file.encoded() }
+    }
     var saving: (any OfficeSaving)? { saver }
     var canUndoRound: Bool { round.map { $0.ledger.onlyAIChanged(currentRevision: session.revision) } ?? false }
     func model() throws -> DocumentModel { try session.model() }
