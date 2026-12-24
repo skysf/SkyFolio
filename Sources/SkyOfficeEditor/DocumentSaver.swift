@@ -16,7 +16,7 @@ public final class DocumentSaver<Content: AutosaveContent> {
     @ObservationIgnored public var onChange: (() -> Void)?
 
     private var latest: UUID?
-    private var typed: (title: String, content: Content, since: ContinuousClock.Instant)?
+    private var typed: (title: String, content: Content, since: Date)?
     @ObservationIgnored private var writer: DocumentAutosave<Content>
     @ObservationIgnored private weak var presenter: (any NSFilePresenter)?
     @ObservationIgnored private var timer: Task<Void, Never>?
@@ -37,14 +37,12 @@ public final class DocumentSaver<Content: AutosaveContent> {
             typed = nil   // 新的这份里已经有刚打的字
             return send(content, title: title, aiRound: aiRound)
         }
-        let now = ContinuousClock.now
-        let since = typed?.since ?? now
+        let since = typed?.since ?? Date()
         typed = (title, content, since)
         // 停下来一秒半就存；一直不停地打，最多攒十秒。
-        let left: Duration = Duration.seconds(10) - (now - since)
-        let wait: Duration = max(Duration.zero, min(Duration.milliseconds(1_500), left))
+        let wait = max(0, min(1.5, 10 + since.timeIntervalSinceNow))
         timer = Task { [weak self] in
-            try? await Task.sleep(for: wait)
+            try? await Task.sleep(for: .seconds(wait))
             if !Task.isCancelled { self?.sendTyped() }
         }
         onChange?()
