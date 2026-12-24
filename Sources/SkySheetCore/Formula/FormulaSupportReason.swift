@@ -17,6 +17,8 @@ public enum FormulaSupportReason: Error, Equatable, Sendable {
     case unknownConditionalTarget(function: String)
     /// 数组公式没写占哪几格（文件不规范）。
     case arrayWithoutRange
+    /// 数组公式占的格子里还有别的公式，或者大得离谱（文件不规范）。
+    case arrayRangeConflict(CellRange)
     case circular
     case possibleIndexCycle
     case dataTable(CellRange)
@@ -59,6 +61,8 @@ public enum FormulaSupportReason: Error, Equatable, Sendable {
             "\(name) cannot determine how far its target reference may extend"
         case .arrayWithoutRange:
             "the file does not say which cells this array formula fills"
+        case .arrayRangeConflict(let range):
+            "the array formula’s cells \(range.a1) hold other formulas, or there are too many of them"
         case .circular:
             "the formula is part of a circular reference"
         case .possibleIndexCycle:

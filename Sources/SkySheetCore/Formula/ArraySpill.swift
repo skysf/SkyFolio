@@ -7,21 +7,30 @@ import Foundation
 extension RecalcState {
     static let blocked = CellError.other("#SPILL!")
 
-    /// 清掉上一次铺出来的格子（样式留着）。算不了的数组公式照旧显示文件里的结果，它铺的那些不清。
+    /// 清掉上一次铺出来的格子（样式留着）。算不了的数组公式照旧显示文件里的结果，它铺的那些不清；
+    /// 可是起始格的公式换过、已经不占那一片了的，留着就成了没有主人的旧结果，照清。
     func clearSpills(keeping kept: (FormulaLocation) -> Bool) {
         for index in workbook.sheets.indices where !workbook.sheets[index].spills.isEmpty {
-            for (anchor, range) in workbook.sheets[index].spills where !kept(FormulaLocation(sheet: index, address: anchor)) {
-                for (address, cell) in workbook.sheets[index].cells.entries(in: range) where cell.isSpilled {
-                    workbook.sheets[index].cells[address] = cell.styleIndex == 0 ? nil : Cell(styleIndex: cell.styleIndex)
-                }
-                workbook.sheets[index].spills[anchor] = nil
+            for (anchor, range) in workbook.sheets[index].spills {
+                let location = FormulaLocation(sheet: index, address: anchor)
+                if kept(location), workbook.sheets[index].cells[anchor]?.formula?.arrayRange == range { continue }
+                clearSpill(at: location)
             }
         }
     }
 
+    func clearSpill(at location: FormulaLocation) {
+        guard let range = workbook.sheets[location.sheet].spills.removeValue(forKey: location.address) else { return }
+        for (address, cell) in workbook.sheets[location.sheet].cells.entries(in: range) where cell.isSpilled {
+            workbook.sheets[location.sheet].cells[address] = cell.styleIndex == 0 ? nil : Cell(styleIndex: cell.styleIndex)
+        }
+        usedRanges[location.sheet] = nil
+    }
+
     /// 求值时才发现算不了：把清掉的那块照原样放回去。
-    func restoreSpill(at location: FormulaLocation, from original: Workbook) {
-        guard let range = original.sheets[location.sheet].spills[location.address] else { return }
+    func restoreSpill(at location: FormulaLocation) {
+        guard let range = original.sheets[location.sheet].spills[location.address],
+              original.sheets[location.sheet].cells[location.address]?.formula?.arrayRange == range else { return }
         for (address, cell) in original.sheets[location.sheet].cells.entries(in: range) where cell.isSpilled {
             workbook.sheets[location.sheet].cells[address] = cell
         }
@@ -63,6 +72,7 @@ extension RecalcState {
                                 styleIndex: workbook.sheets[location.sheet].cells[address]?.styleIndex ?? 0)
                 cell.isSpilled = true
                 workbook.sheets[location.sheet].cells[address] = cell
+                spillsChanged = spillsChanged || original.sheets[location.sheet].cells[address]?.value != cell.value
             }
         }
         workbook.sheets[location.sheet].spills[location.address] = range
@@ -80,9 +90,12 @@ extension Sheet {
         return spills.first { $0.value.contains(address) }?.key
     }
 
-    /// 插删行列、挪格子之前：铺出来的先收起来，数组公式只剩起始格，之后重算会重新铺。老式数组公式的区域是写死的，不动。
+    /// 插删行列、挪格子之前：铺出来的先收起来，数组公式只剩起始格，之后重算会重新铺。老式数组公式的区域是写死的，不动；
+    /// 我们算不了的动态数组也不动：重算铺不回来，文件里存着的结果就丢了，只能当成写死的一整块跟着挪。
     mutating func collapseSpills() {
-        for (anchor, range) in spills where cells[anchor]?.formula?.isDynamicArray == true {
+        for (anchor, range) in spills {
+            guard let formula = cells[anchor]?.formula, formula.isDynamicArray else { continue }
+            if case .notRecalculated = formula.status { continue }
             for (address, cell) in cells.entries(in: range) where cell.isSpilled {
                 cells[address] = cell.styleIndex == 0 ? nil : Cell(styleIndex: cell.styleIndex)
             }

@@ -101,6 +101,7 @@ public enum SaveVerifier {
             let address = Set(expected.keys).union(actual.keys).sorted().first { expected[$0] != actual[$0] }
             throw fail("cell \(address?.a1 ?? "?")")
         }
+        if let address = memory.cells.firstReworded(comparedTo: saved.cells) { throw fail("the meaning of the formula in \(address.a1)") }
         let order: (ColumnFormat, ColumnFormat) -> Bool = { ($0.first, $0.last) < ($1.first, $1.last) }
         guard memory.columns.sorted(by: order) == saved.columns.sorted(by: order) else { throw fail("column widths") }
         let rows = memory.rowFormats.filter { $0.value.height != nil || $0.value.hidden || $0.value.styleIndex != nil }
@@ -144,6 +145,20 @@ public enum SaveVerifier {
 
     private static func strings(in name: DefinedName) -> [String?] {
         [name.name, name.formula] + name.extraAttributes.sorted { $0.key < $1.key }.flatMap { [$0.key, $0.value] }
+    }
+}
+
+private extension SparseGrid<Cell> {
+    /// 换了写法存的公式（@、#、新函数的前缀），读回来还得是同一个意思。两边原文都用 `storageForm` 换过再比，
+    /// 换错了也会「一样」，所以要按语法树再比一次。
+    func firstReworded(comparedTo saved: SparseGrid<Cell>) -> CellAddress? {
+        var found: CellAddress?
+        forEachUnordered { address, cell in
+            guard found == nil, let source = cell.formula?.source, let reread = saved[address]?.formula?.source,
+                  FormulaRewriter.storageForm(source) != source else { return }
+            if !FormulaRewriter.meanTheSame(source, reread) { found = address }
+        }
+        return found
     }
 }
 

@@ -71,7 +71,7 @@ enum ArrayFunctions {
             guard !arguments.isOmitted(2) else { throw noResult }
             return arguments[2]
         }
-        return .array(try table.byRows(vertical) { $0.picking(rows: kept) })
+        return .array(try table.byRows(vertical) { grid throws(CellError) in try grid.picking(rows: kept) })
     }
 
     // MARK: - 排序
@@ -89,7 +89,7 @@ enum ArrayFunctions {
                 guard (1...grid.columns).contains(index) else { throw CellError.value }
                 keys.append(((0..<grid.rows).map { grid[$0, index - 1] }, try isDescending(orders.count == 1 ? orders[0] : orders[position])))
             }
-            return grid.picking(rows: sorted(grid.rows, by: keys))
+            return try grid.picking(rows: sorted(grid.rows, by: keys))
         })
     }
 
@@ -105,7 +105,7 @@ enum ArrayFunctions {
             vertical = isColumn
             keys.append((key.values, try isDescending(try arguments.integer(index + 1, default: 1))))
         }
-        return .array(try table.byRows(vertical ?? true) { $0.picking(rows: sorted($0.rows, by: keys)) })
+        return .array(try table.byRows(vertical ?? true) { grid throws(CellError) in try grid.picking(rows: sorted(grid.rows, by: keys)) })
     }
 
     private static func isDescending(_ order: Int) throws(CellError) -> Bool {
@@ -162,7 +162,7 @@ enum ArrayFunctions {
             }
             let kept = first.filter { !once || counts[$0.key] == 1 }.map(\.row)
             guard !kept.isEmpty else { throw noResult }
-            return grid.picking(rows: kept)
+            return try grid.picking(rows: kept)
         })
     }
 
@@ -203,7 +203,7 @@ enum ArrayFunctions {
         for index in 1..<arguments.count { picked += try integers(arguments, index) }
         return .array(try table.byRows(rows) { grid throws(CellError) in
             guard picked.allSatisfy({ $0 != 0 && $0.magnitude <= UInt(grid.rows) }) else { throw CellError.value }
-            return grid.picking(rows: picked.map { $0 > 0 ? $0 - 1 : grid.rows + $0 })
+            return try grid.picking(rows: picked.map { $0 > 0 ? $0 - 1 : grid.rows + $0 })
         })
     }
 

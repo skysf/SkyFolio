@@ -112,6 +112,124 @@ func arrayFormulaChecks() {
         checkEqual(fill.text("D1:E3"), ["10|20", "30|40", "50|60"], "each copy fills from its own cell")
     }
 
+    group("array formulas: formulas that find their cells while calculating") {
+        var book = ArrayBook(["C1": "1"])
+        book.type("INDIRECT(\"B2\")", "A1")
+        book.type("SEQUENCE(2,1,1,C1)", "B1")
+        checkEqual(book.value("A1"), num("2"), "INDIRECT comes first in the sheet and still reads what the array filled")
+        book.type("10", "C1")
+        checkEqual(book.value("A1"), num("11"), "and follows it when only the filled cells change")
+        book.type("SUM(OFFSET(B1,0,0,3))", "A2")
+        book.type("3", "D1")
+        book.type("SEQUENCE(D1)", "B1")
+        checkEqual(book.value("A2"), num("6"), "OFFSET sees the new size")
+        book.type("1", "D1")
+        checkEqual([book.value("A1"), book.value("A2")], [num("0"), num("1")], "and nothing is left when it shrinks")
+    }
+
+    group("array formulas: replacing one that filled cells") {
+        var book = ArrayBook([:])
+        book.type("SUM(A2:A3)", "C1")
+        for next in ["NOSUCHFUNC()", "1+", "INDEX()", "INDEX(B1:B3)", "XLOOKUP(1)"] {
+            book.type("SEQUENCE(3)", "A1")
+            checkEqual(book.value("C1"), num("5"), "filled")
+            book.type(next, "A1")
+            checkEqual(book.text("A2:A3") + book.text("C1:C1"), ["", "", "0"], "=\(next) leaves nothing behind")
+            _ = try save(book.workbook, source: nil, baseline: nil)
+        }
+        book.type("CHOOSEROWS(SEQUENCE(1,16384),SEQUENCE(100000,1,1,0))", "A1")
+        checkEqual(book.value("A1"), .error(.num), "a result far bigger than its input is refused before it takes any memory")
+        book.type("CHOOSECOLS(SEQUENCE(16384),SEQUENCE(1,16000,1,0))", "A1")
+        checkEqual(book.value("A1"), .error(.num), "sideways too")
+    }
+
+    group("array formulas: what @ and # reach") {
+        var book = ArrayBook(["A1": "10", "A2": "20", "A3": "30", "D1": "3"])
+        book.type("@A1:INDEX(A1:A3,D1)", "B2")
+        checkEqual(book.value("B2"), num("20"), "@ takes the whole range")
+        book.type("SEQUENCE(2)", "F1")
+        book.type("SUM(A1:F1#)", "G1")
+        let forms = [("@A1:INDEX(A1:A3,D1)", "_xlfn.SINGLE(A1:INDEX(A1:A3,D1))"), ("SUM(A1:F1#)", "SUM(A1:_xlfn.ANCHORARRAY(F1))"),
+                     ("@F1#", "_xlfn.SINGLE(_xlfn.ANCHORARRAY(F1))"), ("SUM(F1#:A3)", "SUM(_xlfn.ANCHORARRAY(F1):A3)"),
+                     ("-@A1:A3+1", "-_xlfn.SINGLE(A1:A3)+1")]
+        for (shown, stored) in forms {
+            checkEqual(FormulaRewriter.storageForm(shown), stored, "\(shown) in a file")
+            checkEqual(FormulaRewriter.displayForm(stored), shown, "and back")
+            check(FormulaRewriter.meanTheSame(shown, stored), "\(shown) keeps its meaning")
+        }
+        check(!FormulaRewriter.meanTheSame("@A1:INDEX(A1:A3,D1)", "_xlfn.SINGLE(A1):INDEX(A1:A3,D1)"), "a reworded formula that means something else is noticed")
+        let saved = try save(book.workbook, source: nil, baseline: nil).1
+        var reopened = saved.workbook
+        Recalculator.recalculate(&reopened, options: RecalcOptions(today: checkToday))
+        checkEqual(reopened.sheets[0].cells[CellAddress(a1: "B2")!]?.value, num("20"), "the same after saving")
+    }
+
+    group("array formulas: files that break the rules") {
+        func fixed(_ cells: [String: Cell], _ spills: [String: String]) -> Workbook {
+            var sheet = Sheet(id: 1, name: "Sheet1")
+            for (name, cell) in cells { sheet.cells[CellAddress(a1: name)!] = cell }
+            for (name, range) in spills { sheet.spills[CellAddress(a1: name)!] = CellRange(a1: range)! }
+            return Workbook(sheets: [sheet])
+        }
+        func array(_ source: String, _ range: String, _ value: String) -> Cell {
+            var formula = CellFormula(source: source, arrayRange: CellRange(a1: range)!)
+            formula.cachedValue = num(value)
+            return Cell(value: num(value), formula: formula)
+        }
+        var overlapping = fixed(["A1": array("1", "A1:B1", "1"), "B1": Cell(value: num("7"), formula: CellFormula(source: "3+4"))], ["A1": "A1:B1"])
+        let report = Recalculator.recalculate(&overlapping, options: RecalcOptions(today: checkToday))
+        checkEqual(overlapping.sheets[0].cells[CellAddress(a1: "B1")!]?.formula?.source, "3+4", "a formula inside the array's cells survives")
+        checkEqual(report.notRecalculated.count, 1, "and the array is reported as not calculated")
+        var huge = fixed(["A1": array("1", "A1:XFD1048576", "1")], ["A1": "A1:XFD1048576"])
+        Recalculator.recalculate(&huge, options: RecalcOptions(today: checkToday))
+        checkEqual(huge.sheets[0].cells.count, 1, "a range as big as the sheet is not filled")
+        var crossing = fixed(["A2": array("5", "A2:C2", "5"), "B1": array("6", "B1:B3", "6")], ["A2": "A2:C2", "B1": "B1:B3"])
+        checkEqual(Recalculator.recalculate(&crossing, options: RecalcOptions(today: checkToday)).notRecalculated.count, 1, "two arrays cannot fill the same cell")
+
+        // 算不了的动态数组：文件里的结果是唯一的一份，插行时跟着挪，不能先收掉。
+        var cell = array("NOSUCHFUNC(1)", "A1:A3", "1")
+        cell.formula?.isDynamicArray = true
+        var spilled = Cell(value: num("2")); spilled.isSpilled = true
+        var unknown = fixed(["A1": cell, "A2": spilled, "A3": spilled], ["A1": "A1:A3"])
+        Recalculator.recalculate(&unknown, options: RecalcOptions(today: checkToday))
+        try unknown.insert(1, .rows, at: 5, sheet: 0)
+        try unknown.insert(1, .rows, at: 0, sheet: 0)
+        Recalculator.recalculate(&unknown, options: RecalcOptions(today: checkToday))
+        checkEqual(unknown.sheets[0].spills, [CellAddress(a1: "A2")!: CellRange(a1: "A2:A4")!], "it moves as one block")
+        checkEqual(unknown.sheets[0].cells[CellAddress(a1: "A4")!]?.value, num("2"), "with the results from the file")
+        do throws(StructureEditError) {
+            try unknown.insert(1, .rows, at: 2, sheet: 0)
+            check(false, "and cannot be cut in two")
+        } catch { checkEqual(error, .splitsArrayFormula(CellRange(a1: "A2:A4")!), "and cannot be cut in two") }
+    }
+
+    group("array formulas: older arrays are changed as a whole") {
+        let before = try XLSXReader.readDocument(Data(contentsOf: fixtureURL("IronCalc/arrays/legacy_and_dynamic.xlsx"))).workbook
+        var found = false
+        for (index, sheet) in before.sheets.enumerated() {
+            for (anchor, range) in sheet.spills where sheet.cells[anchor]?.formula?.isDynamicArray == false {
+                found = true
+                var part = before
+                part.enter(.value(.text("mine")), at: range.end, sheet: index)
+                checkEqual(part.lockedFormulaChange(since: before)?.reason, .arrayFormula(range), "typing inside \(range.a1)")
+                var whole = before
+                whole.clearContents(range, sheet: index)
+                checkEqual(whole.lockedFormulaChange(since: before), nil, "clearing all of it")
+            }
+        }
+        check(found, "the sample has an older array")
+    }
+
+    group("array formulas: error codes from the file") {
+        var sheet = Sheet(id: 1, name: "Sheet1")
+        sheet.cells[CellAddress(a1: "A1")!] = Cell(value: .error(.other("#GETTING_DATA")))
+        sheet.cells[CellAddress(a1: "B1")!] = Cell(value: .empty, formula: CellFormula(source: "A1"))
+        var workbook = Workbook(sheets: [sheet])
+        Recalculator.recalculate(&workbook, options: RecalcOptions(today: checkToday))
+        let xml = String(decoding: try zipContents(save(workbook, source: nil, baseline: nil).0.data)["xl/worksheets/sheet1.xml"] ?? Data(), as: UTF8.self)
+        checkEqual(xml.components(separatedBy: "#GETTING_DATA").count - 1, 2, "a code SkyFolio does not know is written as it was")
+    }
+
     group("array formulas: saving") {
         var book = ArrayBook(["A1": "b", "A2": "a", "A3": "c"])
         book.type("SORT(A1:A3)", "C1")

@@ -61,9 +61,10 @@ public struct Grid: Hashable, Sendable {
         Grid(rows: columns, columns: rows, values: (0..<columns).flatMap { column in (0..<rows).map { self[$0, column] } })
     }
 
-    /// 按给的先后挑几行。
-    func picking(rows picked: [Int]) -> Grid {
-        Grid(rows: picked.count, columns: columns, values: picked.flatMap { Array(row($0)) })
+    /// 按给的先后挑几行。同一行可以挑很多次，所以挑出来的能比原来大得多：先看大小再占内存。
+    func picking(rows picked: [Int]) throws(CellError) -> Grid {
+        guard picked.count <= Self.limit / columns else { throw CellError.num }
+        return Grid(rows: picked.count, columns: columns, values: picked.flatMap { Array(row($0)) })
     }
 
     /// 竖着的数据按行处理，横着的先转过来，算完再转回去：FILTER、SORT、UNIQUE 两个方向共用一份算法。
