@@ -77,14 +77,14 @@ public protocol EditableFile: Sendable {
     // MARK: 页面上特有的
 
     /// 页面发来的、只有这一种文件才有的事（PPT 里拖形状）。返回 nil 是不认识。
-    mutating func act(_ message: [String: Any]) throws -> String?
+    mutating func act(_ message: [String: Any]) throws -> EditOutcome?
 }
 
 extension EditableFile {
     public var notice: String? { nil }
     public func joinsNext(_ paragraph: Int) -> Bool { false }
     public mutating func setStyle(_ selection: RichSelection, named name: String) throws { throw EditError.unsupportedPlace }
-    public mutating func act(_ message: [String: Any]) throws -> String? { nil }
+    public mutating func act(_ message: [String: Any]) throws -> EditOutcome? { nil }
 
     public func isInTable(_ paragraph: Int) -> Bool { cells(around: paragraph) != nil }
 
@@ -108,6 +108,19 @@ extension EditableFile {
             }
             return result
         }
+    }
+}
+
+/// 一次改动叫什么（撤销菜单上的字），做完以后光标放哪、选中哪个形状。
+public struct EditOutcome {
+    public var title: String
+    public var selection: RichSelection?
+    public var object: Int?
+
+    public init(_ title: String, selection: RichSelection? = nil, object: Int? = nil) {
+        self.title = title
+        self.selection = selection
+        self.object = object
     }
 }
 

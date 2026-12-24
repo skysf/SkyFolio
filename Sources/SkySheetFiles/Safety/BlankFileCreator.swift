@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import SkyDocs
 import SkySheetCore
+import SkySlides
 import SkyWord
 
 /// 创建空白工作簿（`.xlsx`）、Word 文档（`.docx`）或 Markdown 文档（`.md`）。
@@ -95,6 +96,8 @@ public enum BlankFileCreator {
             return result.data
         case .word:
             return try BlankWordDocument.data(markdown: initialMarkdown)
+        case .slides:
+            return try BlankPresentation.data(markdown: initialMarkdown ?? "")
         case .markdown:
             let title = (fileName as NSString).deletingPathExtension
             let text = initialMarkdown ?? "# \(title)\n\n"

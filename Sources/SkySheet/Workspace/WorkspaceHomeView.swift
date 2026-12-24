@@ -282,9 +282,6 @@ struct WorkspaceHomeView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(FolioTheme.ink.color)
                     .lineLimit(1)
-                if entry.isPlannedFormat {
-                    tagBadge(String(localized: "System App"))
-                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -386,7 +383,7 @@ struct WorkspaceHomeView: View {
     @ViewBuilder
     private func entryContextMenu(_ entry: WorkspaceFileEntry) -> some View {
         Button(String(localized: "Open")) { controller.openEntry(entry) }
-        if !entry.isFolder, !entry.isPlannedFormat {
+        if !entry.isFolder {
             Button(String(localized: "Open in Split View")) { controller.openEntry(entry, inSplit: true) }
             Divider()
             Button(entry.pinned ? String(localized: "Unpin") : String(localized: "Pin")) {

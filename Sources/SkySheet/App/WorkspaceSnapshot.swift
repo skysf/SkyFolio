@@ -116,7 +116,7 @@ enum WorkspaceSnapshotError: Error, CustomStringConvertible {
         switch self {
         case .invalid(let option, let value): "invalid \(option): \(value)"
         case .notOpened(let name): "--active names a file that is not opened: \(name)"
-        case .unsupported(let name): "not a spreadsheet, Markdown, Word or PDF file: \(name)"
+        case .unsupported(let name): "not a spreadsheet, Markdown, Word, PowerPoint or PDF file: \(name)"
         case .quickLook(let name): "Quick Look produced no preview for \(name)"
         case .pageTimeout: "web previews did not finish loading"
         case .touchedRealWindow: "the real workspace window was created (it reads and writes window frames in UserDefaults)"
@@ -250,11 +250,11 @@ enum WorkspaceSnapshotRenderer {
             let document = try MarkdownDocument(contentsOf: url, ofType: type)
             guard let editor = document.makeSnapshotEditor() else { throw DocumentReadError.unreadableText }
             return WorkspaceTab(document: document, viewController: editor)
-        case .word:
-            let document = try WordDocument(contentsOf: url, ofType: type)
+        case .word, .slides:
+            let document: OfficeDocument = kind == .slides ? try SlideDocument(contentsOf: url, ofType: type) : try WordDocument(contentsOf: url, ofType: type)
             if request.showsWordEditor, let tab = document.makeTab() {
                 tab.mode = .edit
-                return WorkspaceTab(document: document, viewController: WordViewController(tab: tab))
+                return WorkspaceTab(document: document, viewController: OfficeViewController(tab: tab))
             }
             let controller = NSViewController()
             // 只给看得见的 Word 标签跑 Quick Look；后台标签不画。

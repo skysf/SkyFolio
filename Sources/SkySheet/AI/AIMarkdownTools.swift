@@ -24,7 +24,7 @@ enum AIMarkdownTools {
     static func advanceRound() {
         roundID = UUID()
         for case let document as MarkdownDocument in AIDocumentTools.open { document.clearAIMarks() }
-        for case let document as WordDocument in AIDocumentTools.open { document.aiMarks = []; document.tab?.banner = nil }
+        for case let document as OfficeDocument in AIDocumentTools.open { document.content?.clearMarks(); document.tab?.banner = nil }
     }
 
     static func fingerprint(_ source: String) -> String {
@@ -42,7 +42,7 @@ enum AIMarkdownTools {
         guard let document = resolved as? MarkdownDocument else {
             throw AIToolError(resolved.kind == .pdf
                 ? "PDFs are read-only for you: only the user can add text and images to a PDF, in SkyFolio. Choose an open Markdown document."
-                : "Choose an open Word or Markdown document.")
+                : "Choose an open Word, PowerPoint or Markdown document.")
         }
         guard document.source != nil, !document.isEditingLocked else {
             throw AIToolError("This Markdown document is not ready for edits.")

@@ -84,7 +84,10 @@ final class AIToolRouter {
         case .readDocument: return try await AIDocumentTools.read(arguments, call)
         case .findInDocument: return try await AIDocumentTools.find(arguments, call)
         case .editDocument:
-            if let word = try AIDocumentTools.resolve(arguments) as? WordDocument { return try AIWordTools.edit(word, arguments) }
+            if let office = try AIDocumentTools.resolve(arguments) as? OfficeDocument {
+                guard let content = office.content else { throw AIToolError("This document is still opening.") }
+                return try content.edit(arguments)
+            }
             return try AIMarkdownTools.edit(arguments)
         case .listWorkspace: return try await AIWorkspaceTools.list(arguments)
         case .createFile: return try await AIWorkspaceTools.createFile(arguments, client: client)
@@ -104,7 +107,7 @@ final class AIToolRouter {
         case .undo:
             if arguments.has("document") || (!arguments.has("workbook") && AIWorkbooks.open.isEmpty && !AIDocumentTools.open.isEmpty) {
                 guard !arguments.has("workbook") else { throw AIToolError("Undo a workbook or a document in one call.") }
-                if let word = try AIDocumentTools.resolve(arguments) as? WordDocument { return try AIWordTools.undo(word, arguments) }
+                if let content = (try AIDocumentTools.resolve(arguments) as? OfficeDocument)?.content { return try content.undo(arguments) }
                 return try AIMarkdownTools.undo(arguments)
             }
             return try AIWriteTools.undo(arguments)

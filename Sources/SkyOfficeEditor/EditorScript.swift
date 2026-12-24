@@ -2,6 +2,8 @@
 ///
 /// 分工：打字让系统直接写进网页（输入法、听写、自动更正要靠它），写完把这一段的文字发给 App；回车、跨段删除、粘贴、改格式
 /// 这些会动到结构的，拦下来发给 App，由它改文档、发回要换的几块。网页从不自己拆并段落，所以画面永远是文档的样子。
+///
+/// Word 整页是一块能写字的地方；PPT 每个文本框、表格的每一格各是一块，选形状、拖动这些在 SlideScript 里，经 `deck` 接进来。
 enum EditorScript {
     static let source = #"""
     (() => {
@@ -20,6 +22,14 @@ enum EditorScript {
       const dirty = new Set();     // 系统在里面写过字的那几段
       let pending = false;         // 没选字先按了格式，下一个字由 App 来写
       let marks = { read: new Set(), changed: new Set(), selected: null };
+
+      const isDeck = !root.hasAttribute("data-edit");
+      const hosts = () => isDeck ? root.querySelectorAll("[data-edit]") : [root];
+      const hostOf = node => ((node?.nodeType === 1 ? node : node?.parentElement) ?? null)?.closest("[data-edit]") ?? null;
+      function openHosts() {
+        const wanted = editable ? "true" : "false";
+        for (const host of hosts()) if (host.contentEditable !== wanted) host.contentEditable = wanted;
+      }
 
       const paragraphOf = node => (node && (node.nodeType === 1 ? node : node.parentElement) || null)?.closest("p[data-k]") ?? null;
       const key = p => Number(p.dataset.k);
@@ -103,9 +113,11 @@ enum EditorScript {
         const p = paragraphOf(node);
         if (p && root.contains(p)) return { p, o: offsetIn(p, node, at) };
         // 落在两段之间或者表格的壳上：取挨着的那一段。
+        const scope = hostOf(node);
+        if (!scope) return null;
         const point = document.createRange();
         point.setStart(node, at);
-        const all = [...root.querySelectorAll("p[data-k]")];
+        const all = [...scope.querySelectorAll("p[data-k]")];
         if (isEnd) {
           const last = all.findLast(item => { const own = document.createRange(); own.selectNode(item); return point.compareBoundaryPoints(Range.START_TO_END, own) >= 0 || point.compareBoundaryPoints(Range.START_TO_START, own) > 0; });
           return last ? { p: last, o: read(last).length } : null;
@@ -123,7 +135,7 @@ enum EditorScript {
         let end = range.collapsed ? start : locate(range.endContainer, range.endOffset, true);
         if (!start || !end) return null;
         if (!whole && end.o === 0 && end.p !== start.p) {
-          const all = [...root.querySelectorAll("p[data-k]")];
+          const all = [...hostOf(start.p).querySelectorAll("p[data-k]")];
           const previous = all[all.indexOf(end.p) - 1];
           if (previous) end = { p: previous, o: read(previous).length };
         }
@@ -132,6 +144,8 @@ enum EditorScript {
       function select(start, end) {
         const from = pointAt(...start), to = pointAt(...end);
         if (!from || !to) return;
+        const host = hostOf(from[0]);
+        if (isDeck && editable && host && document.activeElement !== host) host.focus({ preventScroll: true });
         window.getSelection().setBaseAndExtent(from[0], from[1], to[0], to[1]);
         reveal();
       }
@@ -187,8 +201,11 @@ enum EditorScript {
           const p = byKey(reply.tidy);
           if (p && read(p) === reply.tidyText.replace(FILLER, "\u2060") && paragraphOf(window.getSelection().focusNode) !== p) p.outerHTML = reply.tidyHTML;
         }
+        if (isDeck) openHosts();
         paint();
         if (reply.start) select(reply.start, reply.end);
+        if ("object" in reply) deck?.pick(reply.object);
+        deck?.applied();
       }
 
       // 系统写过字的段落，光标离开、又停了一会儿以后，换成标准的画法。
@@ -289,11 +306,12 @@ enum EditorScript {
           default: break;
         }
       });
-      root.addEventListener("input", () => { if (!composing) sync(); });
+      root.addEventListener("input", event => { deck?.typed(event.target); if (!composing) sync(); });
 
-      root.addEventListener("compositionstart", () => {
+      root.addEventListener("compositionstart", event => {
         composing = true;
         replaced = null;
+        deck?.typed(event.target, true);
         host.postMessage({ type: "composing", on: true });
         const range = current();
         if (!range) return;
@@ -322,9 +340,10 @@ enum EditorScript {
         }
       });
 
-      root.addEventListener("keydown", event => {
+      document.addEventListener("keydown", event => {
         if (event.isComposing || event.keyCode === 229 || !editable) return;
         const command = event.metaKey || (event.ctrlKey && !/Mac|iPhone|iPad/.test(navigator.platform));
+        if (deck?.key(event, command)) { event.preventDefault(); return; }
         if (event.key === "Tab" && !command && !event.altKey) {
           event.preventDefault();
           act("tab", { back: event.shiftKey });
@@ -347,8 +366,8 @@ enum EditorScript {
         if (!range || selection.isCollapsed) return null;
         const holder = document.createElement("div");
         holder.append(selection.getRangeAt(0).cloneContents());
-        for (const node of holder.querySelectorAll("*")) for (const name of ["data-k", "data-c", "data-r", "data-a", "data-m", "contenteditable", "role", "aria-level"]) node.removeAttribute(name);
-        const all = [...root.querySelectorAll("p[data-k]")];
+        for (const node of holder.querySelectorAll("*")) for (const name of ["data-k", "data-c", "data-r", "data-a", "data-m", "data-x", "data-edit", "data-hint", "contenteditable", "role", "aria-level"]) node.removeAttribute(name);
+        const all = [...(hostOf(selection.anchorNode) ?? root).querySelectorAll("p[data-k]")];
         const first = all.findIndex(p => key(p) === range.start[0]), last = all.findIndex(p => key(p) === range.end[0]);
         const lines = all.slice(first, last + 1).map((p, index, list) => {
           let text = read(p);
@@ -435,7 +454,7 @@ enum EditorScript {
         walk(page.body, {}, null, 0, false);
         return out.map(block => block.runs ? { ...block, runs: trim(block.runs) } : block).filter(block => block.kind === "table" || block.runs.length);
       }
-      root.addEventListener("paste", event => {
+      document.addEventListener("paste", event => {
         event.preventDefault();
         if (!editable) return;
         const data = event.clipboardData;
@@ -443,7 +462,10 @@ enum EditorScript {
         const picture = [...data.files].find(file => file.type.startsWith("image/"));
         if (picture && !text) {
           const reader = new FileReader();
-          reader.onload = () => act("image", { data: String(reader.result).split(",")[1] ?? "" });
+          reader.onload = () => {
+            const data = String(reader.result).split(",")[1] ?? "";
+            if (isDeck) deck.insertPicture(data); else act("image", { data });
+          };
           reader.readAsDataURL(picture);
           return;
         }
@@ -512,44 +534,51 @@ enum EditorScript {
           scheduled = false;
           if (composing || busy) return;   // 换完、拼完会再来问一次
           const range = current();
-          if (!range) return;
+          if (!range && !isDeck) return;
           if (dirty.size) tidy();
-          const text = JSON.stringify(range);
+          // PPT 里还要说选中了哪个形状、在哪一页：没有光标时工具栏也得知道往哪加东西。
+          const state = isDeck ? { ...range, ...deck.state(!!range) } : range;
+          const text = JSON.stringify(state);
           if (text === reported) return;
-          if (!before) { reported = text; pending = false; host.postMessage({ type: "select", ...range }); }
+          if (!before) { reported = text; pending = false; host.postMessage({ type: "select", ...state }); }
         }, 15);
       }
-      document.addEventListener("selectionchange", () => { if (!composing) keepTapped(); report(); });
+      document.addEventListener("selectionchange", () => { if (!composing) keepTapped(); deck?.moved(); report(); });
 
       function paint() {
         for (const name of ["read", "changed"]) {
-          for (const node of root.querySelectorAll(`.ai-${name}`)) if (!marks[name].has(Number(node.dataset.k))) node.classList.remove(`ai-${name}`);
-          for (const k of marks[name]) root.querySelector(`[data-k="${k}"]`)?.classList.add(`ai-${name}`);
+          for (const node of root.querySelectorAll(`.ai-${name}`)) if (!marks[name].has(numberOf(node))) node.classList.remove(`ai-${name}`);
+          for (const k of marks[name]) block(k)?.classList.add(`ai-${name}`);
         }
-        for (const node of root.querySelectorAll(".ai-selected")) if (Number(node.dataset.k) !== marks.selected) node.classList.remove("ai-selected");
-        if (marks.selected !== null) root.querySelector(`[data-k="${marks.selected}"]`)?.classList.add("ai-selected");
+        for (const node of root.querySelectorAll(".ai-selected")) if (numberOf(node) !== marks.selected) node.classList.remove("ai-selected");
+        if (marks.selected !== null) block(marks.selected)?.classList.add("ai-selected");
       }
+      const numberOf = node => Number(node.dataset.k ?? node.dataset.x);
+      const block = k => root.querySelector(`[data-k="${k}"], [data-x="${k}"]`);
+
+      const deck = isDeck ? window.skyfolioDeck({ root, send, later, report, paragraphOf, hostOf, read, key, select, current, isEditable: () => editable }) : null;
 
       window.skyfolio = {
         apply: reply => later(() => apply(reply)),
         load(html, canEdit) {
           root.innerHTML = html;
           editable = canEdit;
-          root.contentEditable = canEdit ? "true" : "false";
+          openHosts();
           before = null; dirty.clear(); pending = false; waiting.length = 0; busy = false;
           paint();
+          deck?.applied();
         },
-        setEditable(on) { editable = on; root.contentEditable = on ? "true" : "false"; },
+        setEditable(on) { editable = on; openHosts(); deck?.applied(); },
         mark(next) { marks = { read: new Set(next.read), changed: new Set(next.changed), selected: next.selected }; paint(); },
-        show(k, block) { root.querySelector(`[data-k="${k}"], [data-x="${k}"]`)?.scrollIntoView({ block }); },
-        focus() { root.focus(); if (!current() && root.querySelector("p[data-k]")) select([key(root.querySelector("p[data-k]")), 0], [key(root.querySelector("p[data-k]")), 0]); },
+        show(k, at) { block(k)?.scrollIntoView({ block: at }); },
+        focus() { if (isDeck) { report(); return; } root.focus(); if (!current() && root.querySelector("p[data-k]")) select([key(root.querySelector("p[data-k]")), 0], [key(root.querySelector("p[data-k]")), 0]); },
         command(name, extra) { act(name, extra ?? {}); },
         // 敲的字、排着队的回车都交到 App 手里、也有了回话，才算完。
         flush() { if (!composing) sync(); return !composing && !busy && !waiting.length && unanswered === 0; },
         position() {
           const range = current();
-          let visible = null;
-          for (const node of root.querySelectorAll("main > [data-k]")) if (node.getBoundingClientRect().bottom > 0) { visible = Number(node.dataset.k); break; }
+          let visible = isDeck ? deck.state(false).section : null;
+          if (!isDeck) for (const node of root.querySelectorAll("main > [data-k]")) if (node.getBoundingClientRect().bottom > 0) { visible = Number(node.dataset.k); break; }
           return { visible, range, text: window.getSelection().toString().slice(0, 200) };
         },
       };

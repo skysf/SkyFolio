@@ -5,6 +5,7 @@ import SkyFolioTheme
 import SkyDocs
 import SkyMarkdown
 import SkyDocumentPreview
+import SkySlides
 import SkyWord
 import SkySheetFiles
 import QuickLook
@@ -467,7 +468,7 @@ struct DocumentLibrary: View {
                     Button(entry.displayName) {
                         Task {
                             do {
-                                let restored = try await entry.package == nil ? MobileMarkdown.restoreRecovery(entry) : MobileWord.restoreRecovery(entry)
+                                let restored = try await Self.restore(entry)
                                 showRecoveries = false
                                 open(restored)
                             } catch { problem = error.localizedDescription }
@@ -559,12 +560,21 @@ struct DocumentLibrary: View {
             case .pdf(let pdf):
                 MobilePDFEditor(pdf: pdf, close: { self.document = nil; refresh() })
             case .word(let word):
-                MobileWordEditor(document: word, open: { url in open(url) }, close: { self.document = nil; refresh() })
+                MobileOfficeEditor(document: word, open: { url in open(url) }, close: { self.document = nil; refresh() })
                     .id(ObjectIdentifier(word))
+            case .slides(let slides):
+                MobileOfficeEditor(document: slides, open: { url in open(url) }, close: { self.document = nil; refresh() })
+                    .id(ObjectIdentifier(slides))
             }
         }
         .navigationTitle(document.access.url.lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// 恢复副本存成一份新文件：说明里写着是哪一种。
+    private static func restore(_ entry: RecoveryStore.Entry) async throws -> URL {
+        guard let package = entry.package else { return try await MobileMarkdown.restoreRecovery(entry) }
+        return DocumentKind.slides.extensions.contains(package) ? try await MobileOffice<SlideFile>.restoreRecovery(entry) : try await MobileOffice<WordFile>.restoreRecovery(entry)
     }
 
     /// 异步刷新目录快照：把文件系统递归扫描放到后台线程，界面搜索与筛选只过滤内存缓存。
@@ -680,10 +690,6 @@ struct DocumentLibrary: View {
                 subfolder = entry.name
             }
             refresh()
-            return
-        }
-        if entry.isPlannedFormat {
-            problem = String(localized: "Built-in Slides preview is planned for a future release.")
             return
         }
         let targetURL = entry.bookmark.flatMap(WorkspaceStore.resolveBookmark) ?? entry.url
@@ -888,6 +894,9 @@ struct DocumentLibrary: View {
         case .word(let word):
             if await word.finish() { return true }
             problem = String(localized: "Finish or resolve the current Word edits before opening another file.")
+        case .slides(let slides):
+            if await slides.finish() { return true }
+            problem = String(localized: "Finish or resolve the current presentation edits before opening another file.")
         case .pdf(let pdf):
             if await pdf.finish() { return true }
             problem = String(localized: "Your latest PDF markups aren’t saved. Retry the save or close the PDF before opening another file.")
@@ -900,7 +909,7 @@ struct DocumentLibrary: View {
                       parentScope: URL? = nil, reusingAccess: DocumentFileAccess? = nil,
                       replacingEditor: Bool = false) {
         guard let kind = DocumentKind(url: url) else {
-            problem = String(localized: "Choose an Excel, CSV, TSV, Markdown, Word Open XML or PDF file.")
+            problem = String(localized: "Choose an Excel, CSV, TSV, Word, PowerPoint, Markdown or PDF file.")
             return
         }
         guard replacingEditor || book?.finish() != false else { return }
@@ -1102,7 +1111,8 @@ private struct MobileDocument: Sendable {
     enum Content: Sendable {
         case markdown(MobileMarkdown)
         case pdf(MobilePDF)
-        case word(MobileWord)
+        case word(MobileOffice<WordFile>)
+        case slides(MobileOffice<SlideFile>)
     }
 
     let access: DocumentFileAccess
@@ -1119,6 +1129,7 @@ private struct MobileDocument: Sendable {
             // 已经开着的那份直接沿用，画面、撤销和滚动位置都不动。
             return MobileDocument(access: content.access, content: .pdf(content), projectID: projectID)
         }
-        return MobileDocument(access: access, content: .word(try await MobileWord.open(access)), projectID: projectID)
+        let content: Content = kind == .slides ? .slides(try await MobileOffice.open(access)) : .word(try await MobileOffice.open(access))
+        return MobileDocument(access: access, content: content, projectID: projectID)
     }
 }

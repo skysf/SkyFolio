@@ -205,6 +205,12 @@ extension SlideFile {
         placeInSection(number, after: index > 0 ? entries[index - 1]["id"] : nil, before: index + 1 < entries.count ? entries[index + 1]["id"] : nil)
     }
 
+    /// 新加的一页从哪里开始写。
+    public func firstParagraph(on slide: Int) -> Int? {
+        guard let part = slides.first(where: { $0.id == slide })?.part, let tree = SlideScene.tree(draft.root(part)) else { return nil }
+        return Self.shapes(in: tree).lazy.compactMap { Self.paragraphs(in: $0).first?.id }.first
+    }
+
     public mutating func setHidden(_ slide: Int, _ isHidden: Bool) throws {
         if let lock { throw EditError.locked(lock.message) }
         guard let part = slides.first(where: { $0.id == slide })?.part, let root = draft.root(part) else { throw EditError.missingParagraph }

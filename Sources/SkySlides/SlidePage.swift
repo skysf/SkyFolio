@@ -15,7 +15,7 @@ public struct SlidePage: EditablePage {
 
     public init(_ file: SlideFile) { self.file = file }
 
-    public func html() -> String { "<div class=\"deck\" data-c=\"\(Self.deck)\">" + slides(file.slides) + "</div>" }
+    public func html() -> String { "<div class=\"deck\" data-c=\"\(Self.deck)\" style=\"--w:\(PageText.points(file.size.width));--h:\(PageText.points(file.size.height))\">" + slides(file.slides) + "</div>" }
 
     private func slides(_ slides: [SlideFile.Slide]) -> String { slides.map(slide).joined() }
 
@@ -23,12 +23,14 @@ public struct SlidePage: EditablePage {
         guard let scene = SlideScene(file, part: slide.part), let tree = SlideScene.tree(scene.root) else { return "" }
         var html = "<section class=\"card\(slide.isHidden ? " hidden-slide" : "")\" data-x=\"\(slide.id)\">"
         html += "<div class=\"tag\"></div>"
-        html += "<div class=\"frame\"><div class=\"slide\" style=\"width:\(PageText.points(file.size.width));height:\(PageText.points(file.size.height));\(background(scene))\">"
+        html += "<div class=\"frame\"><div class=\"stage\"><div class=\"slide\" style=\"\(background(scene))\">"
         html += under(scene)
-        html += "<div class=\"shapes\" data-c=\"\(tree.id)\">" + SlideFile.shapes(in: tree).map { shape($0, scene: scene) }.joined() + "</div></div></div>"
+        html += "<div class=\"shapes\" data-c=\"\(tree.id)\">" + SlideFile.shapes(in: tree).map { shape($0, scene: scene) }.joined() + "</div></div></div></div>"
         if let part = file.notes(of: slide.part), let body = file.notesBody(part), let notes = SlideScene(file, part: part) {
             html += "<div class=\"notes\"><div class=\"label\">\(PageText.escaped(String(localized: "Notes")))</div>"
                 + "<div class=\"text\" data-edit data-c=\"\(body.id)\">" + paragraphs(of: body, shape: nil, scene: notes, scale: 1, plain: true) + "</div></div>"
+        } else if file.lock == nil {
+            html += "<button class=\"add\" data-act=\"notes\">\(PageText.escaped(String(localized: "Add notes")))</button>"
         }
         return html + "</section>"
     }
@@ -255,11 +257,10 @@ public struct SlidePage: EditablePage {
         default: break
         }
         if value("anchorCtr").map(SlideScene.isOn) == true { css += "align-items:center;" }
-        if value("wrap") == "none" { css += "white-space:nowrap;width:max-content;min-width:100%;" }
         if let direction = value("vert"), direction != "horz" { css += "writing-mode:\(direction == "vert270" ? "vertical-lr" : "vertical-rl");" }
         // 占位符空着的时候显示一句提示，网页看着字数开关。
         let hint = SlideFile.placeholder(of: element).map { " data-hint=\"\(PageText.escaped(Self.hint($0.type)))\"" } ?? ""
-        return "<div class=\"text\"\(isUnder ? "" : " data-edit data-c=\"\(body.id)\"" + hint) style=\"\(css)\">"
+        return "<div class=\"text\(value("wrap") == "none" ? " nowrap" : "")\"\(isUnder ? "" : " data-edit data-c=\"\(body.id)\"" + hint) style=\"\(css)\">"
             + paragraphs(of: body, shape: element, scene: scene, scale: scale(of: element, scene: scene)) + "</div>"
     }
 

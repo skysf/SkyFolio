@@ -26,7 +26,7 @@ public enum WorkspaceStorageKind: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// 首页和项目内的文件类型筛选；为后续 PPT 预留 `.slides` 位置。
+/// 首页和项目内的文件类型筛选。
 public enum WorkspaceFileCategory: String, CaseIterable, Codable, Sendable {
     case all
     case sheets
@@ -52,19 +52,19 @@ public enum WorkspaceFileCategory: String, CaseIterable, Codable, Sendable {
             case .xlsx, .csv: return .sheets
             case .markdown: return .markdown
             case .word: return .word
+            case .slides: return .slides
             case .pdf: return .pdf
             }
         }
-        let ext = url.pathExtension.lowercased()
-        if ["pptx", "potx", "ppsx"].contains(ext) { return .slides }
         return nil
     }
 }
 
-/// 可以新建的空白文件类型。Word 目前只读、Slides 尚未支持，新建只开放能直接使用的格式。
+/// 可以新建的空白文件类型。
 public enum CreatableFileKind: String, CaseIterable, Codable, Sendable {
     case xlsx
     case word = "docx"
+    case slides = "pptx"
     case markdown = "md"
 
     public var fileExtension: String { rawValue }
@@ -73,6 +73,7 @@ public enum CreatableFileKind: String, CaseIterable, Codable, Sendable {
         switch self {
         case .xlsx: String(localized: "Spreadsheet")
         case .word: String(localized: "Word Document")
+        case .slides: String(localized: "Presentation")
         case .markdown: String(localized: "Markdown Note")
         }
     }
@@ -81,6 +82,7 @@ public enum CreatableFileKind: String, CaseIterable, Codable, Sendable {
         switch self {
         case .xlsx: String(localized: "Untitled Sheet")
         case .word: String(localized: "Untitled Document")
+        case .slides: String(localized: "Untitled Presentation")
         case .markdown: String(localized: "Untitled Note")
         }
     }
@@ -180,8 +182,6 @@ public struct WorkspaceFileEntry: Identifiable, Equatable, Hashable, Sendable {
     public let fileSize: Int64?
     public let pinned: Bool
     public let bookmark: Data?
-
-    public var isPlannedFormat: Bool { category == .slides }
 
     public init(url: URL, name: String, fileExtension: String, category: WorkspaceFileCategory?,
                 documentKind: DocumentKind?, isFolder: Bool, projectID: UUID?, folderLabel: String,

@@ -2,9 +2,9 @@ import AppKit
 import SkyDocs
 import SkyDocumentPreview
 import SkyMarkdown
+import SkyOfficeEditor
 import SkySheetFiles
 import SkyText
-import SkyWord
 
 /// AppKit 管打开与窗口。文档内容、外部变更和 MCP 都从同一份已读快照取值。
 class ReadOnlyDocument: NSDocument {
@@ -14,7 +14,7 @@ class ReadOnlyDocument: NSDocument {
         let markdown: MarkdownDocumentContent?
         var source: OriginalText? = nil
         var pdf: ParsedPDF? = nil
-        var word: WordFile? = nil
+        var office: (any OfficeFile)? = nil
     }
 
     // NSDocument 默认同步读；打开以后，快照只在主线程上换。

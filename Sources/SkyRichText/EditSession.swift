@@ -73,6 +73,26 @@ public final class EditSession<File: EditableFile> {
         return commit(next, selected: selected, title: title, typing: nil)
     }
 
+    private func commit(_ next: File, _ outcome: EditOutcome) -> [String: Any] {
+        var update = commit(next, selected: outcome.selection, title: outcome.title, typing: nil)
+        if let object = outcome.object {
+            self.object = object
+            update["object"] = object
+        }
+        return update
+    }
+
+    /// 改整个形状、整页的（工具栏）：做完选中谁、光标放哪由它说。
+    public func act(_ edit: (inout File) throws -> EditOutcome?) {
+        do {
+            guard canEdit else { throw locked }
+            var next = file
+            guard let outcome = try edit(&next) else { return }
+            problem = nil
+            onUpdate?(commit(next, outcome))
+        } catch { problem = error.localizedDescription }
+    }
+
     /// 同上，再把更新送到网页。
     public func change(_ title: String, _ edit: (inout File) throws -> RichSelection?) {
         do {
@@ -173,9 +193,9 @@ public final class EditSession<File: EditableFile> {
             do {
                 guard canEdit else { throw locked }
                 var next = file
-                guard let title = try next.act(message) else { return [:] }
+                guard let outcome = try next.act(message) else { return [:] }
                 problem = nil
-                return commit(next, selected: nil, title: title, typing: nil)
+                return commit(next, outcome)
             } catch {
                 problem = error.localizedDescription
                 return self.message(PageUpdate.everything, selected: nil)
@@ -305,8 +325,14 @@ public final class EditSession<File: EditableFile> {
     /// 选中的字换格式；只有光标时记下来，给接着打的字用。
     @discardableResult
     public func apply(_ change: RichChange) throws -> [String: Any] {
-        guard let selection else { return [:] }
-        guard selection.isCollapsed else { return try perform(String(localized: "Format")) { try $0.format(selection, change); return selection } }
+        guard let selection, selection.isCollapsed else {
+            let targets = targets
+            guard !targets.isEmpty else { return [:] }
+            return try perform(String(localized: "Format")) { file in
+                for target in targets { try file.format(target, change) }
+                return selection
+            }
+        }
         let kept = pending + [change]
         refreshFormat(pending: kept)
         pending = kept
@@ -317,9 +343,17 @@ public final class EditSession<File: EditableFile> {
         do { onUpdate?(try apply(change)) } catch { problem = error.localizedDescription }
     }
 
+    /// 工具栏要改的范围：选中的字；选中的是一整个形状，就是它里面所有的字。
+    private var targets: [RichSelection] { selection.map { [$0] } ?? object.map(file.wholeParagraphs) ?? [] }
+
     public func edit(_ title: String, _ body: (inout File, RichSelection) throws -> RichSelection?) {
-        guard let selection else { return }
-        change(title) { try body(&$0, selection) }
+        let targets = targets, isObject = selection == nil
+        guard !targets.isEmpty else { return }
+        change(title) { file in
+            var result: RichSelection?
+            for target in targets { result = try body(&file, target) }
+            return isObject ? nil : result
+        }
     }
 
     /// 选中一个形状，页面上也跟着。
@@ -339,7 +373,7 @@ public final class EditSession<File: EditableFile> {
     private func refreshFormat() { refreshFormat(pending: pending) }
 
     private func refreshFormat(pending: [RichChange]) {
-        let new = selection.flatMap { file.format(at: $0, pending: pending) } ?? RichFormat()
+        let new = targets.first.flatMap { file.format(at: $0, pending: pending) } ?? RichFormat()
         if new != format { format = new }
     }
 

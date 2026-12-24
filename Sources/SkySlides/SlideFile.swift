@@ -275,20 +275,28 @@ extension SlideFile: EditableFile {
         return selection.end
     }
 
-    /// 页面上拖动、按键：`{action, object, x, y, width, height}`，长度是磅。
-    public mutating func act(_ message: [String: Any]) throws -> String? {
+    /// 页面上拖动、按键、点按钮：`{action, object, x, y, width, height}`，长度是磅。
+    public mutating func act(_ message: [String: Any]) throws -> EditOutcome? {
         func number(_ name: String) -> Double? { (message[name] as? NSNumber)?.doubleValue }
+        let object = message["object"] as? Int, section = message["section"] as? Int
         switch message["action"] as? String {
         case "place":
-            guard let object = message["object"] as? Int, var frame = frame(of: object), let x = number("x"), let y = number("y"), let width = number("width"), let height = number("height") else { return nil }
-            let isMove = abs(width - frame.width) < 0.01 && abs(height - frame.height) < 0.01
-            (frame.x, frame.y, frame.width, frame.height) = (x, y, width, height)
+            guard let object, var frame = frame(of: object), let x = number("x"), let y = number("y"), let width = number("width"), let height = number("height") else { return nil }
+            let isMove = abs(width - frame.width) < 0.02 && abs(height - frame.height) < 0.02
+            (frame.x, frame.y) = (x, y)
+            if !isMove { (frame.width, frame.height) = (width, height) }
             try setFrame(object, frame)
-            return isMove ? String(localized: "Move") : String(localized: "Resize")
+            return EditOutcome(isMove ? String(localized: "Move") : String(localized: "Resize"), object: object)
         case "remove":
-            guard let object = message["object"] as? Int else { return nil }
+            guard let object else { return nil }
             try deleteShape(object)
-            return String(localized: "Delete")
+            return EditOutcome(String(localized: "Delete"))
+        case "notes":
+            guard let section else { return nil }
+            return EditOutcome(String(localized: "Add Notes"), selection: RichSelection(at: RichPoint(paragraph: try openNotes(of: section), offset: 0)))
+        case "picture":
+            guard let section, let data = (message["data"] as? String).flatMap({ Data(base64Encoded: $0) }) else { throw EditError.unsupportedImage }
+            return EditOutcome(String(localized: "Insert Picture"), object: try addPicture(data, description: "", to: section))
         default: return nil
         }
     }

@@ -276,11 +276,6 @@ final class WorkspaceController {
             openSubfolder(nextSub)
             return
         }
-        if entry.isPlannedFormat {
-            NSWorkspace.shared.open(entry.url)
-            statusNotice = String(localized: "Opened \(entry.name) in the default system app. Built-in Slides preview is planned.")
-            return
-        }
         openFile(url: entry.url, inSplit: inSplit)
     }
 

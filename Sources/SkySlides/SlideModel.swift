@@ -90,10 +90,12 @@ extension SlideFile {
 
     // MARK: - 页面上的位置（给 AI 摆东西用）
 
-    /// 一个形状在哪、多大（磅，左上角是原点）。
-    public func placement(of block: Int) -> (shape: Int, frame: SlideFrame)? {
-        guard let shape = topShape(of: block) ?? (place(of: block).flatMap { Self.isShape($0.element) ? block : nil }), let frame = frame(of: shape) else { return nil }
-        return (shape, frame)
+    /// 这一页上每个形状在哪、多大（磅，左上角是原点），从下往上。
+    public func placements(on slide: Int) -> [(shape: Int, name: String, frame: SlideFrame)] {
+        guard let part = slides.first(where: { $0.id == slide })?.part, let scene = SlideScene(self, part: part), let tree = SlideScene.tree(scene.root) else { return [] }
+        return Self.shapes(in: tree).compactMap { shape in
+            scene.frame(of: shape).map { (shape.id, Self.properties(of: shape)?["name"] ?? "", $0) }
+        }
     }
 }
 

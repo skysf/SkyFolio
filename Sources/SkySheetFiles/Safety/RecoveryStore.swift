@@ -1,4 +1,5 @@
 import Foundation
+import SkyDocs
 import SkyText
 
 /// 第五道保险（设计第十节）：没保存的改动隔一会儿存一份恢复副本（xlsx，不碰原文件）。文档正常关掉（存了，或者
@@ -82,7 +83,7 @@ public struct RecoveryStore: Sendable {
 
     public func dataURL(_ entry: Entry) -> URL {
         // 扩展名来自我们自己写的说明，还是只认这几种：文件夹里的东西可能被别人动过。
-        if let package = entry.package, ["docx", "docm", "dotx"].contains(package) { return root.appendingPathComponent(entry.id.uuidString + "." + package) }
+        if let package = entry.package, (DocumentKind.word.extensions + DocumentKind.slides.extensions).contains(package) { return root.appendingPathComponent(entry.id.uuidString + "." + package) }
         guard entry.textFormat != nil else { return dataURL(entry.id) }
         let revision = entry.textRevision.map { "-" + $0.uuidString } ?? ""
         return root.appendingPathComponent(entry.id.uuidString + revision + ".md")

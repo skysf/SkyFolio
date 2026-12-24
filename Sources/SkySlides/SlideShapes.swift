@@ -15,6 +15,9 @@ extension SlideFile {
     /// 页面上点中的：在组里的，动的是整个组。
     public func topShape(of element: Int) -> Int? { place(of: element)?.path.first { Self.isShape($0) }?.id }
 
+    /// 这个编号本身就是一个形状（组里的也算）。
+    public func shape(_ element: Int) -> Int? { place(of: element).flatMap { Self.isShape($0.element) ? element : nil } }
+
     public func frame(of shape: Int) -> SlideFrame? {
         guard let place = place(of: shape), let scene = SlideScene(self, part: place.part) else { return nil }
         return scene.frame(of: place.element)
