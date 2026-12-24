@@ -288,17 +288,14 @@ public struct WordPage {
             chain.lazy.compactMap { $0.element.elements.first { $0.local == "tblStylePr" && $0["type"] == type } }.first
         }
 
-        let rows = element.elements.flatMap { row -> [MarkupElement] in
-            if row.namespace == .word, row.local == "tr" { return [row] }
-            return ["sdt", "customXml", "ins"].contains(row.local) ? Self.rows(in: row) : []
-        }.filter { $0.child("trPr")?.child("del") == nil }
+        let rows = WordFile.shownRows(of: element)
         let grid = element.child("tblGrid")?.elements.compactMap { $0["w"].flatMap(Double.init) }.map { $0 / 20 } ?? []
         // 先铺一遍网格：哪一格从第几列开始、往下合并几行。
         var placed: [[(cell: MarkupElement, start: Int, span: Int)]] = []
         for row in rows {
-            var column = row.child("trPr")?.child("gridBefore")?["val"].flatMap(Int.init) ?? 0
+            var column = row.child("trPr")?.child("gridBefore")?.integer("val", 0...256) ?? 0
             placed.append(Self.cells(in: row).map { cell in
-                let span = min(256, max(1, cell.child("tcPr")?.child("gridSpan")?["val"].flatMap(Int.init) ?? 1))
+                let span = cell.child("tcPr")?.child("gridSpan")?.integer("val", 1...256) ?? 1
                 defer { column += span }
                 return (cell, column, span)
             })
@@ -362,23 +359,20 @@ public struct WordPage {
         return "<div class=\"table\" data-k=\"\(element.id)\"><table style=\"\(style)\">\(columns)<tbody>\(body)</tbody></table></div>"
     }
 
-    private static func rows(in element: MarkupElement) -> [MarkupElement] {
-        element.elements.flatMap { $0.namespace == .word && $0.local == "tr" ? [$0] : ["sdtContent", "sdt", "customXml", "ins"].contains($0.local) ? rows(in: $0) : [] }
-    }
-
     static func cells(in row: MarkupElement) -> [MarkupElement] {
-        row.elements.flatMap { $0.namespace == .word && $0.local == "tc" ? [$0] : ["sdtContent", "sdt", "customXml", "ins"].contains($0.local) ? cells(in: $0) : [] }
+        row.elements.flatMap { $0.namespace == .word && $0.local == "tc" ? [$0] : ["sdtContent", "sdt", "customXml", "ins", "moveTo"].contains($0.local) ? cells(in: $0) : [] }
     }
 
     /// 一张表里能写字的格子，从左到右、从上到下。竖着合并的只算最上面那一格。
     static func tableCells(of table: MarkupElement) -> [MarkupElement] {
-        rows(in: table).flatMap(cells).filter { $0.child("tcPr")?.child("vMerge").map { $0["val"] == "restart" } ?? true }
+        WordFile.shownRows(of: table).flatMap(cells).filter { $0.child("tcPr")?.child("vMerge").map { $0["val"] == "restart" } ?? true }
     }
 
     // MARK: - CSS
 
     private static func points(_ value: Double) -> String {
-        let rounded = (value * 100).rounded() / 100
+        // 坏文件里什么数都有：转成整数之前先夹住，不然直接崩。
+        let rounded = value.isFinite ? (min(100_000, max(-100_000, value)) * 100).rounded() / 100 : 0
         return rounded == rounded.rounded() ? "\(Int(rounded))pt" : "\(rounded)pt"
     }
 

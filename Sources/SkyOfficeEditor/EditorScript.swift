@@ -6,7 +6,9 @@ enum EditorScript {
     static let source = #"""
     (() => {
       const root = document.getElementById("page");
-      const host = window.webkit.messageHandlers.skyfolioEditor;
+      const bridge = window.webkit.messageHandlers.skyfolioEditor;
+      let unanswered = 0;          // 发给 App、还没回话的
+      const host = { postMessage(message) { unanswered += 1; return bridge.postMessage(message).finally(() => { unanswered -= 1; }); } };
       const FILLER = /\uFEFF/g;
       let editable = false;
       let busy = false;            // 结构上的改动还没换完：这时再来的输入排队
@@ -168,7 +170,8 @@ enum EditorScript {
         if (typeof reply.html === "string") { root.innerHTML = reply.html; dirty.clear(); before = null; }
         for (const patch of reply.patches ?? []) {
           const box = root.querySelector(`[data-c="${patch.container}"]`);
-          if (!box) continue;
+          // 页面上没有这一层：画面和文档对不上了，整页重来。
+          if (!box) { host.postMessage({ type: "refresh" }).then(apply, () => {}); return; }
           for (const k of patch.remove) child(box, k)?.remove();
           const holder = document.createElement("template");
           holder.innerHTML = patch.html;
@@ -541,7 +544,8 @@ enum EditorScript {
         show(k, block) { root.querySelector(`[data-k="${k}"], [data-x="${k}"]`)?.scrollIntoView({ block }); },
         focus() { root.focus(); if (!current() && root.querySelector("p[data-k]")) select([key(root.querySelector("p[data-k]")), 0], [key(root.querySelector("p[data-k]")), 0]); },
         command(name, extra) { act(name, extra ?? {}); },
-        flush() { if (!composing) { sync(); } return !composing && !busy; },
+        // 敲的字、排着队的回车都交到 App 手里、也有了回话，才算完。
+        flush() { if (!composing) sync(); return !composing && !busy && !waiting.length && unanswered === 0; },
         position() {
           const range = current();
           let visible = null;

@@ -72,6 +72,7 @@ extension WordFile {
             try deleteBlocks([id])
             return new
         }
+        guard !content.removesKept(0..<content.length), !Self.joinsNext(place.element) else { throw WordEditError.unsupportedPlace }
         let look = Self.commonLook(content)
         var next = content
         next.delete(0..<content.length)
@@ -91,6 +92,10 @@ extension WordFile {
         }
         return [id] + (blocks.count > 1 ? try insertBlocks(Array(blocks.dropFirst()), after: id) : [])
     }
+
+    /// 段落标记被修订删掉了、还没定：接受修订以后它和下一段是同一段，读给 AI 的也是合在一起的一块，单独换掉这一段会剩下半截。
+    public static func joinsNext(_ paragraph: MarkupElement) -> Bool { paragraph.child("pPr")?.child("rPr")?.child("del") != nil }
+    public func joinsNext(_ paragraph: Int) -> Bool { place(of: paragraph).map { Self.joinsNext($0.element) } ?? false }
 
     /// 粘贴：接在光标处。只有一段普通文字的并进这一段，多段的把这一段拆开、夹在中间。
     public mutating func insert(_ blocks: [WordNewBlock], in selection: WordSelection) throws -> WordPoint {
@@ -209,10 +214,7 @@ extension WordFile {
         for name in ["sectPr", "pageBreakBefore", "framePr", "keepNext", "pPrChange"] + (keepsLook ? [] : ["numPr", "outlineLvl"]) {
             properties = properties?.replacingProperty(name, with: nil, order: WordOrder.paragraph)
         }
-        if let mark = properties?.child("rPr") {
-            let kept = mark.children.filter { $0.element.map { ["ins", "del", "moveFrom", "moveTo", "rPrChange"].contains($0.local) } != true }
-            properties = properties?.replacingProperty("rPr", with: kept.isEmpty ? nil : mark.with(children: kept), order: WordOrder.paragraph)
-        }
+        properties = properties?.withPlainMark()
         var look = Self.commonLook(paragraph)
         for name in ["highlight", "u", "strike", "vertAlign", "rStyle", "shd"] + (keepsLook ? [] : ["b", "bCs", "i", "iCs"]) {
             look = look?.replacingProperty(name, with: nil, order: WordOrder.run)
@@ -227,7 +229,7 @@ extension WordFile {
             let look = item.run?.child("rPr")
             counts[look?.xml ?? "", default: (0, look)].length += item.length
         }
-        return counts.values.max { $0.length < $1.length }?.look ?? paragraph.properties?.child("rPr")
+        return (counts.values.max { $0.length < $1.length }?.look ?? paragraph.properties?.child("rPr"))?.withoutRevisions()
     }
 
     /// 一小段字做成 run；有链接的外面再套一层。
@@ -318,7 +320,8 @@ extension WordFile {
     /// 正文一行有多宽（二十分之一磅）。
     var textWidth: Int {
         let section = body?.child("sectPr") ?? body.map(Self.paragraphs)?.compactMap { $0.child("pPr")?.child("sectPr") }.last
-        func value(_ element: String, _ name: String, _ fallback: Int) -> Int { section?.child(element)?[name].flatMap(Int.init) ?? fallback }
+        // Word 的纸最宽 22 英寸（31,680）。
+        func value(_ element: String, _ name: String, _ fallback: Int) -> Int { section?.child(element)?.integer(name, 0...31_680) ?? fallback }
         return max(2_000, value("pgSz", "w", 11_906) - value("pgMar", "left", 1_440) - value("pgMar", "right", 1_440))
     }
 

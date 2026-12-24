@@ -41,7 +41,8 @@ public final class DocumentSaver<Content: AutosaveContent> {
         let since = typed?.since ?? now
         typed = (title, content, since)
         // 停下来一秒半就存；一直不停地打，最多攒十秒。
-        let wait = max(.zero, min(.milliseconds(1_500), .seconds(10) - (now - since)))
+        let left: Duration = Duration.seconds(10) - (now - since)
+        let wait: Duration = max(Duration.zero, min(Duration.milliseconds(1_500), left))
         timer = Task { [weak self] in
             try? await Task.sleep(for: wait)
             if !Task.isCancelled { self?.sendTyped() }

@@ -354,7 +354,47 @@ func wordEditorChecks() async {
         try await stage.type("x")
         checkEqual(stage.texts, before, "typing does nothing")
         checkEqual(try Data(contentsOf: stage.url), try protectedSample(sample), "the file is not touched")
+        // 在 Word 里解除了限制：接着就能改，改了也真的存。
+        try sample.write(to: stage.url)
+        try await stage.document.reload(from: stage.url)
+        try await stage.settle()
+        checkEqual(await stage.script("return document.getElementById('page').contentEditable", as: String.self), "true", "unlocked elsewhere")
+        try await stage.select(1, 0)
+        try await stage.type("Now ")
+        check(stage.document.isDocumentEdited, "an edit waits to be saved")
+        stage.document.saving?.flush()
+        checkEqual(try DocxReader.read(Data(contentsOf: stage.url)).blocks[1].text, "Now Hello bold world", "and is saved")
+        try protectedSample(sample).write(to: stage.url)
+        try await stage.document.reload(from: stage.url)
+        try await stage.settle()
+        check(!stage.session.canEdit && !stage.document.isDocumentEdited, "locked again")
+        checkEqual(await stage.script("return document.getElementById('page').contentEditable", as: String.self), "false")
     } catch { fail("unexpected \(error)") }
+
+    await stage("closing right after typing", sample) { stage in
+        // 敲得飞快，网页还没来得及交过来就关：一个字也不能少。
+        let input = stage.view as Any as! NSTextInputClient
+        let here = NSRange(location: NSNotFound, length: 0)
+        try await stage.select(1, 5)
+        for text in ["A", "B"] { input.insertText(text, replacementRange: here) }
+        input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        for text in ["C", "D"] { input.insertText(text, replacementRange: here) }
+        input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        input.insertText("E", replacementRange: here)
+        checkEqual(stage.document.commitInput(), true)
+        checkEqual(stage.texts(1...3), ["HelloAB", "CD", "E bold world"])
+        stage.document.saving?.flush()
+        check(!stage.document.isDocumentEdited, "all of it is saved")
+        checkEqual(try DocxReader.read(Data(contentsOf: stage.url)).blocks[1...3].map(\.text), ["HelloAB", "CD", "E bold world"])
+        // 恢复旧版本再撤销，画面跟着回来。
+        try stage.document.restore(sample, title: "Restore")
+        try await stage.settle()
+        checkEqual(stage.text(1), "Hello bold world")
+        stage.session.undo()
+        try await stage.settle()
+        checkEqual(stage.texts(1...3), ["HelloAB", "CD", "E bold world"])
+        checkEqual(await stage.shownTexts(), stage.texts, "the page follows")
+    }
 
     await stage("random typing in the real page", sample) { stage in
         var state: UInt64 = 20261224
@@ -401,12 +441,20 @@ func wordEditorChecks() async {
 /// 在 Word 里设了「限制编辑」的样子。
 @MainActor
 func protectedSample(_ data: Data) throws -> Data {
+    try rewriting(data, "word/settings.xml", "<w:zoom ", with: "<w:documentProtection w:edit=\"readOnly\" w:enforcement=\"1\"/><w:zoom ")
+}
+
+/// 把包里一个部件的某几个字换掉。
+@MainActor
+func rewriting(_ data: Data, _ part: String, _ old: String, with new: String) throws -> Data {
     let zip = try ZipArchive(data: data)
     var writer = ZipWriter()
     for entry in zip.entries {
         var bytes = try zip.contents(of: entry)
-        if entry.name == "word/settings.xml" {
-            bytes = Data(String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "<w:zoom ", with: "<w:documentProtection w:edit=\"readOnly\" w:enforcement=\"1\"/><w:zoom ").utf8)
+        if entry.name == part {
+            let text = String(decoding: bytes, as: UTF8.self)
+            check(text.contains(old), "\(part) has \(old)")
+            bytes = Data(text.replacingOccurrences(of: old, with: new).utf8)
         }
         try writer.addFile(entry.name, contents: bytes)
     }

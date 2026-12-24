@@ -111,6 +111,57 @@ func wordAIChecks() async {
         checkEqual(pointed["navigation_available"]?.boolValue, true)
         checkEqual(session.shownBlock(named: "t1"), session.names.element(named: "t1"))
 
+        // 一次改好几处：都按读到的样子算，前面的改动不会让后面的改错地方。
+        let batchURL = root.appendingPathComponent("Batch.docx")
+        try BlankWordDocument.data(markdown: "A B and C\n\nmiddle\n\n| r0 | x0 |\n|---|---|\n| r1 | x1 |\n| r2 | x2 |\n| r3 | x3 |\n\nend").write(to: batchURL)
+        _ = await call(.openFile, ["path": .string(batchURL.path)])
+        guard let batch = AIDocumentTools.current as? WordDocument, let batchSession = batch.session else { return fail("Batch did not open") }
+        defer { batch.close() }
+        func batchTexts() -> [String] { batchSession.file.bodyParagraphs.map { batchSession.file.text(of: $0) ?? "" } }
+        func editBatch(_ edits: [JSONValue], error: Bool = false, line: UInt = #line) async -> JSONValue {
+            _ = await call(.readDocument, ["document": "Batch.docx"], line: line)
+            return await call(.editDocument, ["document": "Batch.docx", "edits": .array(edits)], error: error, line: line)
+        }
+        _ = await editBatch([
+            ["op": "replace_text", "block": "b1", "expect": "A B and C", "find": "A", "text": "B"],
+            ["op": "replace_text", "block": "b1", "expect": "A B and C", "find": "B", "text": "Clong"],
+            ["op": "format", "block": "b1", "expect": "A B and C", "find": "C", "bold": true],
+            ["op": "delete_row", "block": "t1", "row": 0, "expect": "r0 | x0"],
+            ["op": "set_cell", "block": "t1", "row": 1, "column": 1, "expect": "x1", "text": "X"],
+            ["op": "delete_row", "block": "t1", "row": 2, "expect": "r2 | x2"],
+            ["op": "insert_row", "block": "t1", "row": 1, "cells": ["n1"]],
+            ["op": "insert_row", "block": "t1", "row": 1, "cells": ["n2"]],
+            ["op": "insert_after", "block": "b2", "expect": "middle", "text": "first"],
+            ["op": "insert_after", "block": "b2", "expect": "middle", "text": "second"],
+            ["op": "replace", "block": "b2", "expect": "middle", "text": "MIDDLE\n\nmore"],
+        ])
+        checkEqual(batchTexts(), ["B Clong and C", "MIDDLE", "more", "first", "second", "r1", "X", "n1", "", "n2", "", "r3", "x3", "end"])
+        checkEqual(try batchSession.model().blocks.first?.markdown, "B Clong and **C**", "each edit finds the text it was meant for")
+        let settled = batchTexts()
+        for (edits, reason) in [
+            ([["op": "delete_row", "block": "t1", "row": 0, "expect": "r1 | X"], ["op": "set_cell", "block": "t1", "row": 0, "column": 0, "expect": "r1", "text": "no"]], "a cell in a deleted row"),
+            ([["op": "replace_text", "block": "b1", "expect": await fingerprintOf("b1"), "find": "B Clong", "text": "x"], ["op": "replace_text", "block": "b1", "expect": await fingerprintOf("b1"), "find": "long and", "text": "y"]], "overlapping text"),
+            ([["op": "set_cell", "block": "t1", "row": 0, "column": 0, "expect": "r1", "text": "a"], ["op": "set_cell", "block": "t1", "row": 0, "column": 0, "expect": "r1", "text": "b"]], "the same cell twice"),
+            ([["op": "delete", "block": "t1", "expect": await fingerprintOf("t1")], ["op": "insert_row", "block": "t1", "row": 0, "cells": ["x"]]], "a row in a deleted table"),
+        ] as [([JSONValue], String)] {
+            let answer = await editBatch(edits, error: true)
+            check(answer.stringValue?.contains("touch the same place") == true, "\(reason): \(answer)")
+            checkEqual(batchTexts(), settled, "\(reason): nothing was edited")
+        }
+        func fingerprintOf(_ block: String) async -> JSONValue {
+            let answer = await call(.readDocument, block.hasPrefix("t") ? ["document": "Batch.docx", "table": .string(block)] : ["document": "Batch.docx", "from": .string(block), "to": .string(block)])
+            return answer["fingerprint"] ?? answer["blocks"]?.arrayValue?.first?["fingerprint"] ?? .null
+        }
+
+        // 修订删掉了两段中间的段落标记：读到的一块是两段，不许只换半截。
+        let joinedURL = root.appendingPathComponent("Joined.docx")
+        try rewriting(BlankWordDocument.data(markdown: "one\n\ntwo"), "word/document.xml", "<w:p><w:r><w:t>one", with: "<w:p><w:pPr><w:rPr><w:del w:id=\"1\" w:author=\"A\"/></w:rPr></w:pPr><w:r><w:t>one").write(to: joinedURL)
+        _ = await call(.openFile, ["path": .string(joinedURL.path)])
+        _ = await call(.readDocument, ["document": "Joined.docx"])
+        let half = await call(.editDocument, ["document": "Joined.docx", "edits": [["op": "replace", "block": "b1", "expect": "onetwo", "text": "x"]]], error: true)
+        check(half.stringValue?.contains("tracked deletion") == true, "\(half)")
+        for case let other as WordDocument in AIDocumentTools.open where other.fileURL == joinedURL { other.close() }
+
         // 新建一份带内容的。
         let project = root.appendingPathComponent("Project", isDirectory: true)
         try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)

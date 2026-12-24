@@ -44,6 +44,22 @@ extension MarkupElement {
     /// 开关：`<w:b/>` 是开，`<w:b w:val="0"/>` 是关，没写是 nil。
     func toggle(_ name: String) -> Bool? { child(name).map { WordElement.onOff($0["val"] ?? "1") } }
 
+    /// 文件里写的整数，夹在说得过去的范围里：坏文件里有接近整数上限的，一加就崩。
+    func integer(_ name: String, _ range: ClosedRange<Int> = -1_000_000...1_000_000) -> Int? {
+        self[name].flatMap(Int.init).map { min(range.upperBound, max(range.lowerBound, $0)) }
+    }
+
+    /// 段落标记的格式里去掉「这个标记是谁插入、谁删的」：那只说原来的那个标记。
+    func withPlainMark() -> MarkupElement {
+        guard let mark = child("rPr") else { return self }
+        let kept = mark.withoutRevisions()
+        return replacingProperty("rPr", with: kept.children.isEmpty ? nil : kept, order: WordOrder.paragraph)
+    }
+
+    func withoutRevisions() -> MarkupElement {
+        with(children: children.filter { $0.element.map { ["ins", "del", "moveFrom", "moveTo", "rPrChange"].contains($0.local) } != true })
+    }
+
     /// 换掉、加上或者去掉一个属性子元素（`new` 是 nil 就去掉）。Word 要求它们按固定的先后排：放错了位置，
     /// 有的它不认，有的整份文件都打不开。`order` 里没有的（新版 Word 的扩展）留在后面。
     func replacingProperty(_ name: String, with new: MarkupElement?, order: [String]) -> MarkupElement {

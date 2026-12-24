@@ -102,13 +102,11 @@ final class WordDocument: OfficeDocument {
         session?.replace(with: try WordFile(bytes), title: title, keepsUndo: true)
     }
 
-    /// 输入法里还没定的字先定下来，等网页把它交过来。最多等半秒：关窗、退出时不能一直卡着。
-    override func commitInput() {
-        guard let editor, editor.session.isComposing else { return }
-        (editor.page.view as Any as? NSTextInputClient)?.unmarkText()
-        let deadline = Date(timeIntervalSinceNow: 0.5)
-        while editor.session.isComposing, Date() < deadline { RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
-        RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.03))
+    /// 输入法里还没定的字先定下来，再等网页把敲过的都交过来。
+    override func takeInput() -> Bool {
+        guard let editor else { return true }
+        if editor.session.isComposing { (editor.page.view as Any as? NSTextInputClient)?.unmarkText() }
+        return editor.page.settle()
     }
 
     override func didReload(_ snapshot: Snapshot, from url: URL) {
@@ -116,8 +114,13 @@ final class WordDocument: OfficeDocument {
         aiRound = nil
         aiMarks = []
         tab?.banner = nil
-        saver?.rebase(file, bytes: snapshot.bytes)
         session?.replace(with: file, title: "", keepsUndo: false)
+        if file.lock == nil, let saver { saver.rebase(file, bytes: snapshot.bytes) } else {
+            // 别的程序里加上、解除了编辑限制：能不能改、存不存都跟着变。
+            saver = nil
+            startSaving(at: url)
+            saveStateChanged()
+        }
         tab?.previewIsStale = true
         RecoveryCoordinator.shared.forget(self)
         WorkspaceWindowController.shared.refreshTab(for: self)

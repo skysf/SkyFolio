@@ -181,7 +181,7 @@ final class WordStyleSheet: @unchecked Sendable {
             case "color": look.color = value == "auto" ? nil : value
             case "highlight": look.highlight = value == "none" ? nil : value
             case "shd": look.shade = element["fill"].flatMap { $0 == "auto" ? nil : $0 }
-            case "sz": if let half = value.flatMap(Double.init), half > 0 { look.size = half / 2 }
+            case "sz": if let half = value.flatMap(Double.init), half > 0 { look.size = min(1_638, half / 2) }   // Word 的字最大 1638 磅
             case "vertAlign": look.vertical = value == "baseline" ? nil : value
             case "spacing": look.letterSpacing = (value.flatMap(Double.init) ?? 0) / 20
             case "rFonts":
@@ -261,10 +261,10 @@ final class WordStyleSheet: @unchecked Sendable {
 
     /// 1 到 9 是标题，nil 是正文。和给 AI 读的那一边同一个算法（WordStyles.properties）。
     func headingLevel(_ properties: MarkupElement?) -> Int? {
-        if let level = properties?.child("outlineLvl")?["val"].flatMap(Int.init) { return level < 9 ? level + 1 : nil }
+        if let level = properties?.child("outlineLvl")?["val"].flatMap(Int.init) { return (0..<9).contains(level) ? level + 1 : nil }
         let chain = chain(properties?.child("pStyle")?["val"] ?? defaultParagraph)
         for style in chain {
-            if let level = style.element.child("pPr")?.child("outlineLvl")?["val"].flatMap(Int.init) { return level < 9 ? level + 1 : nil }
+            if let level = style.element.child("pPr")?.child("outlineLvl")?["val"].flatMap(Int.init) { return (0..<9).contains(level) ? level + 1 : nil }
         }
         for style in chain {
             for name in [style.name, style.id] {

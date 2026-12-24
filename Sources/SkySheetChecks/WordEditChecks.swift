@@ -1,6 +1,7 @@
 import Foundation
 import SkyDocs
 @testable import SkyOPC
+@testable import SkySheetFiles
 @testable import SkyWord
 import SkyZip
 
@@ -248,6 +249,158 @@ func wordEditChecks() {
         try doc.verify()
     }
 
+    group("word editing: rows inside content controls") {
+        func cell(_ text: String) -> String { "<w:tc><w:tcPr><w:tcW w:w=\"1000\" w:type=\"dxa\"/></w:tcPr><w:p><w:r><w:t>\(text)</w:t></w:r></w:p></w:tc>" }
+        var doc = try WordDoc("""
+            <w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1000"/></w:tblGrid><w:tr>\(cell("plain"))</w:tr>\
+            <w:sdt><w:sdtPr/><w:sdtContent><w:tr>\(cell("wrapped"))</w:tr></w:sdtContent></w:sdt></w:tbl><w:p/>
+            """)
+        let table = doc.file.body!.elements.first(where: \.isTable)!.id
+        checkEqual(try doc.file.model().blocks.first?.table?.rows, [["plain"], ["wrapped"]], "both rows are read")
+        checkEqual(doc.file.cellParagraphs(in: table, row: 1, column: 0).map { $0.map { doc.file.text(of: $0) } }, ["wrapped"], "and found by the same numbers")
+        check((try? doc.file.changeTable(at: doc.ids[0], .deleteRow)) == nil, "the only plain row is not the only row")
+        checkEqual(doc.texts, ["plain", "wrapped", ""], "nothing is lost")
+        _ = try doc.file.setCell(doc.file.cellParagraphs(in: table, row: 1, column: 0)!, to: "new")
+        checkEqual(doc.texts, ["plain", "new", ""])
+        try doc.verify()
+        // 第一格里还套着一张表：动的是外面那一行。
+        doc = try WordDoc("""
+            <w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1000"/></w:tblGrid>\
+            <w:tr><w:tc><w:tcPr/><w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="500"/></w:tblGrid><w:tr>\(cell("inner"))</w:tr></w:tbl><w:p/></w:tc></w:tr><w:tr>\(cell("last"))</w:tr></w:tbl><w:p/>
+            """)
+        let outer = doc.file.body!.elements.first(where: \.isTable)!.id
+        try doc.file.insertRow(beside: doc.file.rowElement(in: outer, row: 0)!, above: false, cells: ["added"])
+        checkEqual(doc.texts, ["inner", "", "added", "last", ""])
+        try doc.file.deleteRow(doc.file.rowElement(in: outer, row: 0)!)
+        checkEqual(doc.texts, ["added", "last", ""])
+        try doc.verify()
+    }
+
+    group("word editing: what sits between paragraphs") {
+        let math = "<m:oMathPara xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></m:oMathPara>"
+        var doc = try WordDoc("<w:p><w:r><w:t>one</w:t></w:r></w:p>\(math)<w:p><w:r><w:t>two</w:t></w:r></w:p>")
+        checkEqual(doc.backspace(1).offset, 0)
+        checkEqual(doc.texts, ["one", "two"], "a formula in between is not swallowed")
+        _ = try doc.file.deleteForward(at: doc.ids[0])
+        check(doc.file.body!.xml.contains("oMathPara"), "from the other side either")
+        doc = try WordDoc("<w:p><w:r><w:t>one</w:t></w:r></w:p><w:bookmarkStart w:id=\"4\" w:name=\"four\"/><w:p><w:r><w:t>two</w:t></w:r></w:p><w:bookmarkEnd w:id=\"4\"/>")
+        checkEqual(doc.backspace(1).offset, 3)
+        checkEqual(doc.texts, ["onetwo"])
+        check(doc.xml(0).contains("<w:t>one</w:t></w:r><w:bookmarkStart w:id=\"4\" w:name=\"four\"/><w:r><w:t>two"), "a bookmark's edge moves in with the text: \(doc.xml(0))")
+        try doc.verify()
+        // 末段后面只剩节属性：还算最后一段，前面是表格就得留着。
+        doc = try WordDoc("<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"9\"/></w:tblGrid><w:tr><w:tc><w:tcPr/><w:p/></w:tc></w:tr></w:tbl><w:p><w:r><w:t>end</w:t></w:r></w:p>")
+        try doc.file.deleteBlocks([doc.ids[1]])
+        checkEqual(doc.texts, ["", ""], "a paragraph stays after a table")
+        try doc.verify()
+    }
+
+    group("word editing: controls that may not be deleted") {
+        func control(_ lock: String, _ content: String) -> String { "<w:sdt><w:sdtPr><w:lock w:val=\"\(lock)\"/></w:sdtPr><w:sdtContent>\(content)</w:sdtContent></w:sdt>" }
+        func run(_ text: String) -> String { "<w:r><w:t>\(text)</w:t></w:r>" }
+        for (lock, partly) in [("sdtContentLocked", false), ("sdtLocked", true)] {
+            var doc = try WordDoc("<w:p>\(run("ab"))\(control(lock, run("kept")))\(run("cd"))</w:p><w:p>\(run("next"))</w:p>")
+            let before = doc.texts
+            check((try? doc.file.delete(doc.selection(0, 0, 0, before[0].utf16.count))) == nil, "\(lock): not with everything around it")
+            check((try? doc.file.replaceText(in: doc.selection(0, 1, 1, 2), with: "x")) == nil, "\(lock): nor across paragraphs")
+            check((try? doc.file.replaceParagraph(doc.ids[0], with: [.paragraph(.body, [WordNewRun("x")])])) == nil, "\(lock): nor by replacing the paragraph")
+            check((try? doc.file.deleteBlocks([doc.ids[0]])) == nil, "\(lock): nor with its paragraph")
+            checkEqual(doc.texts, before, "nothing changed")
+            if partly {
+                doc.delete(0, 3, 0, 5)
+                checkEqual(doc.texts[0], "abktcd", "its text can still be edited")
+            }
+            try doc.verify()
+        }
+        var doc = try WordDoc("<w:p>\(run("up"))</w:p>\(control("sdtContentLocked", "<w:p>\(run("locked"))</w:p>"))<w:p>\(run("down"))</w:p>")
+        check((try? doc.file.delete(doc.selection(0, 1, 2, 1))) == nil, "a locked block inside the selection")
+        checkEqual(doc.texts, ["up", "locked", "down"])
+        doc = try WordDoc("<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"9\"/></w:tblGrid><w:tr><w:tc><w:tcPr/><w:p>\(control("sdtLocked", run("kept")))</w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr/><w:p/></w:tc></w:tr></w:tbl><w:p/>")
+        for change in [WordTableChange.deleteRow, .deleteColumn, .deleteTable] { check((try? doc.file.changeTable(at: doc.ids[0], change)) == nil, "\(change)") }
+        checkEqual(doc.texts, ["kept", "", ""])
+    }
+
+    group("word editing: tracked changes on paragraph marks") {
+        var doc = try WordDoc("""
+            <w:p><w:pPr><w:rPr><w:del w:id="1" w:author="A" w:date="2026-01-01T00:00:00Z"/><w:b/></w:rPr></w:pPr><w:r><w:t>甲</w:t></w:r></w:p><w:p><w:r><w:t>乙</w:t></w:r></w:p>\
+            <w:p><w:pPr><w:rPr><w:ins w:id="2" w:author="A" w:date="2026-01-01T00:00:00Z"/><w:i/></w:rPr></w:pPr></w:p>
+            """)
+        checkEqual(try doc.file.model().blocks.first?.text, "甲乙", "read as one paragraph")
+        check((try? doc.file.replaceParagraph(doc.ids[0], with: [.paragraph(.body, [WordNewRun("丙")])])) == nil, "so half of it is not replaced")
+        doc.type("x", 2, 0)
+        check(doc.xml(2).hasSuffix("<w:r><w:rPr><w:i/></w:rPr><w:t>x</w:t></w:r></w:p>"), "text does not take over the mark's revision: \(doc.xml(2))")
+        doc.enter(0, 0)
+        doc.enter(2, 1)
+        checkEqual(doc.texts, ["", "甲", "乙", "", "x"])
+        checkEqual(doc.file.body!.xml.components(separatedBy: "<w:del ").count, 2, "a new paragraph mark is not marked as deleted")
+        checkEqual(doc.file.body!.xml.components(separatedBy: "<w:ins ").count, 2, "or inserted by someone else")
+        try doc.verify()
+    }
+
+    group("word editing: absurd numbers in a damaged file") {
+        for huge in ["1e100", "9223372036854775807", "-9223372036854775808", "nan", "-5"] {
+            let doc = try WordDoc("""
+                <w:p><w:pPr><w:spacing w:before="\(huge)" w:line="\(huge)" w:lineRule="exact"/><w:ind w:left="\(huge)" w:firstLine="\(huge)"/><w:outlineLvl w:val="\(huge)"/></w:pPr><w:r><w:rPr><w:sz w:val="\(huge)"/><w:spacing w:val="\(huge)"/></w:rPr><w:t>a</w:t></w:r></w:p>\
+                <w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="\(huge)"/><w:gridCol w:w="\(huge)"/></w:tblGrid><w:tr><w:trPr><w:gridBefore w:val="\(huge)"/><w:trHeight w:val="\(huge)"/></w:trPr>\
+                <w:tc><w:tcPr><w:gridSpan w:val="\(huge)"/></w:tcPr><w:p/></w:tc><w:tc><w:tcPr><w:gridSpan w:val="\(huge)"/></w:tcPr><w:p/></w:tc></w:tr></w:tbl><w:p/>\
+                <w:p><w:pPr><w:sectPr><w:pgSz w:w="\(huge)" w:h="\(huge)"/><w:pgMar w:left="\(huge)" w:right="\(huge)"/></w:sectPr></w:pPr></w:p>
+                """)
+            let page = WordPage(doc.file)
+            check(page.size.width.isFinite && page.html().contains("<p "), "\(huge) is drawn somehow")
+            var edited = doc
+            for change in [WordTableChange.addRow(above: true), .addColumn(before: true), .deleteColumn] { _ = try? edited.file.changeTable(at: edited.ids[1], change) }
+            _ = try? edited.file.insertTable(rows: 2, columns: 2, at: edited.ids[0])
+        }
+    }
+
+    group("word editing: large pastes") {
+        let session = WordEditSession(try WordDoc("<w:p><w:r><w:t>selected</w:t></w:r></w:p>").file)
+        let paragraph = session.file.bodyParagraphs[0]
+        @MainActor func paste(_ blocks: [[String: Any]]) { _ = session.handle(["type": "paste", "data": "x", "blocks": blocks, "start": [paragraph, 0], "end": [paragraph, 8]]) }
+        func row(_ columns: Int) -> [[[String: Any]]] { (0..<columns).map { [["t": "c\($0)"]] } }
+        for (blocks, what) in [([["kind": "table", "rows": Array(repeating: row(64), count: 2)]], "too many columns"),
+                               ([["kind": "table", "rows": Array(repeating: row(21), count: 1_000)]], "too many cells"),
+                               (Array(repeating: ["kind": "body", "runs": [["t": "a"]]], count: 20_001), "too many paragraphs")] as [([[String: Any]], String)] {
+            paste(blocks)
+            checkEqual(session.revision, 0, "\(what): nothing is pasted")
+            checkEqual(session.problem, WordEditError.tooMuch.errorDescription, "\(what): and it says so")
+            checkEqual(session.file.text(of: paragraph), "selected", "\(what): the selection stays")
+        }
+        let clock = ContinuousClock()
+        let took = clock.measure { paste([["kind": "table", "rows": Array(repeating: row(4), count: 1_501)]]) }
+        checkEqual(try session.model().blocks.compactMap(\.table).first?.rows.count, 1_501, "a long table is pasted whole")
+        print("word: pasting 6,004 cells \(took)")
+        check(took < .seconds(20), "in reasonable time: \(took)")
+    }
+
+    group("word editing: going back over a restored version") {
+        let session = WordEditSession(try WordDoc("<w:p><w:r><w:t>now</w:t></w:r></w:p>").file)
+        var updates: [[String: Any]] = []
+        session.onUpdate = { updates.append($0) }
+        session.replace(with: try WordDoc("<w:p><w:r><w:t>then</w:t></w:r></w:p>").file, title: "Restore", keepsUndo: true)
+        session.undo()
+        checkEqual(updates.count, 2)
+        check((updates.last?["html"] as? String)?.contains("now") == true, "the whole page is drawn again")
+        session.redo()
+        check((updates.last?["html"] as? String)?.contains("then") == true, "and again on redo")
+    }
+
+    group("autosave: a version that can't be written does not hold up the next one") {
+        let folder = try makeTemporaryDirectory(), url = folder.appendingPathComponent("draft.txt")
+        try Data("start".utf8).write(to: url)
+        let history = WorkbookHistory(file: url, root: folder.appendingPathComponent("History"))
+        let saver = DocumentAutosave<DraftContent>(url: url, source: DraftContent(text: "start"), bytes: Data("start".utf8), history: history, backups: BackupStore(root: folder.appendingPathComponent("Backups")))
+        func submit(_ text: String) -> (any Error)? {
+            saver.submit(DocumentAutosave<DraftContent>.Change(text, source: DraftContent(text: text))) { _ in }
+            return saver.flush()?.error
+        }
+        check(submit("bad") != nil, "reported")
+        checkEqual(try Data(contentsOf: url), Data("start".utf8), "the file is left alone")
+        check(submit("good") == nil, "the next version goes through")
+        checkEqual(try Data(contentsOf: url), Data("good".utf8))
+        checkEqual(try history.versions().map(\.title), ["good", "Opened Version"])
+    }
+
     group("word editing: pictures and links") {
         var doc = try WordDoc("<w:p><w:r><w:t>before after</w:t></w:r></w:p>")
         let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")!
@@ -387,6 +540,21 @@ func wordEditChecks() {
         let saving = try clock.measure { _ = try doc.file.encoded() }
         print("word: 8,000 paragraphs — open \(opening), 50 keystrokes \(typing), draw \(drawing), save \(saving)")
         check(typing < .seconds(5), "typing: \(typing)")
+    }
+}
+
+/// 有一版写不出来的内容：太大、核对不过都是这个样子。
+private struct DraftContent: AutosaveContent {
+    static let byteLimit = 1_000
+    let text: String
+
+    func encoded() throws -> Data {
+        if text == "bad" { throw CocoaError(.fileWriteUnknown) }
+        return Data(text.utf8)
+    }
+    func verify(_ readBack: Data, encoded: Data) throws {}
+    func record(in history: WorkbookHistory, id: UUID, title: String, aiRound: UUID?, encoded: Data, opened: DraftContent?, fileName: String) throws {
+        try history.recordPackage(id: id, title: title, aiRound: aiRound, bytes: encoded, opened: opened?.encoded(), fileName: fileName)
     }
 }
 

@@ -172,16 +172,34 @@ public final class EditorPage: NSObject, WKNavigationDelegate, WKScriptMessageHa
     /// 键盘上的事由工具栏发起（缩进、表格里换格）。
     public func command(_ name: String, _ extra: [String: Any] = [:]) { call("skyfolio.command(name, extra)", ["name": name, "extra": extra]) }
 
-    /// 最后敲的几个字也交过来了才存。正在用输入法拼字时返回 false。
+    /// 最后敲的几个字、还排着队的回车都交过来了才返回真。最多等两秒；正在用输入法拼字、网页没反应时返回 false。
     public func flush() async -> Bool {
         guard isReady else { return true }
-        for _ in 0..<20 {
+        let deadline = ContinuousClock.now + .seconds(2)
+        repeat {
             let done = try? await view.callAsyncJavaScript("return skyfolio.flush()", arguments: [:], in: nil, contentWorld: .defaultClient) as? Bool
             if done != false { return true }
             try? await Task.sleep(for: .milliseconds(10))
-        }
+        } while ContinuousClock.now < deadline
         return false
     }
+
+    #if os(macOS)
+    /// 同上，当场等到。关窗、退出时系统要一个马上的答复，只能转着主循环等。
+    /// 用回调不用 await：主线程正在执行的这一步没完，后面的异步任务都排不上，网页的回话不受影响。
+    public func settle() -> Bool {
+        guard isReady else { return true }
+        let deadline = Date(timeIntervalSinceNow: 2)
+        repeat {
+            var done: Bool?
+            view.evaluateJavaScript("skyfolio.flush()", in: nil, in: .defaultClient) { done = (try? $0.get()) as? Bool ?? true }
+            while done == nil, Date() < deadline { RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
+            if done == true { return true }
+            RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
+        } while Date() < deadline
+        return false
+    }
+    #endif
 
     public struct Position: Sendable {
         public let visible: Int?

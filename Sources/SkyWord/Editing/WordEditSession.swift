@@ -170,6 +170,7 @@ public final class WordEditSession {
         case "text": return typed(message)
         case "undo": undo(); return [:]
         case "redo": redo(); return [:]
+        case "refresh": return self.message(redrawn, selected: selection)
         case "open":
             if let link = message["link"] as? String { onOpenLink?(link) }
             return [:]
@@ -218,7 +219,8 @@ public final class WordEditSession {
             }
             return try perform(String(localized: "Typing")) { collapsed(try $0.replaceText(in: selection, with: "\t")) }
         case "paste":
-            let blocks = Self.blocks(message["blocks"])
+            let blocks = try Self.blocks(message["blocks"])
+            guard !blocks.isEmpty || data.utf8.lazy.filter({ $0 == 10 }).count < Self.pasteLimit else { throw WordEditError.tooMuch }
             return try perform(String(localized: "Paste")) { file in
                 if !blocks.isEmpty { return collapsed(try file.insert(blocks, in: selection)) }
                 return collapsed(try file.insert(lines: data, in: selection))
@@ -282,6 +284,12 @@ public final class WordEditSession {
 
     /// 正文里真有的 U+FEFF 在网页上换成了 U+2060（WordPage.escaped）。
     private static func shown(_ text: String) -> String { text.replacingOccurrences(of: "\u{FEFF}", with: "\u{2060}") }
+
+    private var redrawn: WordPageUpdate {
+        var update = WordPageUpdate()
+        update.redrawsAll = true
+        return update
+    }
 
     private func redraw(_ paragraph: Int) -> [String: Any] {
         guard let place = file.place(of: paragraph) else { return ["html": page.html()] }
@@ -385,8 +393,20 @@ public final class WordEditSession {
         }
     }
 
+    /// 一次最多贴多少段（表格每一格算一段）。再多画面会卡很久；截掉一截又等于悄悄丢东西，所以超了就整个不贴，选中的也不动。
+    private static let pasteLimit = 20_000
+
     /// 粘贴来的网页内容，由网页那边拆成一块一块。
-    private static func blocks(_ value: Any?) -> [WordNewBlock] {
+    private static func blocks(_ value: Any?) throws -> [WordNewBlock] {
+        let list = value as? [[String: Any]] ?? []
+        var count = 0
+        for block in list {
+            let rows = block["rows"] as? [[Any]] ?? []
+            // Word 的表格最多 63 列。
+            guard rows.allSatisfy({ $0.count <= 63 }) else { throw WordEditError.tooMuch }
+            count += max(1, rows.reduce(0) { $0 + $1.count })
+        }
+        guard count <= pasteLimit else { throw WordEditError.tooMuch }
         func runs(_ value: Any?) -> [WordNewRun] {
             (value as? [[String: Any]] ?? []).compactMap { run in
                 guard let text = run["t"] as? String, !text.isEmpty else { return nil }
@@ -394,7 +414,7 @@ public final class WordEditSession {
                 return WordNewRun(text, bold: on("b"), italic: on("i"), underline: on("u"), strike: on("s"), link: run["a"] as? String)
             }
         }
-        return (value as? [[String: Any]] ?? []).prefix(5_000).compactMap { block in
+        return list.compactMap { block in
             let level = block["level"] as? Int ?? 0
             switch block["kind"] as? String {
             case "body": return .paragraph(.body, runs(block["runs"]))
@@ -402,7 +422,7 @@ public final class WordEditSession {
             case "bullet": return .paragraph(.bullet(level), runs(block["runs"]))
             case "numbered": return .paragraph(.numbered(level), runs(block["runs"]))
             case "table":
-                let rows = (block["rows"] as? [[Any]] ?? []).prefix(500).map { $0.prefix(63).map(runs) }
+                let rows = (block["rows"] as? [[Any]] ?? []).map { $0.map(runs) }
                 return rows.isEmpty ? nil : .table(rows, hasHeader: false)
             default: return nil
             }

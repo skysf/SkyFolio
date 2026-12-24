@@ -27,7 +27,17 @@ extension WordFile {
 
     private static func rows(of table: MarkupElement) -> [MarkupElement] { table.elements.filter { $0.namespace == .word && $0.local == "tr" } }
 
-    private static func gap(_ row: MarkupElement, _ name: String) -> Int { row.child("trPr")?.child(name)?["val"].flatMap(Int.init) ?? 0 }
+    /// 界面上看得见的行：套在内容控件、别人插入的修订里的也算，修订里已经删掉的不算。读给 AI 的（WordTables）、画的、按行号改的
+    /// 都用这一份，行号才对得上。
+    static func shownRows(of element: MarkupElement) -> [MarkupElement] {
+        element.elements.flatMap { row -> [MarkupElement] in
+            guard row.namespace == .word else { return [] }
+            if row.local == "tr" { return row.child("trPr")?.child("del") == nil ? [row] : [] }
+            return ["sdt", "sdtContent", "customXml", "ins", "moveTo"].contains(row.local) ? shownRows(of: row) : []
+        }
+    }
+
+    private static func gap(_ row: MarkupElement, _ name: String) -> Int { row.child("trPr")?.child(name)?.integer("val", 0...256) ?? 0 }
 
     private static func cells(of row: MarkupElement) throws -> [Cell] {
         var column = gap(row, "gridBefore")
@@ -36,7 +46,7 @@ extension WordFile {
             // 整格套在内容控件里的，挪不准位置。
             if element.local == "sdt" || element.local == "customXml" { throw WordEditError.unsupportedPlace }
             guard element.local == "tc" else { continue }
-            let span = max(1, element.child("tcPr")?.child("gridSpan")?["val"].flatMap(Int.init) ?? 1)
+            let span = element.child("tcPr")?.child("gridSpan")?.integer("val", 1...257) ?? 1
             guard span <= 256 else { throw WordEditError.unsupportedPlace }
             result.append(Cell(element: element, start: column, span: span))
             column += span
@@ -48,6 +58,16 @@ extension WordFile {
     public mutating func changeTable(at paragraph: Int, _ change: WordTableChange) throws -> WordPoint? {
         _ = try editable(paragraph)
         guard let (part, path, row, cell) = tableCell(at: paragraph), let table = path.last, let names = names(in: part) else { throw WordEditError.unsupportedPlace }
+        if change != .deleteTable {
+            // 有的行套在内容控件里、有的行是修订里删掉还没定的：数不准有几行，行列都不动。
+            guard Self.shownRows(of: table).count == Self.rows(of: table).count else { throw WordEditError.unsupportedPlace }
+        }
+        switch change {
+        case .deleteTable: try Self.requireRemovable(table)
+        case .deleteRow: try Self.requireRemovable(row)
+        case .deleteColumn: for row in Self.rows(of: table) { try Self.requireRemovable(row) }
+        case .addRow, .addColumn: break
+        }
         let new: MarkupElement?
         switch change {
         case .deleteTable: new = nil
@@ -91,7 +111,7 @@ extension WordFile {
             let content = WordParagraph(paragraph, names: names)
             own = content.properties
             for name in ["sectPr", "pPrChange", "numPr"] { own = own?.replacingProperty(name, with: nil, order: WordOrder.paragraph) }
-            let look = content.items.first { $0.kind == .text }?.run?.child("rPr") ?? content.properties?.child("rPr")
+            let look = (content.items.first { $0.kind == .text }?.run?.child("rPr") ?? content.properties?.child("rPr"))?.withoutRevisions()
             let mark = look.map { names.make("rPr", [], $0.children) }
             if let mark { own = (own ?? names.make("pPr")).replacingProperty("rPr", with: mark, order: WordOrder.paragraph) }
         }
@@ -144,7 +164,7 @@ extension WordFile {
     }
 
     private static func grid(of table: MarkupElement) -> [Int] {
-        table.child("tblGrid")?.elements.filter { $0.local == "gridCol" }.map { $0["w"].flatMap(Int.init) ?? 0 } ?? []
+        table.child("tblGrid")?.elements.filter { $0.local == "gridCol" }.map { $0.integer("w", 0...100_000) ?? 0 } ?? []
     }
 
     private static func resized(_ cell: MarkupElement, span: Int, width: Int?, names: WordNames) -> MarkupElement {

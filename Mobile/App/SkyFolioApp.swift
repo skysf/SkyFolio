@@ -691,9 +691,7 @@ struct DocumentLibrary: View {
         open(targetURL, bookmark: entry.bookmark, projectID: entry.projectID, parentScope: parentScope)
     }
 
-    private static let unsavedPDF = String(localized: "Your latest PDF markups aren’t saved. Retry the save or close the PDF before opening another file.")
-
-    private func openSessionItem(_ item: MobileSessionItem, pdfSaved: Bool = false) {
+    private func openSessionItem(_ item: MobileSessionItem, documentSaved: Bool = false) {
         let targetURL = item.bookmark.flatMap(WorkspaceStore.resolveBookmark) ?? item.url
         if let projectID = item.projectID, let project = projects.first(where: { $0.id == projectID }) {
             do {
@@ -710,20 +708,20 @@ struct DocumentLibrary: View {
         // 若该工作簿仍在当前会话缓存中，先核对磁盘是否被其他设备修改：未变则直接恢复原实例（保留撤销栈与活动工作表），
         // 已变化则失效缓存并从磁盘重新加载，避免展示旧值。
         let cacheKey = targetURL.standardizedFileURL.path
-        // PDF 先存好最后的标注，再照常往下走：切回工作簿要沿用原来的实例，撤销栈和活动工作表都在。
-        if !pdfSaved, case .pdf(let pdf) = document?.content, openWorkbooks[cacheKey] != nil {
+        // 正开着的文档先存好最后的改动，再照常往下走：切回工作簿要沿用原来的实例，撤销栈和活动工作表都在。
+        if !documentSaved, document != nil, openWorkbooks[cacheKey] != nil {
             let request = UUID()
             opening = request
             Task {
-                let saved = await pdf.finish()
+                let saved = await finishDocument()
                 guard opening == request else { return }
                 opening = nil
-                if saved { openSessionItem(item, pdfSaved: true) } else { problem = Self.unsavedPDF }
+                if saved { openSessionItem(item, documentSaved: true) }
             }
             return
         }
         // 文档切换都走 open 的保存门槛，不能直接用工作簿缓存替换未保存的编辑器。
-        if !pdfSaved, document != nil {
+        if !documentSaved, document != nil {
             let parent = resolvedParentScope(for: item.projectID) ?? resolvedParentScope(forURL: targetURL)
             open(targetURL, bookmark: item.bookmark, projectID: item.projectID, parentScope: parent)
             return
@@ -881,6 +879,23 @@ struct DocumentLibrary: View {
         }
     }
 
+    /// 换到别的文件之前：正开着的文档最后的改动要先存好。存不了就说是哪一份，人留在原地。
+    private func finishDocument() async -> Bool {
+        switch document?.content {
+        case .markdown(let markdown):
+            if await markdown.finish() { return true }
+            problem = String(localized: "Finish or resolve the current Markdown edits before opening another file.")
+        case .word(let word):
+            if await word.finish() { return true }
+            problem = String(localized: "Finish or resolve the current Word edits before opening another file.")
+        case .pdf(let pdf):
+            if await pdf.finish() { return true }
+            problem = String(localized: "Your latest PDF markups aren’t saved. Retry the save or close the PDF before opening another file.")
+        default: return true
+        }
+        return false
+    }
+
     private func open(_ url: URL, bookmark: Data? = nil, projectID: UUID? = nil,
                       parentScope: URL? = nil, reusingAccess: DocumentFileAccess? = nil,
                       replacingEditor: Bool = false) {
@@ -897,18 +912,7 @@ struct DocumentLibrary: View {
         Task {
             defer { if opening == request { opening = nil } }
             do {
-                if case .markdown(let markdown) = document?.content, !(await markdown.finish()) {
-                    problem = String(localized: "Finish or resolve the current Markdown edits before opening another file.")
-                    return
-                }
-                if case .word(let word) = document?.content, !(await word.finish()) {
-                    problem = String(localized: "Finish or resolve the current Word edits before opening another file.")
-                    return
-                }
-                if case .pdf(let pdf) = document?.content, !(await pdf.finish()) {
-                    problem = Self.unsavedPDF
-                    return
-                }
+                guard await finishDocument() else { return }
                 if kind.isWorkbook {
                     let loaded = try await MobileWorkbook.open(access)
                     if opening == request {

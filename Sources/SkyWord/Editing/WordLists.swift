@@ -77,7 +77,7 @@ extension WordFile {
     mutating func newList(_ kind: WordListKind) throws -> String {
         let part = try numberingPart()
         guard let root = trees[part]?.root, let names = WordNames(root) else { throw WordEditError.unsupportedPlace }
-        func number(_ element: MarkupElement, _ name: String) -> Int? { element[name].flatMap(Int.init) }
+        func number(_ element: MarkupElement, _ name: String) -> Int? { element[name].flatMap(Int.init).flatMap { $0 < 1_000_000_000 ? $0 : nil } }
         let abstracts = root.elements.filter { $0.local == "abstractNum" }
         let instances = root.elements.filter { $0.local == "num" }
         func isPlain(_ abstract: MarkupElement) -> Bool {
