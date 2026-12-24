@@ -155,7 +155,7 @@ func subsecond15Checks() {
             let digits = Int(name.dropFirst("subsecond".count))!
             let code = "ss." + String(repeating: "0", count: digits)
             checkEqual(ValueFormatter.format(num("0"), code: code).text, "########", "unsupported second precision is safe")
-            checkValue("TEXT(0,\"\(code)\")", .text("########"))
+            checkValue("TEXT(0,\"\(code)\")", .error(.value))   // 格子里是一串 #，TEXT 里是错误，和 Excel 一样
         }
     }
 }
@@ -252,7 +252,7 @@ func fractionOverflowChecks() {
                            "########", "overflow is recoverable")
             }
         }
-        checkValue("TEXT(1e127,\"# ?/?%%%%%%%%%%%%%%%%%%%%\")", .text("########"))
+        checkValue("TEXT(1e127,\"# ?/?%%%%%%%%%%%%%%%%%%%%\")", .error(.value))
         checkEqual(ValueFormatter.format(num("1e127"), code: "# ?/?").text.contains("NaN"), false, "finite large mixed fraction")
     }
 }

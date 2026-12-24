@@ -148,9 +148,11 @@ enum AIWriteTools {
             if case .notRecalculated(let reason) = formula.status, errors.count < 50 {
                 errors.append(["cell": .string(address.a1), "error": .string("not calculated: \(reason)")])
             } else if case .error(let error) = cell.value, errors.count < 50 {
-                errors.append(["cell": .string(address.a1), "error": .string(error.code), "formula": .string("=" + formula.source)])
+                errors.append(["cell": .string(address.a1), "error": .string(error.code), "formula": .string("=" + FormulaRewriter.displayForm(formula.source))])
             } else if formulas.count < 100 {
-                formulas.append(["cell": .string(address.a1), "value": AIFormat.json(cell.value)])
+                var item: [String: JSONValue] = ["cell": .string(address.a1), "value": AIFormat.json(cell.value)]
+                if let range = sheet.spills[address] { item["fills"] = .string(range.a1) }
+                formulas.append(.object(item))
             }
         }
         var payload: [String: JSONValue] = ["sheet": .string(sheet.name), "written": .string(range.a1)]

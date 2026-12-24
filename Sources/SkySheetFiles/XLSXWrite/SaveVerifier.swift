@@ -164,6 +164,8 @@ private struct CellImage: Equatable {
     let value: ExactText
     let formula: ExactText?
     let arrayRange: CellRange?
+    let isDynamicArray: Bool
+    let isSpilled: Bool
     let formulaAttributes: [ExactText: ExactText]
     let style: Int
 
@@ -174,11 +176,15 @@ private struct CellImage: Equatable {
         case .number(let number): text = "n" + XLSXNumber.text(number)
         case .text(let string): text = "s" + string
         case .bool(let flag): text = flag ? "b1" : "b0"
-        case .error(let error): text = cell.formula != nil && error == .circular ? "" : "e" + error.code
+        case .error(let error):
+            text = cell.formula != nil && error == .circular ? ""
+                : "e" + (cell.isSpilled ? FormulaElements.storable(error) : error).code
         }
         value = ExactText(text)
         formula = cell.formula.map { ExactText(FormulaRewriter.storageForm($0.source)) }
         arrayRange = cell.formula?.arrayRange
+        isDynamicArray = cell.formula?.isDynamicArray == true
+        isSpilled = cell.isSpilled
         self.formulaAttributes = Dictionary(formulaAttributes.map { (ExactText($0.key), ExactText($0.value)) },
                                             uniquingKeysWith: { first, _ in first })
         style = cell.styleIndex

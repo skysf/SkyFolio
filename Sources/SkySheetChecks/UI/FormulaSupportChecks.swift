@@ -27,7 +27,7 @@ func formulaSupportUIChecks() async {
         #selector(AppDelegate.showFormulaSupport(_:)) }, "formula panel is accessible from the menu")
 
     var data = Sheet(id: 12, name: "Data")
-    for i in 0..<101 { data.cells[i, 0] = Cell(formula: CellFormula(source: "_xlfn.Filter(B1:B2,1)")) }
+    for i in 0..<101 { data.cells[i, 0] = Cell(formula: CellFormula(source: "_xlfn.WebService(B1)")) }
     let mark = AIAuthorship.Mark(.ai(client: "Check", model: nil), date: Date(timeIntervalSince1970: 0))
     var other = Sheet(id: 3, name: " Data ", role: .ai(AIAuthorship(created: mark)))
     other.cells[1, 2] = Cell(formula: CellFormula(source: "MyName"))
@@ -55,7 +55,7 @@ func formulaSupportUIChecks() async {
     let row = filtered["issues"]?.arrayValue?.first
     checkEqual(row?["sheet"]?.stringValue, " Data ")
     checkEqual(row?["formula"]?.stringValue, "MyName")
-    check(row?["reason"]?.stringValue?.contains("defined names") == true, "readable diagnosis")
+    check(row?["reason"]?.stringValue?.contains("defined name called MyName") == true, "readable diagnosis")
     _ = await call(.checkFormulas, ["sheet": "Missing"], error: true)
     _ = await call(.checkFormulas, ["offset": -1], error: true)
     checkEqual(session.sheetIndex, 0, "inspecting another sheet leaves the user's selection alone")

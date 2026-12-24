@@ -16,8 +16,9 @@ enum WorksheetWriter {
     /// `original` 是原来的部件（新 sheet 传 nil）；`baseline` 是打开时的样子：页签颜色、冻结窗格没变就不碰原文。
     /// 原来用了富文本的格子记在 `sheet.richTextSources`。`defaultRowHeight` 是 sheet 没写默认行高时
     /// 按工作簿默认字体算的那个（StyleTable.defaultRowHeight）。`formulas` 是照原样写回 `<f>` 的格子（FormulaElements）。
+    /// `dynamicArray` 是动态数组的起始格要带的 `cm`（MetadataWriter）。
     static func write(_ sheet: Sheet, original: XMLFragments?, baseline: Sheet?, defaultRowHeight: Double,
-                      strings: inout SharedStringTable, formulas: [CellAddress: StoredFormula] = [:]) -> Data {
+                      strings: inout SharedStringTable, formulas: [CellAddress: StoredFormula] = [:], dynamicArray: Int = 0) -> Data {
         var document = original ?? XMLFragments(
             declaration: OOXML.declaration,
             rootStart: "<worksheet xmlns=\"\(OOXML.main)\" xmlns:r=\"\(OOXML.relationships)\">", rootName: "worksheet")
@@ -38,7 +39,7 @@ enum WorksheetWriter {
                                                            fallbackHeight: defaultRowHeight, p), order: order)
         }
         document.set("cols", raw: columns(sheet.columns, p), order: order)
-        document.set("sheetData", raw: sheetData(sheet, p, &strings, formulas), order: order)
+        document.set("sheetData", raw: sheetData(sheet, p, &strings, formulas, dynamicArray), order: order)
         document.set("mergeCells", raw: merges(sheet.merges, p), order: order)
         if original == nil {
             document.set("pageMargins", raw: "<\(p)pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" "
@@ -124,7 +125,7 @@ enum WorksheetWriter {
     // MARK: - 格子
 
     private static func sheetData(_ sheet: Sheet, _ p: String, _ strings: inout SharedStringTable,
-                                  _ formulas: [CellAddress: StoredFormula]) -> String {
+                                  _ formulas: [CellAddress: StoredFormula], _ dynamicArray: Int) -> String {
         var xml = "<\(p)sheetData>"
         let rows = Set(sheet.cells.rowIndices).union(sheet.rowFormats.keys).sorted()
         for row in rows {
@@ -142,7 +143,7 @@ enum WorksheetWriter {
             xml += "<\(p)row \(attributes)>"
             for (column, cell) in cells {
                 let address = CellAddress(row: row, column: column)
-                xml += cellXML(cell, at: address, p, sheet.richTextSources[address], &strings, formulas[address])
+                xml += cellXML(cell, at: address, p, sheet.richTextSources[address], &strings, formulas[address], dynamicArray)
             }
             xml += "</\(p)row>"
         }
@@ -154,9 +155,10 @@ enum WorksheetWriter {
     /// 共享公式的跟随者照旧不写原文。公式原文是空的、又没有原来的 `<f>` 可以照写的（比如从算不出来的跟随者复制过来的），
     /// 只写值：空的 `<f></f>` Excel 要修复，公式也就丢了（PR #17 第一轮审查第 2 条）。
     private static func cellXML(_ cell: Cell, at address: CellAddress, _ p: String, _ richIndex: Int?,
-                                _ strings: inout SharedStringTable, _ stored: StoredFormula?) -> String {
+                                _ strings: inout SharedStringTable, _ stored: StoredFormula?, _ dynamicArray: Int) -> String {
         var attributes = "r=\"\(address.a1)\""
         if cell.styleIndex != 0 { attributes += " s=\"\(cell.styleIndex)\"" }
+        if cell.formula?.isDynamicArray == true { attributes += " cm=\"\(dynamicArray)\"" }
         var type: String?
         var inner = ""
         func value(_ text: String) { inner += "<\(p)v>\(text)</\(p)v>" }
@@ -183,9 +185,11 @@ enum WorksheetWriter {
             switch cell.value {
             case .empty: break
             case .number(let number): value(XLSXNumber.text(number))
+            // 数组公式铺出来的文字是算出来的，不进共用字符串表。
+            case .text(let text) where cell.isSpilled: type = "str"; value(XMLText.text(text))
             case .text(let text): type = "s"; value(String(strings.index(of: text, original: richIndex)))
             case .bool(let flag): type = "b"; value(flag ? "1" : "0")
-            case .error(let error): type = "e"; value(XMLText.text(error.code))
+            case .error(let error): type = "e"; value(XMLText.text(cell.isSpilled ? FormulaElements.storable(error).code : error.code))
             }
         }
         if let type { attributes += " t=\"\(type)\"" }

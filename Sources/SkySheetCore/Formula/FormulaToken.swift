@@ -16,7 +16,9 @@ struct FormulaToken: Equatable {
         case name(String)
         case op(String)
         case openParen, closeParen, comma, colon
-        /// 数组常量 {1,2;3,4} 用到的。第一版不支持。
+        /// `D2#`：D2 的数组公式铺到的整块。
+        case spill
+        /// 数组常量 {1,2;3,4} 用到的。
         case openBrace, closeBrace, semicolon
     }
 
@@ -46,7 +48,7 @@ public enum FormulaSyntaxError: Error, Equatable, Sendable {
     case unterminatedText
     case unexpectedToken(String)
     case unexpectedEnd
-    /// 语法对，但还不支持（数组常量、外部工作簿、三维引用……）。
+    /// 语法对，但还不支持（外部工作簿、三维引用……）。
     case unsupported(String)
 }
 

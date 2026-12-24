@@ -32,8 +32,8 @@ func xlsxReadChecks() {
         let report = Recalculator.recalculate(&recalculated, options: RecalcOptions(today: checkToday))
         checkEqual(recalculated.sheets[0].cells[CellAddress(a1: "B4")!]?.value, .number(60), "shared formula recalculates")
         let arrayCell = FormulaLocation(sheet: 0, address: CellAddress(a1: "E1")!)
-        check(report.notRecalculated[arrayCell] != nil, "array formulas keep their cached value")
-        checkEqual(recalculated.sheets[0].cells[arrayCell.address]?.value, .number(120), "array cached value shown")
+        checkEqual(report.notRecalculated[arrayCell], nil, "array formulas are calculated")
+        checkEqual(recalculated.sheets[0].cells[arrayCell.address]?.value, .number(120), "and give what the file had")
     }
 
     group("xlsx: files we cannot open say why") {

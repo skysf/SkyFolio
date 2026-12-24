@@ -13,6 +13,8 @@ extension FunctionArguments {
     /// 只有 SUMIF / AVERAGEIF 的目标区域允许从左上角扩展；越过工作表的部分没有值，仍按逻辑列宽对齐。
     func conditionalRange(_ index: Int, shapedLike shape: ConditionalRange? = nil,
                           expand: Bool = false) throws(CellError) -> ConditionalRange {
+        // 条件和求和的区域必须是引用，不能是算出来的数组：Excel 也不收。
+        if case .array = self[index] { throw CellError.value }
         guard let area = area(index) else {
             if let shape, shape.rows != 1 || shape.columns != 1 { throw CellError.value }
             let value = scalar(index)

@@ -90,6 +90,7 @@ func sessionEditingChecks() {
         var sheet = Sheet(id: 1, name: "Main")
         sheet.cells[CellAddress(a1: "A1")!] = Cell(value: .number(100))
         sheet.cells[CellAddress(a1: "A2")!] = Cell(value: .number(200))
+        sheet.cells[CellAddress(a1: "D1")!] = Cell(value: .number(3))
         sheet.cells[CellAddress(a1: "B1")!] = Cell(value: .number(5), formula: CellFormula(source: "A1*Rate", cachedValue: .number(5)))
         let session = SheetSession(workbook: Workbook(sheets: [sheet], definedNames: [DefinedName(name: "Rate", formula: "Main!$D$1")]))
         session.select(CellAddress(a1: "B1")!)
@@ -97,7 +98,7 @@ func sessionEditingChecks() {
         session.select(CellAddress(a1: "B2")!)
         try session.paste(clip)
         checkEqual(session.sheet.cells[CellAddress(a1: "B2")!]?.formula?.source, "A2*Rate", "defined-name formula shifts relative reference")
-        checkEqual(session.sheet.cells[CellAddress(a1: "B2")!]?.value, .error(.name), "defined name cannot inherit stale source result")
+        checkEqual(session.sheet.cells[CellAddress(a1: "B2")!]?.value, .number(600), "calculated anew, not the stale source result")
     }
     group("ui-21: sparse paste clears holes and preserves rectangle") {
         var sheet = Sheet(id: 1, name: "Main")

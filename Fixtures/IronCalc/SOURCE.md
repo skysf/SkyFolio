@@ -12,3 +12,18 @@
 |---|---|---|
 | `tables.xlsx` | `xlsx/tests/calc_test_no_export/tables.xlsx` | 9 个表格，189 条表格引用：各个部分、列范围、`#This Row`、列名里的特殊字符、小计和筛选 |
 | `tables_issue_1735.xlsx` | `xlsx/tests/calc_tests/tables_issue_1735.xlsx` | 几个部分合用（表头加数据、数据加合计），表格没有合计行的时候 |
+
+## 数组公式（2026-12-24 加）
+
+同一个提交、同样的许可证，文件字节与上游一致，都由 Mac 版 Excel 16 保存。起始格和铺到的每一格都比。
+
+| 文件 | 上游路径 | 用来对照 |
+|---|---|---|
+| `arrays/SORT.xlsx` | `xlsx/tests/calc_tests/LOOKUP_AND_REFERENCE/SORT.xlsx` | SORT、SORTBY、UNIQUE、FILTER，混着数字、文字、错误和空格子怎么排 |
+| `arrays/FILTER_ERRORS.xlsx` | `xlsx/tests/calc_tests/LOOKUP_AND_REFERENCE/FILTER_ERRORS.xlsx` | FILTER 一条都没有、条件大小不对、几个条件相乘相加 |
+| `arrays/spill_operator.xlsx` | `xlsx/tests/calc_tests/spill_operator.xlsx` | `B2#`，对着不是起始格的地方用 |
+| `arrays/overview.xlsx` | `xlsx/tests/DynamicArrays.xlsx` | SEQUENCE、TAKE，一个数组接着另一个，老式数组公式 |
+| `arrays/legacy_and_dynamic.xlsx` | `xlsx/tests/dynamic_arrays.xlsx` | 老式数组公式和动态数组铺同样的数据，大小各不相同 |
+
+查函数时，可以把上游 `xlsx/tests/calc_tests` 整个下载到临时目录，跑 `.build/debug/SkySheetChecks --compare-excel <目录>`，
+它逐条列出和 Excel 不一样的（见 `docs/development.md`）。

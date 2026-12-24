@@ -103,25 +103,6 @@ public enum FormulaRewriter {
         return moved
     }
 
-    /// 写进 xlsx 的写法：不带开头的 "="；Excel 2010 以后才有的函数加上 `_xlfn.` 前缀，不加的话 Excel 打开是 #NAME?。
-    public static func storageForm(_ formula: String) -> String {
-        let text = formula.hasPrefix("=") ? String(formula.dropFirst()) : formula
-        guard let tokens = try? FormulaLexer.tokenize(text) else { return text }
-        var result = ""
-        var cursor = text.startIndex
-        for token in tokens {
-            guard case .function(let name) = token.kind,
-                  prefixedFunctions.contains(FormulaParser.canonicalFunctionName(name)),
-                  !name.uppercased().hasPrefix("_XLFN.") else { continue }
-            result += text[cursor..<token.range.lowerBound] + "_xlfn."
-            cursor = token.range.lowerBound
-        }
-        return result + text[cursor...]
-    }
-
-    /// 我们支持的函数里，Excel 存文件时要加 `_xlfn.` 的那些（Excel 2010 以后新加的）。
-    static let prefixedFunctions: Set<String> = ["CONCAT", "IFS", "XLOOKUP", "DAYS", "RANK.EQ", "IFNA", "SWITCH"]
-
     /// 公式里写 sheet 名：只有字母、数字、下划线、中文，而且不像格子地址、不以数字开头的，可以不加引号；
     /// 其余加单引号，名字里的单引号写两个。
     public static func quotedSheetName(_ name: String) -> String {

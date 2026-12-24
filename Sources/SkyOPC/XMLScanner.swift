@@ -4,6 +4,8 @@ import Foundation
 public protocol XMLScanHandler: AnyObject {
     /// 根元素所在的命名空间以外，这个部件还要读哪些命名空间里的元素（custom.xml 的值写在 docPropsVTypes 里）。
     var otherNamespaces: Set<String> { get }
+    /// `extLst` 里的扩展要不要读。一般不读；`xl/metadata.xml` 把「这是动态数组」写在扩展里，只有它读。
+    var readsExtensions: Bool { get }
     /// Word 等部件需要统一自身带前缀的属性，并区分同名的绘图、正文元素。
     var attributePrefixes: [String: String] { get }
     func start(_ element: String, namespace: String, attributes: [String: String])
@@ -14,6 +16,7 @@ public protocol XMLScanHandler: AnyObject {
 
 public extension XMLScanHandler {
     var otherNamespaces: Set<String> { [] }
+    var readsExtensions: Bool { false }
     var attributePrefixes: [String: String] { [:] }
     func start(_ element: String, attributes: [String: String]) {}
     func end(_ element: String, text: String) {}
@@ -162,7 +165,8 @@ public enum XMLScanner {
                 }
                 return
             }
-            guard namespace == mainNamespace || otherNamespaces.contains(namespace), elementName != "extLst" else {
+            guard namespace == mainNamespace || otherNamespaces.contains(namespace),
+                  elementName != "extLst" || handler.readsExtensions else {
                 skipping = 1
                 return
             }

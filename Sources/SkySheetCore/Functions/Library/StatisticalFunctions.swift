@@ -10,21 +10,27 @@ enum StatisticalFunctions {
         summarySpec("COUNT", .count),
         summarySpec("COUNTA", .countNonEmpty),
         summarySpec("PRODUCT", .product),
-        FunctionSpec("MEDIAN", 1...FunctionSpec.many, median),
-        FunctionSpec("SUBTOTAL", 2...FunctionSpec.many, subtotal),
-        FunctionSpec("SUMPRODUCT", 1...FunctionSpec.many, sumProduct),
-        FunctionSpec("RANK", 2...3, rank),
-        FunctionSpec("RANK.EQ", 2...3, rank),
+        summarySpec("STDEV", .sampleDeviation), summarySpec("STDEV.S", .sampleDeviation),
+        summarySpec("STDEVP", .populationDeviation), summarySpec("STDEV.P", .populationDeviation),
+        summarySpec("VAR", .sampleVariance), summarySpec("VAR.S", .sampleVariance),
+        summarySpec("VARP", .populationVariance), summarySpec("VAR.P", .populationVariance),
+        FunctionSpec("MEDIAN", 1...FunctionSpec.many, takes: .ranges, { arguments throws(CellError) in
+            try median(try Aggregate(arguments).numbers())
+        }),
+        FunctionSpec("SUBTOTAL", 2...FunctionSpec.many, takes: ParameterKinds(.value, repeating: [.range]), subtotal),
+        FunctionSpec("SUMPRODUCT", 1...FunctionSpec.many, takes: .arrays, sumProduct),
+        FunctionSpec("RANK", 2...3, takes: ParameterKinds(.value, .range), rank),
+        FunctionSpec("RANK.EQ", 2...3, takes: ParameterKinds(.value, .range), rank),
     ]
 
     private static func summarySpec(_ name: String, _ operation: Summary) -> FunctionSpec {
-        FunctionSpec(name, 1...FunctionSpec.many) { arguments throws(CellError) in
+        FunctionSpec(name, 1...FunctionSpec.many, takes: .ranges, { arguments throws(CellError) in
             try summarize(operation, Aggregate(arguments))
-        }
+        })
     }
 
     /// 编号就是 SUBTOTAL 的 1–11，普通聚合和小计共用同一个计算。
-    private enum Summary: Int, Sendable {
+    enum Summary: Int, Sendable {
         case average = 1, count, countNonEmpty, maximum, minimum, product
         case sampleDeviation, populationDeviation, sum, sampleVariance, populationVariance
     }
@@ -33,25 +39,30 @@ enum StatisticalFunctions {
         switch operation {
         case .count: return .number(Decimal(inputs.countNumbers()))
         case .countNonEmpty: return .number(Decimal(inputs.countNonEmpty()))
-        case .sum: return .number(try Operators.checked(try inputs.numbers().reduce(0, +)))
-        case .average:
-            let numbers = try inputs.numbers()
-            guard !numbers.isEmpty else { throw CellError.div0 }
-            return .number(try Operators.checked(numbers.reduce(0, +) / Decimal(numbers.count)))
-        case .minimum: return .number(try inputs.numbers().min() ?? 0)
-        case .maximum: return .number(try inputs.numbers().max() ?? 0)
-        case .product:
-            let numbers = try inputs.numbers()
-            return .number(try Operators.checked(numbers.isEmpty ? 0 : numbers.reduce(1, *)))
-        case .sampleDeviation, .sampleVariance:
-            return try dispersion(inputs.numbers(), sample: true, standardDeviation: operation == .sampleDeviation)
-        case .populationDeviation, .populationVariance:
-            return try dispersion(inputs.numbers(), sample: false, standardDeviation: operation == .populationDeviation)
+        default: return try summarize(operation, try inputs.numbers())
         }
     }
 
-    private static func median(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
-        let numbers = try Aggregate(arguments).numbers().sorted()
+    static func summarize(_ operation: Summary, _ numbers: [Decimal]) throws(CellError) -> CellValue {
+        switch operation {
+        case .count, .countNonEmpty: return .number(Decimal(numbers.count))
+        case .sum: return .number(try Operators.checked(numbers.reduce(0, +)))
+        case .average:
+            guard !numbers.isEmpty else { throw CellError.div0 }
+            return .number(try Operators.checked(numbers.reduce(0, +) / Decimal(numbers.count)))
+        case .minimum: return .number(numbers.min() ?? 0)
+        case .maximum: return .number(numbers.max() ?? 0)
+        case .product:
+            return .number(try Operators.checked(numbers.isEmpty ? 0 : numbers.reduce(1, *)))
+        case .sampleDeviation, .sampleVariance:
+            return try dispersion(numbers, sample: true, standardDeviation: operation == .sampleDeviation)
+        case .populationDeviation, .populationVariance:
+            return try dispersion(numbers, sample: false, standardDeviation: operation == .populationDeviation)
+        }
+    }
+
+    static func median(_ unsorted: [Decimal]) throws(CellError) -> CellValue {
+        let numbers = unsorted.sorted()
         guard !numbers.isEmpty else { throw CellError.num }
         let middle = numbers.count / 2
         if !numbers.count.isMultiple(of: 2) { return .number(numbers[middle]) }
@@ -107,9 +118,14 @@ enum StatisticalFunctions {
 
     /// 几块一样大的区域对应位置相乘再求和。不是数字的格子按 0 算；大小不一样是 #VALUE!。
     private static func sumProduct(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
+        // 全是区域时裁掉没有内容的尾部；有一个是算出来的数组，就都按原来的大小取，长短才对得上。
+        var computed = false
+        for index in 0..<arguments.count {
+            if case .array = arguments[index] { computed = true }
+        }
         var grids: [Grid] = []
         for index in 0..<arguments.count {
-            grids.append(try arguments.grid(index))
+            grids.append(computed ? try arguments.matrix(index) : try arguments.grid(index))
         }
         guard let first = grids.first, grids.allSatisfy({ $0.rows == first.rows && $0.columns == first.columns }) else {
             throw CellError.value

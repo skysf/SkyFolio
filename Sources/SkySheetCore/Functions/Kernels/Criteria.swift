@@ -11,7 +11,7 @@ struct Criterion {
     /// `.empty` 表示和空格子比（条件写成 "" 或 "=" 或 "<>"）。
     let operand: CellValue
 
-    init(_ criterion: CellValue) {
+    init(_ criterion: CellValue, system: DateSystem = .from1900) {
         guard case .text(let text) = criterion else {
             comparison = .equal
             // 空白「条件引用」按 0；只有显式的空文字条件才是在数空白。
@@ -25,8 +25,10 @@ struct Criterion {
         self.comparison = comparison
         if rest.isEmpty {
             operand = .empty
-        } else if let number = DecimalMath.parse(rest) {
-            operand = .number(number)
+        } else if let number = TextNumber.parse(rest, system: system) {
+            operand = .number(number)   // ">=2026/1/1"、"<12:00" 也是数
+        } else if FormulaLexer.errorCodes.contains(rest.uppercased()) {
+            operand = .error(CellError(code: rest))
         } else if rest.uppercased() == "TRUE" || rest.uppercased() == "FALSE" {
             operand = .bool(rest.uppercased() == "TRUE")
         } else {
@@ -47,8 +49,8 @@ struct Criterion {
             }
         case .number(let target):
             var candidate = value.number
-            // 等于 / 不等于时，像数字的文字也算（COUNTIF(A:A, 10) 也数到文字 "10"）。
-            if candidate == nil, case .text(let text) = value, comparison == .equal || comparison == .notEqual {
+            // 等于时，像数字的文字也算（COUNTIF(A:A, 10) 也数到文字 "10"）；不等于只排除真的数字。
+            if candidate == nil, case .text(let text) = value, comparison == .equal {
                 candidate = DecimalMath.parse(text)
             }
             guard let candidate else { return comparison == .notEqual }

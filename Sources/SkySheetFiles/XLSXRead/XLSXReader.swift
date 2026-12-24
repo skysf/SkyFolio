@@ -44,6 +44,9 @@ public struct XLSXSource: Sendable {
     let formulas: [Int: [CellAddress: StoredFormula]]
     /// 表格的 `id` → 它的部件。
     let tables: [Int: TableSource]
+    /// `xl/metadata.xml`（有的话），和里面哪几条的意思是动态数组。
+    let metadataPart: String?
+    let dynamicArrays: Set<Int>
 }
 
 /// 读 xlsx，得到 SkySheetCore 的工作簿模型（设计 7.1 节）。读进来的公式都是 `.pending`：
@@ -88,6 +91,11 @@ public enum XLSXReader {
             try XMLScanner.scan(try package.data(path), part: path, handler: theme)
         }
 
+        let metadataPart = part("sheetMetadata")
+        let dynamicArrays = metadataPart.flatMap { path in
+            (try? package.data(path)).map { MetadataPart.dynamicArrays(in: $0, part: path) }
+        } ?? []
+
         var sheets: [Sheet] = []
         var sheetParts: [Int: XLSXSource.SheetPart] = [:]
         var formulas: [Int: [CellAddress: StoredFormula]] = [:]
@@ -101,7 +109,7 @@ public enum XLSXReader {
             var sheet = Sheet(id: entry.sheetID, name: entry.name)
             sheet.visibility = entry.visibility
             let reader = WorksheetPart(sheet: sheet, sharedStrings: strings.strings, richIndices: strings.richIndices,
-                                       dateSystem: workbookPart.dateSystem)
+                                       dateSystem: workbookPart.dateSystem, dynamicArrays: dynamicArrays)
             try XMLScanner.scan(try package.data(relationship.target), part: relationship.target, handler: reader)
             var read = reader.sheet
             read.storedFormulas = reader.storedFormulas
@@ -160,7 +168,7 @@ public enum XLSXReader {
                                 sharedStrings: strings.strings, richStrings: strings.richIndices,
                                 calcChainPart: part("calcChain"), relationshipIDs: Set(relationships.map(\.id)),
                                 customPropertiesPart: customPart, aiProperties: aiProperties, formulas: formulas,
-                                tables: tables)
+                                tables: tables, metadataPart: metadataPart, dynamicArrays: dynamicArrays)
         return XLSXDocument(workbook: workbook, source: source)
     }
 

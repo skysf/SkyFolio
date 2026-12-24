@@ -161,24 +161,84 @@ func compareWithExcel(_ fixture: String, minimum: Int, tolerance: Double = 1e-12
     let report = Recalculator.recalculate(&workbook, options: RecalcOptions(today: checkToday))
     var compared = 0
     var reasons: [String: Int] = [:]
+    func compare(_ value: CellValue, _ expected: CellValue, _ place: String) {
+        if case .number(let expected) = expected, case .number(let actual) = value {
+            let error = DecimalMath.double(abs(actual - expected)) / max(abs(DecimalMath.double(expected)), 1e-300)
+            check(error <= tolerance || actual == expected, "\(place): got \(actual), Excel \(expected)")
+        } else if case .error(let error) = value {
+            // #SPILL!、#CALC! 在文件里写成 #VALUE!。
+            check(.error(FormulaElements.storable(error)) == expected, "\(place): got \(value), Excel \(expected)")
+        } else {
+            check(value == expected, "\(place): got \(value), Excel \(expected)")
+        }
+    }
     for (index, sheet) in workbook.sheets.enumerated() {
+        let before = original.sheets[index]
         sheet.cells.forEach { address, cell in
             guard let formula = cell.formula else { return }
             if let reason = report.notRecalculated[FormulaLocation(sheet: index, address: address)] {
                 reasons[reason, default: 0] += 1
                 return
             }
-            guard let cached = formula.cachedValue else { return }
+            guard let cached = formula.cachedValue, !formula.source.contains("RAND") else { return }
             compared += 1
             let place = "\(fixture) \(sheet.name)!\(address.a1) =\(formula.source)"
-            if case .number(let expected) = cached, case .number(let actual) = cell.value {
-                let error = DecimalMath.double(abs(actual - expected)) / max(abs(DecimalMath.double(expected)), 1e-300)
-                check(error <= tolerance || actual == expected, "\(place): got \(actual), Excel \(expected)")
-            } else {
-                check(cell.value == cached, "\(place): got \(cell.value), Excel \(cached)")
+            compare(cell.value, cached, place)
+            // 铺到的每一格也比，大小要一样。
+            checkEqual(sheet.spills[address], before.spills[address], "\(place): the cells it fills")
+            guard let range = before.spills[address] else { return }
+            for row in range.start.row...range.end.row {
+                for column in range.start.column...range.end.column where CellAddress(row: row, column: column) != address {
+                    let cell = CellAddress(row: row, column: column)
+                    compare(sheet.cells[cell]?.value ?? .empty, before.cells[cell]?.value ?? .empty, "\(place), \(cell.a1)")
+                }
             }
         }
     }
     check(compared >= minimum, "\(fixture): compared \(compared) formulas, expected at least \(minimum)")
     print("\(fixture): \(compared) formulas compared with Excel; not calculated: \(reasons.sorted { $0.value > $1.value }.map { "\($0.value)× \($0.key)" })")
+}
+
+/// 把文件夹里每一份工作簿重算一遍，和 Excel 存的结果比，只打印，不算通过没通过。
+@MainActor
+func compareFolderWithExcel(_ folder: URL) {
+    let files = (FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? [])
+        .filter { $0.pathExtension == "xlsx" }.sorted { $0.path < $1.path }
+    let volatile = ["RAND(", "RANDBETWEEN(", "RANDARRAY(", "NOW(", "TODAY("]
+    var compared = 0, wrong = 0
+    var missing: [String: Int] = [:]
+    for file in files {
+        guard let original = try? XLSXReader.read(contentsOf: file) else {
+            print("读不了 \(file.lastPathComponent)")
+            continue
+        }
+        var workbook = original
+        let report = Recalculator.recalculate(&workbook, options: RecalcOptions(today: checkToday))
+        var problems: [String] = []
+        for (index, sheet) in workbook.sheets.enumerated() {
+            sheet.cells.forEach { address, cell in
+                guard let formula = cell.formula, let cached = formula.cachedValue else { return }
+                if let reason = report.notRecalculated[FormulaLocation(sheet: index, address: address)] {
+                    missing[reason, default: 0] += 1
+                    return
+                }
+                guard !volatile.contains(where: { formula.source.uppercased().contains($0) }) else { return }
+                compared += 1
+                var same = cell.value == cached
+                if case .number(let a) = cell.value, case .number(let b) = cached {
+                    let x = DecimalMath.double(a), y = DecimalMath.double(b)
+                    same = a == b || abs(x - y) <= 1e-9 * max(abs(x), abs(y), 1e-6)
+                } else if case .error(let error) = cell.value { same = .error(FormulaElements.storable(error)) == cached }
+                if same, sheet.spills[address] != original.sheets[index].spills[address] { same = false }
+                guard !same else { return }
+                wrong += 1
+                problems.append("    \(sheet.name)!\(address.a1) =\(formula.source.prefix(110)) → \(cell.value), Excel \(cached)"
+                    + (sheet.spills[address] != original.sheets[index].spills[address]
+                        ? " 铺到 \(sheet.spills[address]?.a1 ?? "一格")，Excel \(original.sheets[index].spills[address]?.a1 ?? "一格")" : ""))
+            }
+        }
+        if !problems.isEmpty { print("\(file.lastPathComponent)：\(problems.count) 条不一样\n" + problems.prefix(6).joined(separator: "\n")) }
+    }
+    print("一共 \(files.count) 份，比了 \(compared) 条，\(wrong) 条不一样")
+    print("算不了的：" + missing.sorted { $0.value > $1.value }.prefix(60).map { "\($0.value)× \($0.key)" }.joined(separator: "；"))
 }

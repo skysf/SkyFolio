@@ -58,6 +58,23 @@ private struct PackagePatch {
         // 每张 sheet：没改过的照抄，改过的在原部件上重写，新的生成。
         let baselineSheets = Dictionary(baseline?.sheets.map { ($0.id, $0) } ?? [], uniquingKeysWith: { first, _ in first })
         var strings = SharedStringTable(existing: source.sharedStrings, rich: source.richStrings)
+        // 动态数组的 `cm` 用原来有的那条；没有就加，真有要写的才加。
+        var dynamicArray = source.dynamicArrays.min()
+        func metadataIndex(for sheet: Sheet) throws(XLSXWriteError) -> Int {
+            if let dynamicArray { return dynamicArray }
+            guard sheet.hasDynamicArrays else { return 0 }
+            let index: Int
+            if let path = source.metadataPart {
+                guard let patched = MetadataWriter.appending(to: try read(path)) else { throw XLSXWriteError.unreadablePart(path) }
+                replaced[ExactText(path.lowercased())] = patched.data
+                index = patched.index
+            } else {
+                addPart("metadata", type: MetadataWriter.relationshipType, content: MetadataWriter.contentType, data: MetadataWriter.fresh)
+                index = 1
+            }
+            dynamicArray = index
+            return index
+        }
         var entries: [WorkbookWriter.Entry] = []
         var regenerated: Set<Int> = []
         var structureChanged = false
@@ -67,9 +84,10 @@ private struct PackagePatch {
                 let id = Self.unusedID(&takenIDs)
                 // 复制出来的表带着原表的 `<f>` 记录（Sheet.storedFormulas）：共享公式组、模拟运算表照原样写进副本。
                 let formulas = try FormulaElements.kept(in: sheet, stored: sheet.storedFormulas)
+                let metadata = try metadataIndex(for: sheet)
                 added.append((name, WorksheetWriter.write(sheet, original: nil, baseline: nil,
                                                           defaultRowHeight: workbook.styles.defaultRowHeight,
-                                                          strings: &strings, formulas: formulas)))
+                                                          strings: &strings, formulas: formulas, dynamicArray: metadata)))
                 newRelationships.append(.init(id: id, type: OOXML.worksheetType, target: relative(name)))
                 newOverrides.append((name, OOXML.worksheetContent))
                 entries.append(.init(sheet: sheet, relationshipID: id))
@@ -82,9 +100,11 @@ private struct PackagePatch {
             if let old, old.hasSameContent(as: sheet) { continue }
             guard let original = XMLFragments(try read(part.path)) else { throw XLSXWriteError.unreadablePart(part.path) }
             let formulas = try FormulaElements.kept(in: sheet, stored: sheet.storedFormulas)
+            let metadata = try metadataIndex(for: sheet)
             replaced[ExactText(part.path.lowercased())] = WorksheetWriter.write(sheet, original: original, baseline: old,
                                                                      defaultRowHeight: workbook.styles.defaultRowHeight,
-                                                                     strings: &strings, formulas: formulas)
+                                                                     strings: &strings, formulas: formulas,
+                                                                     dynamicArray: metadata)
             regenerated.insert(sheet.id)
         }
         // 改过表头的表格，部件里的列名跟着换；别的表格的计算列公式也可能引用到这一列，一起过一遍。
@@ -248,6 +268,14 @@ private struct PackagePatch {
     }
 }
 
+private extension Sheet {
+    var hasDynamicArrays: Bool {
+        var found = false
+        cells.forEachUnordered { _, cell in found = found || cell.formula?.isDynamicArray == true }
+        return found
+    }
+}
+
 /// 没有原包时新建一个完整的 xlsx。
 enum FreshPackage {
     static func write(_ workbook: Workbook, now: Date) throws(XLSXWriteError) -> XLSXWriteResult {
@@ -261,7 +289,7 @@ enum FreshPackage {
             let formulas = try FormulaElements.kept(in: sheet, stored: sheet.storedFormulas)
             parts.append(("xl/" + name, WorksheetWriter.write(sheet, original: nil, baseline: nil,
                                                               defaultRowHeight: workbook.styles.defaultRowHeight,
-                                                              strings: &strings, formulas: formulas)))
+                                                              strings: &strings, formulas: formulas, dynamicArray: 1)))
             entries.append(.init(sheet: sheet, relationshipID: "rId\(index + 1)"))
             relationships.append(.init(id: "rId\(index + 1)", type: OOXML.worksheetType, target: name))
             overrides.append(("xl/" + name, OOXML.worksheetContent))
@@ -274,6 +302,11 @@ enum FreshPackage {
             relationships.append(.init(id: "rId\(workbook.sheets.count + 2)", type: OOXML.sharedStringsType,
                                        target: "sharedStrings.xml"))
             overrides.append(("xl/sharedStrings.xml", OOXML.sharedStringsContent))
+        }
+        if workbook.sheets.contains(where: \.hasDynamicArrays) {
+            parts.append(("xl/metadata.xml", MetadataWriter.fresh))
+            relationships.append(.init(id: "rId\(workbook.sheets.count + 3)", type: MetadataWriter.relationshipType, target: "metadata.xml"))
+            overrides.append(("xl/metadata.xml", MetadataWriter.contentType))
         }
         overrides += [("docProps/core.xml", OOXML.coreContent), ("docProps/app.xml", OOXML.appContent)]
 

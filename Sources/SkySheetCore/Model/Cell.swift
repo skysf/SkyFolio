@@ -6,6 +6,8 @@ public struct Cell: Hashable, Sendable {
     public var value: CellValue
     public var formula: CellFormula?
     public var styleIndex: Int
+    /// 这一格是别处的数组公式铺过来的结果（Excel 叫溢出），自己没有内容。重算时先清掉再重新铺（Recalculator 的 ArraySpill）。
+    public var isSpilled = false
 
     public init(value: CellValue = .empty, formula: CellFormula? = nil, styleIndex: Int = 0) {
         self.value = value
@@ -20,8 +22,11 @@ public struct CellFormula: Hashable, Sendable {
     public var source: String
     /// 文件里存的计算结果（腾讯文档 / Excel 算的）。我们算不了的公式就显示它（设计 5.3 节）。
     public var cachedValue: CellValue?
-    /// 数组公式（xlsx 里 `<f t="array" ref="…">`）占的区域。第一版不重算数组公式。
+    /// 数组公式（xlsx 里 `<f t="array" ref="…">`）占的区域。老式的（Excel 里显示成 `{=…}`）是写死的；
+    /// 动态数组的是上一次算完铺到的，重算时跟着变。
     public var arrayRange: CellRange?
+    /// 动态数组（Excel 365）：结果多大就铺多大，挡住了是 #SPILL!。
+    public var isDynamicArray = false
     public var status: FormulaStatus
 
     public init(source: String, cachedValue: CellValue? = nil, arrayRange: CellRange? = nil,

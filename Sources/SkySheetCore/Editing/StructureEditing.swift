@@ -42,9 +42,12 @@ extension Workbook {
 
     /// 先检查、先把要改的公式都算好，最后一起换上去：中途报错时工作簿一点没变。
     public mutating func shiftLines(_ shift: LineShift, sheet index: Int) throws(StructureEditError) -> StructureEditReport {
-        let target = sheets[index]
+        // 动态数组先收成一格，改完重算会照新的位置重新铺；老式数组公式的区域是写死的，不许从中间切开。
+        var target = sheets[index]
+        target.collapseSpills()
         try Self.checkShift(shift, on: target)
         var report = StructureEditReport()
+        sheets[index] = target
         let rewritten = try rewrittenFormulas(for: shift, sheet: index, report: &report)
         let names = try rewrittenNames(for: shift, sheetName: target.name)
 
@@ -52,6 +55,10 @@ extension Workbook {
         sheet.cells = Self.movedCells(of: target, shift, formulas: rewritten[index] ?? [:])
         sheet.richTextSources = Dictionary(uniqueKeysWithValues: target.richTextSources.compactMap { address, entry in
             shift.map(shift.axis.index(of: address)).map { (shift.axis.moving(address, to: $0), entry) }
+        })
+        sheet.spills = Dictionary(uniqueKeysWithValues: target.spills.compactMap { anchor, range in
+            guard let line = shift.map(shift.axis.index(of: anchor)), let moved = shift.map(range) else { return nil }
+            return (shift.axis.moving(anchor, to: line), moved)
         })
         // 原来的 `<f>`（共享公式的 ref、si 这些）按位置写着，格子挪了就对不上：这张表的公式以后照常写。
         sheet.storedFormulas = [:]

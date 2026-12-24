@@ -53,7 +53,8 @@ struct JSONTextMember {
 }
 
 /// 要插进去的新值：字符串、数组、对象三种就够用。
-enum JSONNewValue {
+/// `Sendable` 要写明：它自己套自己，Xcode 26 的编译器推断不出来时会报 circular reference（看文件怎么分批，时有时无）。
+enum JSONNewValue: Sendable {
     case string(String)
     case array([JSONNewValue])
     case object([(key: String, value: JSONNewValue)])

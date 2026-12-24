@@ -88,7 +88,7 @@ func structureLockChecks() {
 
 // MARK: - 现拼一个工作簿
 
-private let mainNamespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+let mainNamespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 private let relationshipNamespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 private let packageNamespace = "http://schemas.openxmlformats.org/package/2006/relationships"
 

@@ -17,6 +17,10 @@ final class WorksheetPart: XMLScanHandler {
     private let sharedStrings: [String]
     private let richIndices: Set<Int>
     private let dateSystem: DateSystem
+    /// 哪些 `cm` 编号的意思是动态数组（MetadataPart）。
+    private let dynamicArrays: Set<Int>
+    /// 多于一格的数组公式：读完整张表再认出它们铺到的格子。
+    private var arrays: [(anchor: CellAddress, range: CellRange)] = []
 
     private var filter = FilterScan()
     private var inCustomViews = false
@@ -34,17 +38,19 @@ final class WorksheetPart: XMLScanHandler {
         let address: CellAddress
         let type: String?
         let style: Int
+        let metadata: Int?
         var value: String?
         var formula: String?
         var formulaAttributes: [String: String]?
         var inlineText = ""
     }
 
-    init(sheet: Sheet, sharedStrings: [String], richIndices: Set<Int> = [], dateSystem: DateSystem) {
+    init(sheet: Sheet, sharedStrings: [String], richIndices: Set<Int> = [], dateSystem: DateSystem, dynamicArrays: Set<Int> = []) {
         self.sheet = sheet
         self.sharedStrings = sharedStrings
         self.richIndices = richIndices
         self.dateSystem = dateSystem
+        self.dynamicArrays = dynamicArrays
     }
 
     func start(_ element: String, attributes: [String: String]) {
@@ -61,7 +67,8 @@ final class WorksheetPart: XMLScanHandler {
         case "c":
             let address = attributes["r"].flatMap { CellAddress(a1: $0) } ?? CellAddress(row: max(row, 0), column: nextColumn)
             nextColumn = address.column + 1
-            cell = PendingCell(address: address, type: attributes["t"], style: attributes["s"].flatMap { Int($0) } ?? 0)
+            cell = PendingCell(address: address, type: attributes["t"], style: attributes["s"].flatMap { Int($0) } ?? 0,
+                               metadata: attributes["cm"].flatMap { Int($0) })
         case "f":
             cell?.formulaAttributes = attributes
         case "is":
@@ -100,7 +107,9 @@ final class WorksheetPart: XMLScanHandler {
         case "is": inInlineString = false
         case "rPh": phoneticDepth -= 1
         case "c": finishCell()
-        case "sheetData": resolveSharedFormulas()
+        case "sheetData":
+            resolveSharedFormulas()
+            markSpilledCells()
         case "customSheetViews": inCustomViews = false
         case "autoFilter": if !inCustomViews, let rows = filter.finish() { sheet.filteredRows.append(rows) }
         default: break
@@ -126,7 +135,12 @@ final class WorksheetPart: XMLScanHandler {
                 }
                 sharedCells.append((pending.address, index, source.isEmpty, plain))
             case "array":
-                formula = CellFormula(source: source, arrayRange: attributes["ref"].flatMap { CellRange(a1: $0) })
+                let range = attributes["ref"].flatMap { CellRange(a1: $0) }
+                var array = CellFormula(source: source, arrayRange: range)
+                array.isDynamicArray = pending.metadata.map(dynamicArrays.contains) ?? false
+                if array.isDynamicArray, range == nil { array.arrayRange = CellRange(pending.address) }
+                formula = array
+                if let range, range.start == pending.address, range.start != range.end { arrays.append((pending.address, range)) }
             default:
                 break
             }
@@ -161,7 +175,7 @@ final class WorksheetPart: XMLScanHandler {
             return pending.value.flatMap(isoDate).map(CellValue.number) ?? .empty
         default:
             guard let text = pending.value else { return .empty }
-            return DecimalMath.parse(text).map(CellValue.number) ?? .text(text)
+            return XLSXNumber.parse(text).map(CellValue.number) ?? .text(text)
         }
     }
 
@@ -185,6 +199,23 @@ final class WorksheetPart: XMLScanHandler {
                 attributes: attributes, source: formula.source, arrayRange: formula.arrayRange,
                 shared: .init(group: index, master: master, follower: follower,
                               unknown: follower && exact[index] != true))
+        }
+    }
+
+    /// 数组公式铺到的格子在文件里只有值（RANDARRAY 这类的还有个没有原文的 `<f ca="1"/>`）：标出来，重算时才知道它们不是内容。
+    /// 只看已经有的格子，`ref` 写得再大也不展开。
+    private func markSpilledCells() {
+        for (anchor, range) in arrays {
+            for (address, var cell) in sheet.cells.entries(in: range) where address != anchor {
+                if let formula = cell.formula {
+                    guard formula.source.isEmpty, storedFormulas[address]?.attributes["t"] == nil else { continue }
+                    cell.formula = nil
+                    storedFormulas[address] = nil
+                }
+                cell.isSpilled = true
+                sheet.cells[address] = cell
+            }
+            sheet.spills[anchor] = range
         }
     }
 

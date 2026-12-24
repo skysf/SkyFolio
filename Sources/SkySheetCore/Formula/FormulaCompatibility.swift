@@ -48,7 +48,7 @@ extension Workbook {
                     reasons[location] = [.sharedFollower(master: shared.master)]
                 } else if record.attributes["t"] == "array", record.arrayRange == nil {
                     // 即使文件漏了 ref、原文又恰好可以当标量解析，也不能当作支持数组求值。
-                    reasons[location] = [.array(nil)]
+                    reasons[location] = [.arrayWithoutRange]
                 }
             }
             for (address, range) in sheet.lockedSharedFormulaRanges {
@@ -70,8 +70,7 @@ extension Workbook {
         case .call(let name, let arguments):
             guard let spec = FunctionLibrary.spec(named: name) else { return nil }
             if let issue = spec.argumentCountIssue(arguments.count) { return issue }
-            if let issue = arguments.lazy.compactMap({ staticCallIssue($0) }).first { return issue }
-            return spec.returnsArray?(arguments) == true ? .unsupportedArrayResult(function: name) : nil
+            return arguments.lazy.compactMap { staticCallIssue($0) }.first
         case .negate(let operand), .unaryPlus(let operand), .percent(let operand):
             return staticCallIssue(operand)
         case .binary(_, let left, let right):

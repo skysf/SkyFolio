@@ -51,6 +51,9 @@
   在 `Sources/SkySheetChecks/UI/` 加断言，再到唯一套件入口 `UI/main.swift` 注册；SPM 换入口编译同一份 App 源文件，
   不启动文档恢复或 MCP、不接系统剪贴板。
 - 公式支持情况查询：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --formula-support`，覆盖函数目录、兼容性诊断、共享公式和 MCP 协议；App 的分派、查询和跳转随 `nice -n 10 scripts/check-ui.sh ai` 检查。
+- 和 Excel 对照：`Fixtures/IronCalc/` 里由 Excel 存的工作簿随 `--formula-checks` 逐格比。查函数时，把 IronCalc 仓库的
+  `xlsx/tests/calc_tests` 下载到临时目录，跑 `nice -n 10 .build/debug/SkySheetChecks --compare-excel <目录>`，它列出每一条和 Excel
+  不一样的（分几个子目录同时跑，一分钟内完）。剩下的差异是哪几类，见 `docs/plans/2026-12-24-excel-formulas.md`「对照」。
 - Markdown 编辑：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --markdown-writing`，核对字节往返、保存、恢复和 MCP 清单。Mac 编辑器和 MCP 分派用 `nice -n 10 scripts/check-ui.sh reader`。
 - 文档预览：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --readers`，覆盖 Markdown、Word、
   MCP、共用 OPC/XML 影响的工作簿读写。Mac 离屏预览和实际 MCP 分派用 `nice -n 10 scripts/check-ui.sh reader`。

@@ -73,27 +73,32 @@ enum Annuity {
     /// 上面那个等式左边的值。RATE 求的就是让它等于 0 的 r。r 趋于 0 时取极限：present + payment·n + future。
     static func balance(rate: Double, periods: Double, payment: Double, present: Double, future: Double,
                         type: Double) -> Double {
-        if abs(rate) < 1e-12 { return present + payment * periods + future }
-        let growth = pow(1 + rate, periods)
-        return present * growth + payment * (1 + rate * type) * (growth - 1) / rate + future
+        if rate == 0 { return present + payment * periods + future }
+        let gain = gain(rate, periods)
+        return present * (gain + 1) + payment * (1 + rate * type) * gain / rate + future
+    }
+
+    /// (1+r)^n − 1。利率极小时先算 (1+r)^n 再减 1，有效位几乎丢光：月利率 1e-10 的 PMT 第 7 位就不对了。
+    private static func gain(_ rate: Double, _ periods: Double) -> Double {
+        rate > -1 ? expm1(periods * log1p(rate)) : pow(1 + rate, periods) - 1
     }
 
     static func payment(rate: Double, periods: Double, present: Double, future: Double, type: Double) -> Double {
         if rate == 0 { return -(present + future) / periods }
-        let growth = pow(1 + rate, periods)
-        return -(future + present * growth) * rate / ((1 + rate * type) * (growth - 1))
+        let gain = gain(rate, periods)
+        return -(future + present * (gain + 1)) * rate / ((1 + rate * type) * gain)
     }
 
     static func futureValue(rate: Double, periods: Double, payment: Double, present: Double, type: Double) -> Double {
         if rate == 0 { return -(present + payment * periods) }
-        let growth = pow(1 + rate, periods)
-        return -(present * growth + payment * (1 + rate * type) * (growth - 1) / rate)
+        let gain = gain(rate, periods)
+        return -(present * (gain + 1) + payment * (1 + rate * type) * gain / rate)
     }
 
     static func presentValue(rate: Double, periods: Double, payment: Double, future: Double, type: Double) -> Double {
         if rate == 0 { return -(future + payment * periods) }
-        let growth = pow(1 + rate, periods)
-        return -(future + payment * (1 + rate * type) * (growth - 1) / rate) / growth
+        let gain = gain(rate, periods)
+        return -(future + payment * (1 + rate * type) * gain / rate) / (gain + 1)
     }
 
     static func periods(rate: Double, payment: Double, present: Double, future: Double, type: Double) throws(CellError) -> Double {

@@ -78,7 +78,7 @@ public enum CellInput: Equatable, Sendable {
 extension CellInput {
     /// 公式显示原文；日期显示成日期；别的数字显示全精度（不按格式四舍五入），和 Excel 的公式栏一样。
     public static func editingText(_ cell: Cell, styles: StyleTable, dateSystem: DateSystem) -> String {
-        if let formula = cell.formula { return "=" + formula.source }
+        if let formula = cell.formula { return "=" + FormulaRewriter.displayForm(formula.source) }
         switch cell.value {
         case .empty: return ""
         case .text(let text):

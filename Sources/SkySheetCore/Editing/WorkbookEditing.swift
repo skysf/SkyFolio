@@ -12,6 +12,8 @@ extension Workbook {
     public mutating func enter(_ input: CellInput, at address: CellAddress, sheet index: Int) {
         let target = sheets[index].merges.first { $0.contains(address) }?.start ?? address
         var cell = sheets[index].cells[target] ?? Cell()
+        // 在数组公式铺到的格子里输入：这一格从此有自己的内容，数组公式被挡住，变成 #SPILL!。
+        cell.isSpilled = false
         switch input {
         case .clear:
             cell.value = .empty
@@ -21,7 +23,13 @@ extension Workbook {
             cell.formula = nil
         case .formula(let source):
             let table = sheets[index].tables.first { $0.range.contains(target) }
-            cell.formula = CellFormula(source: FormulaRewriter.canonicalTableReferences(in: source, inside: table?.name))
+            var formula = CellFormula(source: FormulaRewriter.canonicalTableReferences(in: source, inside: table?.name))
+            // Excel 365 里可能得出多个值的公式都按动态数组算、按动态数组存（FormulaArrays）。
+            if isDynamicArray(formula.source, at: FormulaLocation(sheet: index, address: target)) {
+                formula.isDynamicArray = true
+                formula.arrayRange = CellRange(target)
+            }
+            cell.formula = formula
             cell.value = .empty
         case .number(let number, let format):
             cell.value = .number(number)
@@ -33,11 +41,18 @@ extension Workbook {
         sheets[index].cells[target] = cell == Cell() ? nil : cell
     }
 
+    func isDynamicArray(_ source: String, at location: FormulaLocation) -> Bool {
+        guard case .success(let node) = FormulaParseCache.shared.parse(source),
+              let bound = try? ReferenceBinder(self).bind(node, at: location) else { return false }
+        return FormulaArrays.isDynamic(bound)
+    }
+
     /// 清空一块的值和公式，样式留着（Delete 键）。
     public mutating func clearContents(_ range: CellRange, sheet index: Int) {
         for (address, var cell) in sheets[index].cells.entries(in: range) {
             cell.value = .empty
             cell.formula = nil
+            cell.isSpilled = false
             sheets[index].cells[address] = cell.styleIndex == 0 ? nil : cell
         }
     }

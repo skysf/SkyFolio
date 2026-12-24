@@ -33,8 +33,10 @@ enum MCPWriteTools {
                     =RATE(Loan!C5,-Loan!F5,Loan!B5)*12, so the user can trace every number. Other strings are read \
                     like typing ("12%", "2025-12-01"; "'00123" stays text); numbers are numbers; null clears a cell. \
                     fill_down_to=<row> copies the last written row down to that row with references shifted, like \
-                    dragging the fill handle. Returns the written range, the values the formulas produced, and the \
-                    cells that ended up with errors.
+                    dragging the fill handle. A formula that gives several values (FILTER, SORT, UNIQUE, SEQUENCE, \
+                    =A2:A9*2) is written once and fills the cells below and to the right by itself: leave those empty, \
+                    #SPILL! means something is in the way. Returns the written range, the values the formulas \
+                    produced (fills is the range an array covers), and the cells that ended up with errors.
                     """,
                 input: MCPSchema.object([
                     "sheet": MCPSchema.sheet,

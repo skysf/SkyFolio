@@ -31,7 +31,7 @@ struct ReferenceBinder {
     /// 没有按名字写的引用时原样返回。认不出名字、或者名字的写法我们还算不了，抛出原因。
     func bind(_ node: FormulaNode, at location: FormulaLocation) throws(FormulaSupportReason) -> FormulaNode {
         guard Self.needsBinding(node) else { return node }
-        return try bind(node, at: location, inside: [])
+        return try bind(node, at: location, inside: [], variables: [])
     }
 
     private static func needsBinding(_ node: FormulaNode) -> Bool {
@@ -39,32 +39,58 @@ struct ReferenceBinder {
         case .structured, .name, .dynamicRange: true
         case .negate(let operand), .unaryPlus(let operand), .percent(let operand): needsBinding(operand)
         case .binary(_, let left, let right): needsBinding(left) || needsBinding(right)
-        case .call(_, let arguments): arguments.contains(where: needsBinding)
-        case .number, .text, .bool, .error, .reference, .missing: false
+        case .call(let name, let arguments): name == "LET" || arguments.contains(where: needsBinding)
+        case .number, .text, .bool, .error, .array, .reference, .missing, .binding, .variable: false
         }
     }
 
-    /// `inside`：正在展开哪几个名称，名称绕回自己时停下。
-    private func bind(_ node: FormulaNode, at location: FormulaLocation,
-                      inside: Set<String>) throws(FormulaSupportReason) -> FormulaNode {
+    /// `inside`：正在展开哪几个名称，名称绕回自己时停下。`variables`：外面的 LET 起了哪些名字。
+    private func bind(_ node: FormulaNode, at location: FormulaLocation, inside: Set<String>,
+                      variables: Set<String>) throws(FormulaSupportReason) -> FormulaNode {
+        func bound(_ node: FormulaNode) throws(FormulaSupportReason) -> FormulaNode {
+            try bind(node, at: location, inside: inside, variables: variables)
+        }
         switch node {
         case .structured(let reference): return try area(of: reference, at: location)
-        case .name(let name): return try resolve(name, at: location, inside: inside)
-        case .negate(let operand): return .negate(try bind(operand, at: location, inside: inside))
-        case .unaryPlus(let operand): return .unaryPlus(try bind(operand, at: location, inside: inside))
-        case .percent(let operand): return .percent(try bind(operand, at: location, inside: inside))
-        case .binary(let op, let left, let right):
-            return .binary(op, try bind(left, at: location, inside: inside), try bind(right, at: location, inside: inside))
+        case .name(let name):
+            let key = Self.variableKey(name)
+            return variables.contains(key) ? .variable(key) : try resolve(name, at: location, inside: inside)
+        case .negate(let operand): return .negate(try bound(operand))
+        case .unaryPlus(let operand): return .unaryPlus(try bound(operand))
+        case .percent(let operand): return .percent(try bound(operand))
+        case .binary(let op, let left, let right): return .binary(op, try bound(left), try bound(right))
         case .dynamicRange(let left, let right):
-            let first = try bind(left, at: location, inside: inside)
-            let last = try bind(right, at: location, inside: inside)
+            let first = try bound(left), last = try bound(right)
             return spanning(first, last, on: location.sheet) ?? .dynamicRange(first, last)
+        case .call("LET", let arguments):
+            return try binding(arguments, at: location, inside: inside, variables: variables)
         case .call(let name, let arguments):
-            var bound: [FormulaNode] = []
-            for argument in arguments { bound.append(try bind(argument, at: location, inside: inside)) }
-            return .call(name, bound)
-        case .number, .text, .bool, .error, .reference, .missing: return node
+            var result: [FormulaNode] = []
+            for argument in arguments { result.append(try bound(argument)) }
+            return .call(name, result)
+        case .number, .text, .bool, .error, .array, .reference, .missing, .binding, .variable: return node
         }
+    }
+
+    /// LET(名字1, 值1, …, 最后要算的)：前面起的名字后面都能用，同名的盖掉工作簿里定义的名称。
+    private func binding(_ arguments: [FormulaNode], at location: FormulaLocation, inside: Set<String>,
+                         variables: Set<String>) throws(FormulaSupportReason) -> FormulaNode {
+        guard arguments.count >= 3, !arguments.count.isMultiple(of: 2), let body = arguments.last else {
+            throw .argumentCount("LET", 3...253, arguments.count)
+        }
+        var names: [String] = [], values: [FormulaNode] = []
+        for index in stride(from: 0, to: arguments.count - 1, by: 2) {
+            guard case .name(let name) = arguments[index] else { throw .function("LET without a name") }
+            values.append(try bind(arguments[index + 1], at: location, inside: inside, variables: variables.union(names)))
+            names.append(Self.variableKey(name))
+        }
+        return .binding(names, values, try bind(body, at: location, inside: inside, variables: variables.union(names)))
+    }
+
+    /// 文件里 LET 的名字带 `_xlpm.` 前缀，界面上不带。
+    static func variableKey(_ name: String) -> String {
+        let key = Self.key(name)
+        return key.hasPrefix("_xlpm.") ? String(key.dropFirst(6)) : key
     }
 
     // MARK: - 表格
@@ -138,7 +164,7 @@ struct ReferenceBinder {
         }
         // 相对引用按公式所在的格子平移，很少见，Excel 界面里也不容易建出来：不猜。
         guard !Self.hasRelativeReference(node) else { throw .relativeDefinedName(name) }
-        return try bind(node, at: location, inside: inside.union([key]))
+        return try bind(node, at: location, inside: inside.union([key]), variables: [])
     }
 
     private static func hasRelativeReference(_ node: FormulaNode) -> Bool {
@@ -151,7 +177,7 @@ struct ReferenceBinder {
         case .binary(_, let left, let right), .dynamicRange(let left, let right):
             return hasRelativeReference(left) || hasRelativeReference(right)
         case .call(_, let arguments): return arguments.contains(where: hasRelativeReference)
-        case .number, .text, .bool, .error, .missing, .name, .structured: return false
+        case .number, .text, .bool, .error, .array, .missing, .name, .structured, .binding, .variable: return false
         }
     }
 

@@ -18,7 +18,14 @@ enum FormulaElements {
     /// 写的是公式缓存。界面用于表示无缓存的 #NAME? 也不能补进原文件。
     static func cachedValueForWrite(_ formula: CellFormula, displayedValue: CellValue) -> CellValue {
         if case .notRecalculated = formula.status { return formula.cachedValue ?? .empty }
+        if case .error(let error) = displayedValue { return .error(storable(error)) }
         return displayedValue
+    }
+
+    /// #SPILL!、#CALC! 是新版 Excel 才有的错误，它自己在文件里也写成 #VALUE!（另外用元数据说明是哪一种），重算时再显示出来。
+    static func storable(_ error: CellError) -> CellError {
+        if case .other = error { return .value }
+        return error
     }
 
     static func kept(in sheet: Sheet, stored: [CellAddress: StoredFormula]) throws(XLSXWriteError)

@@ -23,10 +23,18 @@ struct FormulaLayout: Equatable {
     struct Entry: Equatable {
         let source: String
         let arrayRange: CellRange?
+        let isDynamicArray: Bool
+
+        init(_ formula: CellFormula) {
+            source = formula.source
+            arrayRange = formula.arrayRange
+            isDynamicArray = formula.isDynamicArray
+        }
 
         /// 原文按标量比（ExactText）：规范等价、写法不同的两个公式切出来的词可能不一样，不能当成「没变」接着用旧计划。
         static func == (lhs: Entry, rhs: Entry) -> Bool {
             ExactText(lhs.source) == ExactText(rhs.source) && lhs.arrayRange == rhs.arrayRange
+                && lhs.isDynamicArray == rhs.isDynamicArray
         }
     }
 
@@ -62,7 +70,7 @@ struct FormulaLayout: Equatable {
         var rows: SheetFormulas = [:]
         cells.forEachUnordered { address, cell in
             guard let formula = cell.formula else { return }
-            rows[address.row, default: [:]][address.column] = Entry(source: formula.source, arrayRange: formula.arrayRange)
+            rows[address.row, default: [:]][address.column] = Entry(formula)
         }
         return rows
     }
@@ -72,7 +80,7 @@ struct FormulaLayout: Equatable {
         var columns: [Int: Entry] = [:]
         cells.forEach(inRowUnordered: row) { column, cell in
             guard let formula = cell.formula else { return }
-            columns[column] = Entry(source: formula.source, arrayRange: formula.arrayRange)
+            columns[column] = Entry(formula)
         }
         return columns.isEmpty ? nil : columns
     }
@@ -120,8 +128,9 @@ struct SubtotalReferences {
     }
 
     mutating func record(_ location: FormulaLocation, source: String, parsed: Result<FormulaNode, FormulaSyntaxError>) {
+        // 小计不算别的小计，AGGREGATE 也是一种。
         let presence: FormulaCallPresence = switch parsed {
-        case .success(let node): node.containsCall("SUBTOTAL") ? .present : .absent
+        case .success(let node): node.containsCall("SUBTOTAL") || node.containsCall("AGGREGATE") ? .present : .absent
         case .failure: FormulaLexer.callPresence("SUBTOTAL", in: source)
         }
         switch presence {
@@ -148,6 +157,15 @@ struct RecalcPlan {
         }
     }
 
+    /// 数组公式的结果往哪铺：写死的一块，还是多大铺多大。
+    enum ArrayKind: Equatable {
+        case fixed(CellRange)
+        case dynamic
+    }
+
+    private(set) var arrays: [FormulaLocation: ArrayKind] = [:]
+    /// 有 INDIRECT、OFFSET 这类指到哪要算了才知道的引用：依赖收集不全，要多算一遍直到不变（Recalculator）。
+    private(set) var hasUnknownReferences = false
     private(set) var parsed: [FormulaLocation: FormulaNode] = [:]
     /// 算不了的公式和原因。它们显示文件里的缓存值（设计 5.3 节）。
     private(set) var unsupported: [FormulaLocation: Unsupported] = [:]
@@ -164,14 +182,18 @@ struct RecalcPlan {
         // 每张 sheet 上哪些格子有公式：sheet → 列 → 行（从小到大）。找依赖时按列二分查找。
         var formulaCells: [Int: [Int: [Int]]] = [:]
         let binder = ReferenceBinder(workbook)
+        // 多于一格的数组公式：谁读到了它铺的地方，谁就要排在它后面。按上一次铺到的算，这次变了就再排一次（Recalculator）。
+        var spilled: [Int: [(range: CellRange, anchor: FormulaLocation)]] = [:]
         for (location, formula) in layout.formulas {
             formulaCells[location.sheet, default: [:]][location.address.column, default: []].append(location.address.row)
             let result = parseCache.parse(formula.source)
             subtotalReferences.record(location, source: formula.source, parsed: result)
-            if let range = formula.arrayRange {
-                unsupported[location] = Unsupported(.array(range))
-                continue
+            if formula.isDynamicArray {
+                arrays[location] = .dynamic
+            } else if let range = formula.arrayRange {
+                arrays[location] = .fixed(range)
             }
+            if let range = formula.arrayRange, range.start != range.end { spilled[location.sheet, default: []].append((range, location)) }
             switch result {
             case .failure(let error):
                 unsupported[location] = Unsupported(.syntax(error))
@@ -180,6 +202,7 @@ struct RecalcPlan {
                     let node = try binder.bind(written, at: location)
                     if let reason = Self.unsupportedReason(node, workbook: workbook) { throw reason }
                     parsed[location] = node
+                    hasUnknownReferences = hasUnknownReferences || Self.hasUnknownReferences(node)
                 } catch {
                     unsupported[location] = Unsupported(error)
                 }
@@ -198,8 +221,11 @@ struct RecalcPlan {
             var found: [FormulaLocation] = []
             var possible: [FormulaLocation] = []
             Self.forEachReference(in: node) { name, range, use in
-                guard let sheet = name.map({ workbook.sheetIndex(named: $0) }) ?? location.sheet,
-                      let columns = formulaColumns[sheet] else { return }
+                guard let sheet = name.map({ workbook.sheetIndex(named: $0) }) ?? location.sheet else { return }
+                for (covered, anchor) in spilled[sheet] ?? [] where covered.intersection(range) != nil && !range.contains(anchor.address) {
+                    if use == .possibleTarget { possible.append(anchor) } else { found.append(anchor) }
+                }
+                guard let columns = formulaColumns[sheet] else { return }
                 for (column, rows) in columns where (range.start.column...range.end.column).contains(column) {
                     var index = rows.lowerBound(of: range.start.row)
                     while index < rows.count, rows[index] <= range.end.row {
@@ -250,8 +276,10 @@ struct RecalcPlan {
             return .definedName(name)
         case .structured(let reference):
             return .unknownTable(reference.table ?? "")
-        case .dynamicRange:
-            return .dynamicRange
+        case .dynamicRange(let first, let last):
+            return unsupportedReason(first, workbook: workbook) ?? unsupportedReason(last, workbook: workbook)
+        case .binding(_, let values, let body):
+            return values.lazy.compactMap { unsupportedReason($0, workbook: workbook) }.first ?? unsupportedReason(body, workbook: workbook)
         case .reference(let reference):
             if let sheet = reference.sheet, workbook.sheetIndex(named: sheet) == nil {
                 return .missingSheet(sheet)
@@ -261,8 +289,18 @@ struct RecalcPlan {
             return unsupportedReason(operand, workbook: workbook)
         case .binary(_, let left, let right):
             return unsupportedReason(left, workbook: workbook) ?? unsupportedReason(right, workbook: workbook)
-        case .number, .text, .bool, .error, .missing:
+        case .number, .text, .bool, .error, .array, .missing, .variable:
             return nil
+        }
+    }
+
+    private static func hasUnknownReferences(_ node: FormulaNode) -> Bool {
+        switch node {
+        case .call(let name, let arguments): name == "OFFSET" || name == "INDIRECT" || arguments.contains(where: hasUnknownReferences)
+        case .negate(let operand), .unaryPlus(let operand), .percent(let operand): hasUnknownReferences(operand)
+        case .binary(_, let left, let right), .dynamicRange(let left, let right): hasUnknownReferences(left) || hasUnknownReferences(right)
+        case .binding(_, let values, let body): hasUnknownReferences(body) || values.contains(where: hasUnknownReferences)
+        case .number, .text, .bool, .error, .array, .reference, .structured, .missing, .name, .variable: false
         }
     }
 
@@ -277,23 +315,36 @@ struct RecalcPlan {
             if use != .expandedTarget { body(reference.sheet, reference.range, use) }
         case .unaryPlus(let operand): forEachReference(in: operand, use: use, body)
         case .negate(let operand), .percent(let operand): forEachReference(in: operand, body)
-        case .binary(_, let left, let right), .dynamicRange(let left, let right):
+        case .binary(_, let left, let right):
             forEachReference(in: left, body)
             forEachReference(in: right, body)
+        case .dynamicRange(let first, let last):
+            // 两头各自可能落在哪都知道：整块围起来都算读到了。不知道的（OFFSET）靠多算一遍。
+            if case .reference(let sheet, let start, _) = referenceBounds(of: first),
+               case .reference(let other, let end, _) = referenceBounds(of: last), sheet == other || other == nil {
+                body(sheet, start.union(end), use)
+            }
+            forEachReference(in: first, use: .expandedTarget, body)
+            forEachReference(in: last, use: .expandedTarget, body)
+        case .binding(_, let values, let calculation):
+            for value in values { forEachReference(in: value, body) }
+            forEachReference(in: calculation, body)
         case .call(let name, let arguments):
             let target = expandedTarget(of: name, arguments: arguments)
+            let parameters = FunctionLibrary.spec(named: name)?.parameters ?? .values
             for (index, argument) in arguments.enumerated() {
+                if parameters[index] == .position, case .reference = argument { continue }
                 if index == 2, case .range(let sheet, let range, let possible) = target {
                     body(sheet, range, possible ? .possibleTarget : .ordinary)
                     // 展开的范围已经覆盖目标；INDEX 的行列参数还需要单独收集依赖。
                     forEachReference(in: argument, use: .expandedTarget, body)
-                } else if name == "SUBTOTAL", index > 0 {
+                } else if name == "SUBTOTAL" || name == "AGGREGATE", index > 0 {
                     forEachReference(in: argument, use: .subtotal, body)
                 } else {
                     forEachReference(in: argument, use: name == "INDEX" && index == 0 ? use : .ordinary, body)
                 }
             }
-        case .number, .text, .bool, .error, .missing, .name, .structured: break
+        case .number, .text, .bool, .error, .array, .missing, .name, .structured, .variable: break
         }
     }
 
@@ -327,7 +378,7 @@ struct RecalcPlan {
             }
             return .reference(sheet: sheet, bounds: area, selection: .possibleCell)
         case .call(let name, _): return FunctionLibrary.spec(named: name)?.canReturnReference == false ? .scalar : .unknown
-        case .name, .structured, .dynamicRange: return .unknown
+        case .name, .structured, .dynamicRange, .variable, .binding: return .unknown
         default: return .scalar
         }
     }

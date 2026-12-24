@@ -43,6 +43,7 @@ enum DateRenderer {
             case .literal(let text): result += text
             case .date(let part): result += text(part, date: date, clock: clock, twelveHour: twelveHour, system: system)
             case .decimalPoint: result += "."
+            case .comma: result += ","   // mmmm d, yyyy：日期格式里的逗号就是逗号，不是千分位
             default: break
             }
         }

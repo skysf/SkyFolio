@@ -29,6 +29,8 @@ public struct Sheet: Hashable, Sendable {
     public var storedFormulas: [CellAddress: StoredFormula]
     /// 这张表上的 Excel「表格」（SheetTable）。插删行列在有表格的表上本来就不许做（StructureLock），区域不会变。
     public var tables: [SheetTable] = []
+    /// 上一次重算时数组公式铺到了哪：起始格 → 整块（含起始格）。只记多于一格的。起始格的公式删掉以后，靠它找到要清掉的格子。
+    public var spills: [CellAddress: CellRange] = [:]
 
     public init(id: Int, name: String, role: SheetRole = .original) {
         self.id = id
