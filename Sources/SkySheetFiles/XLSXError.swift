@@ -23,6 +23,8 @@ extension XLSXError {
         case .missingPart(let part): self = .missingPart(part)
         case .malformedXML(let part, let line, let reason): self = .malformedXML(part: part, line: line, reason: reason)
         case .partLimit(let part): self = .malformedXML(part: part, line: 0, reason: "Part exceeds the reading limit")
+        // 只有改 Word 重新打包时才有，读表格见不到。
+        case .rewriteMismatch(let part): self = .missingPart(part)
         }
     }
 }

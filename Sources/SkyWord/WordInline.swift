@@ -120,7 +120,7 @@ extension WordDocumentReader {
         if node.name == "pict", described == nil, node.firstDescendant(where: { labels.contains($0.name) }) == nil {
             return Text(unsupported("legacy drawing"))
         }
-        let slot = builder.reserve(.image)
+        let slot = reserve(.image, for: node)
         let id = builder.id(at: slot)
         let description = alt.isEmpty ? "[Image \(id)]" : "[Image \(id): \(alt)]"
         builder.fill(slot, text: description)

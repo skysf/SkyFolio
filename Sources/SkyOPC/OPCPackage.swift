@@ -101,6 +101,13 @@ public struct Relationship: Equatable, Sendable {
     public let target: String
     public let isExternal: Bool
 
+    public init(id: String, type: String, target: String, isExternal: Bool) {
+        self.id = id
+        self.type = type
+        self.target = target
+        self.isExternal = isExternal
+    }
+
     /// 关系类型按结尾认：过渡版的 `…/officeDocument/2006/relationships/worksheet` 和严格版的
     /// `http://purl.oclc.org/ooxml/officeDocument/relationships/worksheet` 都要认。
     public func hasType(_ name: String) -> Bool {

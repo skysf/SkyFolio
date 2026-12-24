@@ -12,6 +12,11 @@ struct WordStyles {
             depth = node?.child("numPr")?.child("ilvl")?.val.flatMap(Int.init)
         }
 
+        init(numbering: String, depth: Int) {
+            self.numbering = numbering
+            self.depth = depth
+        }
+
         mutating func inherit(_ other: Properties) {
             if outline == nil { outline = other.outline }
             if numbering == nil { numbering = other.numbering }
@@ -107,11 +112,17 @@ struct WordNumbering {
         }
     }
 
+    /// 给 AI 读的写法：缩进、编号、后面的空格连在一起。
     mutating func prefix(_ properties: WordStyles.Properties) -> String {
-        guard let id = properties.numbering, id != "0" else { return "" }
+        guard let marker = marker(properties) else { return "" }
+        return String(repeating: "  ", count: marker.depth) + marker.text + marker.suffix
+    }
+
+    /// 这一段前面的编号。每段都得按先后问一次：后面的编号是接着前面数的。
+    mutating func marker(_ properties: WordStyles.Properties) -> (text: String, suffix: String, depth: Int)? {
+        guard let id = properties.numbering, id != "0" else { return nil }
         let depth = min(8, max(0, properties.depth ?? 0))
-        let indent = String(repeating: "  ", count: depth)
-        guard let levels = definitions[id], let level = levels[depth] else { return indent + "• " }
+        guard let levels = definitions[id], let level = levels[depth] else { return ("•", " ", depth) }
         var values = counters[id, default: [:]]
         // lvlRestart 用从 1 开始的级别；0 表示该级一直续号。
         for child in values.keys where child > depth {
@@ -121,17 +132,27 @@ struct WordNumbering {
         values[depth] = values[depth].map { $0 + 1 } ?? level.start
         counters[id] = values
         if level.format == "bullet" {
-            let value = level.pattern.unicodeScalars.contains { $0.value >= 0xF000 && $0.value <= 0xF0FF } ? "•" : level.pattern
-            return indent + value + level.suffix
+            return (Self.bullet(level.pattern), level.suffix, depth)
         }
-        if level.format == "none" { return indent }
+        if level.format == "none" { return ("", "", depth) }
         var marker = level.pattern
         for rank in 0...8 {
             let value = values[rank] ?? levels[rank]?.start ?? 1
             marker = marker.replacingOccurrences(of: "%\(rank + 1)",
                                                 with: Self.format(value, as: level.legal ? "decimal" : levels[rank]?.format ?? "decimal"))
         }
-        return indent + marker + level.suffix
+        return (marker, level.suffix, depth)
+    }
+
+    /// 项目符号多半是符号字体里的一个编码，换成普通的字；Word 第二级的空心圆是 Courier New 的字母 o。
+    private static func bullet(_ pattern: String) -> String {
+        switch pattern {
+        case "o": "◦"
+        case "\u{F0A7}": "▪"
+        case "\u{F0FC}": "✓"
+        case "\u{F0D8}": "➢"
+        default: pattern.unicodeScalars.contains { (0xF000...0xF0FF).contains($0.value) } ? "•" : pattern
+        }
     }
 
     private static func format(_ value: Int, as format: String) -> String {

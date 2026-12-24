@@ -37,7 +37,14 @@ public enum DocxReader {
     }
 }
 
-final class WordPackage {
+/// 读取器从哪取部件：文件里的字节（`WordPackage`），或者正在改的这一份（`EditedWordParts`）。
+protocol WordParts: AnyObject {
+    func relationships(of part: String) throws -> [Relationship]
+    func read(_ path: String) throws -> WordElement
+    func checkTime() throws
+}
+
+final class WordPackage: WordParts {
     private static let partLimit = 16 * 1024 * 1024
     private let package: OPCPackage
     private let deadline = ContinuousClock.now + .seconds(10)
@@ -45,8 +52,12 @@ final class WordPackage {
     private var remainingParts = 256
     private var relationshipsByPart: [String: [Relationship]] = [:]
 
-    init(_ bytes: Data) throws {
-        package = try OPCPackage(data: bytes)
+    convenience init(_ bytes: Data) throws {
+        self.init(try OPCPackage(data: bytes))
+    }
+
+    init(_ package: OPCPackage) {
+        self.package = package
     }
 
     func relationships(of part: String) throws -> [Relationship] {
@@ -109,13 +120,16 @@ final class WordElement {
     let name: String
     let namespace: String
     let attributes: [String: String]
+    /// 正在改的文档里它是哪个元素（MarkupElement.id）；从文件字节读出来的没有。
+    let source: Int?
     var children: [WordElement] = []
     var text = ""
 
-    init(_ name: String, namespace: String, attributes: [String: String]) {
+    init(_ name: String, namespace: String, attributes: [String: String], source: Int? = nil) {
         self.name = name
         self.namespace = namespace
         self.attributes = attributes
+        self.source = source
     }
 
     var isWord: Bool { WordNamespaces.word.contains(namespace) }
