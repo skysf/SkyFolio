@@ -18,10 +18,10 @@ extension Workbook {
     }
 
     /// 复制一张，放在它后面。`name` 为 nil 时叫「原名 (2)」。里面的公式照抄：没写 sheet 名的引用指向复制出来的这张，
-    /// 写了原 sheet 名的仍然指向原来那张（Excel 也这样）。
+    /// 写了原 sheet 名的仍然指向原来那张（Excel 也这样）。引用原表里「表格」的换成副本自己的格子（convertingTablesToRanges）。
     @discardableResult
     public mutating func copySheet(_ index: Int, named name: String? = nil) throws(SheetEditError) -> Int {
-        var copy = sheets[index]
+        var copy = convertingTablesToRanges(sheets[index], at: index)
         copy.name = name ?? SheetName.copyName(of: copy.name, among: sheets.map(\.name))
         if let problem = SheetName.problem(with: copy.name, among: sheets.map(\.name)) {
             throw SheetEditError.invalidName(problem)
@@ -29,7 +29,7 @@ extension Workbook {
         copy.id = nextSheetID
         copy.visibility = .visible
         // 副本只带模型里的行和格子，xlsx 的筛选部件留在原表。
-        copy.mayHaveAutoFilter = false
+        copy.filteredRows = []
         insertSheet(copy, at: index + 1)
         nextSheetID += 1
         return index + 1

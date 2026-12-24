@@ -18,6 +18,8 @@ final class WorksheetPart: XMLScanHandler {
     private let richIndices: Set<Int>
     private let dateSystem: DateSystem
 
+    private var filter = FilterScan()
+    private var inCustomViews = false
     private var row = -1
     private var nextColumn = 0
     private var cell: PendingCell?
@@ -82,11 +84,10 @@ final class WorksheetPart: XMLScanHandler {
         case "sheetFormatPr":
             sheet.defaultRowHeight = attributes["defaultRowHeight"].flatMap { Double($0) }
             sheet.defaultColumnWidth = attributes["defaultColWidth"].flatMap { Double($0) }
-        case "autoFilter", "tablePart":
-            // 表格的筛选可以写在另一个部件里。这里只记可能性，原来的筛选规则由保存端照抄。
-            sheet.mayHaveAutoFilter = true
+        case "customSheetViews":
+            inCustomViews = true   // 自定义视图里各带一份自己的筛选，不是现在生效的
         default:
-            break
+            if !inCustomViews { filter.start(element, attributes: attributes) }
         }
     }
 
@@ -100,6 +101,8 @@ final class WorksheetPart: XMLScanHandler {
         case "rPh": phoneticDepth -= 1
         case "c": finishCell()
         case "sheetData": resolveSharedFormulas()
+        case "customSheetViews": inCustomViews = false
+        case "autoFilter": if !inCustomViews, let rows = filter.finish() { sheet.filteredRows.append(rows) }
         default: break
         }
     }

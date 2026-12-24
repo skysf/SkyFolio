@@ -13,7 +13,7 @@ func storedFormulaChecks() {
         let (workbook, _) = try openForEditing(try storedFormulaWorkbook())
         checkEqual(cell(workbook, "B2")?.formula?.source, "", "B2's own formula is unknown, not B1's text")
         checkEqual(cell(workbook, "B2")?.value, .number(5), "it shows the value Excel saved")
-        checkEqual(cell(workbook, "E2")?.formula?.source, "SUM(Table1[Amount])*$A$1",
+        checkEqual(cell(workbook, "E2")?.formula?.source, "SUM([1]Ledger!$B$2:$B$9)*$A$1",
                    "no relative reference outside the brackets: the master's text is the follower's formula")
         checkEqual(cell(workbook, "D3")?.formula?.source, "A3*10", "shiftable shared formulas still expand")
     }
@@ -25,7 +25,7 @@ func storedFormulaChecks() {
         Recalculator.recalculate(&workbook, options: RecalcOptions(today: checkToday))
         let (result, reread) = try save(workbook, source: source, baseline: original)
         let xml = try sheetXML(result)
-        check(xml.contains("<c r=\"B1\"><f t=\"shared\" ref=\"B1:B3\" si=\"0\">A1+SUM(Table1[Amount])</f>"),
+        check(xml.contains("<c r=\"B1\"><f t=\"shared\" ref=\"B1:B3\" si=\"0\">A1+SUM([1]Ledger!$B$2:$B$9)</f>"),
               "the master of the shared formula SkySheet can't shift stays a master")
         check(xml.contains("<c r=\"B2\"><f t=\"shared\" si=\"0\"/>"), "its follower stays a follower (not B1's text)")
         check(xml.contains("<c r=\"D1\"><f t=\"shared\" ref=\"D1:D3\" si=\"1\">A1*10</f>")
@@ -57,7 +57,7 @@ func storedFormulaChecks() {
         Recalculator.recalculate(&workbook, options: RecalcOptions(today: checkToday))
         let (result, reread) = try save(workbook, source: source, baseline: original)
         let xml = try sheetXML(result)
-        check(xml.contains("<c r=\"B1\"><f t=\"shared\" ref=\"B1:B3\" si=\"0\">A1+SUM(Table1[Amount])</f>"),
+        check(xml.contains("<c r=\"B1\"><f t=\"shared\" ref=\"B1:B3\" si=\"0\">A1+SUM([1]Ledger!$B$2:$B$9)</f>"),
               "the master stays shared")
         check(xml.contains("<c r=\"B3\"><f t=\"shared\" si=\"0\"/>"), "the untouched follower stays a follower")
         check(xml.contains("<c r=\"B2\"><v>9</v></c>"), "the changed cell has its new content")
@@ -76,7 +76,7 @@ func storedFormulaChecks() {
         let xml = try sheetXML(result)
         check(xml.contains("<c r=\"D1\"><f>A1*10</f>") && xml.contains("<c r=\"D3\"><f>A3*10</f>"), "D1, D3 written out")
         check(!xml.contains("si=\"1\""), "group 1 is gone")
-        check(xml.contains("<c r=\"E2\"><f>SUM(Table1[Amount])*$A$1</f>"), "E2 written with its own (unchanged) formula")
+        check(xml.contains("<c r=\"E2\"><f>SUM([1]Ledger!$B$2:$B$9)*$A$1</f>"), "E2 written with its own (unchanged) formula")
     }
 
     group("xlsx write: a copied sheet doesn't get B1's formula in B2") {
@@ -112,7 +112,7 @@ func storedFormulaChecks() {
         let parts = try zipContents(result.data)
         let name = parts.keys.first { $0.hasPrefix("xl/worksheets/sheet") && $0 != "xl/worksheets/sheet1.xml" }
         let xml = String(decoding: parts[name ?? ""] ?? Data(), as: UTF8.self)
-        check(xml.contains("<c r=\"B1\"><f t=\"shared\" ref=\"B1:B3\" si=\"0\">A1+SUM(Table1[Amount])</f>")
+        check(xml.contains("<c r=\"B1\"><f t=\"shared\" ref=\"B1:B3\" si=\"0\">A1+SUM([1]Ledger!$B$2:$B$9)</f>")
               && xml.contains("<c r=\"B2\"><f t=\"shared\" si=\"0\"/>") && xml.contains("<c r=\"B3\"><f t=\"shared\" si=\"0\"/>"),
               "the copy keeps the shared formula, master and followers where they were")
         check(xml.contains("<c r=\"H2\"><f t=\"dataTable\" ref=\"H2:H3\" dt2D=\"0\" dtr=\"0\" r1=\"J1\"/>"), "and the data table")
@@ -169,15 +169,15 @@ func storedFormulaChecks() {
     }
 }
 
-/// 一张 Data：B1:B3 是主格切不了词的共享公式（结构化引用加相对引用），D1:D3 能平移，E1:E2 切不了词但平移不改它，
+/// 一张 Data：B1:B3 是主格切不了词的共享公式（引用别的工作簿，又带相对引用），D1:D3 能平移，E1:E2 切不了词但平移不改它，
 /// C1 带 ca，H2:H3 是单变量模拟运算表（输入格 J1，公式行 H1，代入值 G2:G3）。缓存值都是 Excel 会存的样子。
 func storedFormulaWorkbook() throws -> Data {
     try namespacedPackage(sheetBody: """
         <sheetData><row r="1"><c r="A1"><v>1</v></c>\
-        <c r="B1"><f t="shared" ref="B1:B3" si="0">A1+SUM(Table1[Amount])</f><v>4</v></c>\
+        <c r="B1"><f t="shared" ref="B1:B3" si="0">A1+SUM([1]Ledger!$B$2:$B$9)</f><v>4</v></c>\
         <c r="C1"><f ca="1">A1*3</f><v>3</v></c>\
         <c r="D1"><f t="shared" ref="D1:D3" si="1">A1*10</f><v>10</v></c>\
-        <c r="E1"><f t="shared" ref="E1:E2" si="2">SUM(Table1[Amount])*$A$1</f><v>3</v></c>\
+        <c r="E1"><f t="shared" ref="E1:E2" si="2">SUM([1]Ledger!$B$2:$B$9)*$A$1</f><v>3</v></c>\
         <c r="H1"><f>J1*2</f><v>2</v></c><c r="J1"><v>1</v></c></row>\
         <row r="2"><c r="A2"><v>2</v></c><c r="B2"><f t="shared" si="0"/><v>5</v></c>\
         <c r="D2"><f t="shared" si="1"/><v>20</v></c><c r="E2"><f t="shared" si="2"/><v>3</v></c>\

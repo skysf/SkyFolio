@@ -7,6 +7,8 @@ indirect enum FormulaNode: Equatable, Sendable {
     case bool(Bool)
     case error(CellError)
     case reference(ReferenceToken)
+    /// 表格引用。排计划时换成普通引用（ReferenceBinder），求值时见不到它。
+    case structured(StructuredReference)
     /// 函数里空着的参数，如 PMT(r, n, pv, , 1) 的第 4 个。
     case missing
     case negate(FormulaNode)
@@ -15,7 +17,7 @@ indirect enum FormulaNode: Equatable, Sendable {
     case binary(BinaryOperator, FormulaNode, FormulaNode)
     /// 函数调用。名字已经转成大写、去掉了 `_xlfn.` 这类前缀。
     case call(String, [FormulaNode])
-    /// 定义的名称：第一版不支持。
+    /// 定义的名称、单写的表格名字。和表格引用一样，排计划时换成它指的东西。
     case name(String)
     /// 引用和函数结果拼成的区域（A1:INDEX(…)）：第一版不支持。
     case dynamicRange(FormulaNode, FormulaNode)
@@ -119,6 +121,7 @@ struct FormulaParser {
         case .bool(let value): return .bool(value)
         case .error(let value): return .error(value)
         case .reference(let reference): return .reference(reference)
+        case .structured(let reference): return .structured(reference)
         case .name(let name): return .name(name)
         case .function(let name): return .call(Self.canonicalFunctionName(name), try arguments())
         case .openParen:
@@ -166,6 +169,7 @@ struct FormulaParser {
         case .openBrace: "{"
         case .closeBrace: "}"
         case .reference: "cell reference"
+        case .structured: "table reference"
         case .text: "text literal"
         case .number(let number): "\(number)"
         case .error(let error): error.code

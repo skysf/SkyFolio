@@ -53,7 +53,8 @@ struct Evaluator {
         case .reference(let reference):
             guard let area = resolve(reference) else { return .value(.error(.ref)) }
             return .area(area)
-        case .name: return .value(.error(.name))
+        // 能算的公式里没有这两样：排计划时已经换成普通引用，换不了的不进求值（ReferenceBinder）。
+        case .name, .structured: return .value(.error(.name))
         case .dynamicRange: return .value(.error(.value))
         case .negate(let operand): return .value(Operators.negate(scalar(operand)))
         case .unaryPlus(let operand): return evaluate(operand)

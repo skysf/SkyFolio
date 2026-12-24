@@ -26,6 +26,10 @@ public enum SaveVerifier {
             guard ExactText(memory.name) == ExactText(reread.name), memory.visibility == reread.visibility else {
                 throw XLSXWriteError.verificationFailed("Sheet “\(memory.name)” was saved with a different name or visibility.")
             }
+            // 列名和表头格子对不上，Excel 会说文件坏了：不管这张表重写没有都比。新建的文件不写表格，没得比。
+            guard source == nil || memory.tables.map(TableImage.init) == reread.tables.map(TableImage.init) else {
+                throw XLSXWriteError.verificationFailed("Sheet “\(memory.name)”: its Excel tables don't match after saving.")
+            }
             // 没改过的 sheet 是原字节照抄的，上面已经逐字节比过。
             if result.regeneratedSheets.contains(memory.id) {
                 // 哪些公式该照原样写回 `<f>`，按内存里这张表的记录重新算一遍（不拿写的那一边算好的）。
@@ -140,6 +144,17 @@ public enum SaveVerifier {
 
     private static func strings(in name: DefinedName) -> [String?] {
         [name.name, name.formula] + name.extraAttributes.sorted { $0.key < $1.key }.flatMap { [$0.key, $0.value] }
+    }
+}
+
+/// 表格按标量比名字，道理同 CellImage。
+private struct TableImage: Equatable {
+    let table: SheetTable
+    let names: [ExactText]
+
+    init(_ table: SheetTable) {
+        self.table = table
+        names = ([table.name] + table.columns).map(ExactText.init)
     }
 }
 

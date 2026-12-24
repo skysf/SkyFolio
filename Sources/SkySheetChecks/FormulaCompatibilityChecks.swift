@@ -38,8 +38,8 @@ func formulaCompatibilityChecks() {
     group("formula support: pending formulas, syntax and cross-sheet cycles") {
         let cases: [(String, FormulaSupportReason)] = [
             ("sum(_xlfn._xlws.Sort(A1:A2))", .function("SORT")),
-            ("Table1[Amount]", .syntax(.unsupported("structured reference Table1[…]"))),
-            ("[@Amount]", .syntax(.unsupported("bracketed reference (structured table or external workbook reference)"))),
+            ("Table1[Amount]", .unknownTable("Table1")), ("[@Amount]", .tableReferenceOutsideTable),
+            ("[1]Ledger!A1", .syntax(.unsupported("reference to another workbook"))),
             ("@A1", .syntax(.unsupported("implicit-intersection operator (@)"))),
             ("sum({1,2})", .syntax(.unsupported("array constant"))),
             ("A1#", .syntax(.unsupported("dynamic array spill operator (#)"))),
@@ -82,10 +82,10 @@ func formulaCompatibilityChecks() {
         checkEqual(issues.map { $0.address.a1 }, ["B1", "E1", "B2", "E2", "H2", "B3"], "sparse, row-major, one issue per cell")
         let byCell = Dictionary(uniqueKeysWithValues: issues.map { ($0.address.a1, $0) })
         let locked = FormulaSupportReason.lockedSharedGroup(CellRange(a1: "B1:B3")!)
-        checkEqual(byCell["B1"]?.reasons, [.syntax(.unsupported("structured reference Table1[…]")), locked])
+        checkEqual(byCell["B1"]?.reasons, [.syntax(.unsupported("reference to another workbook")), locked])
         checkEqual(byCell["B2"]?.reasons, [.sharedFollower(master: CellAddress(a1: "B1")), locked])
         checkEqual(byCell["B2"]?.source, "", "the master text never replaces a missing follower formula")
-        checkEqual(byCell["E2"]?.reasons, [.syntax(.unsupported("structured reference Table1[…]"))], "known follower")
+        checkEqual(byCell["E2"]?.reasons, [.syntax(.unsupported("reference to another workbook"))], "known follower")
         checkEqual(byCell["H2"]?.reasons, [.dataTable(CellRange(a1: "H2:H3")!)])
         checkEqual(workbook.sheets[0].cells[1, 1]?.formula?.cachedValue, .number(5), "Excel cache retained")
 

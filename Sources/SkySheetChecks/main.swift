@@ -24,6 +24,7 @@ if CommandLine.arguments.contains("--formula-support") {
     finishChecks()
 }
 if CommandLine.arguments.contains("--formula-checks") {
+    tableReferenceChecks()
     formulaChecks()
     functionChecks()
     finishChecks()
@@ -87,6 +88,7 @@ zipChecks()
 formatChecks()
 formulaChecks()
 formulaCompatibilityChecks()
+tableReferenceChecks()
 circularChecks()
 functionChecks()
 conditionalRegressionChecks()

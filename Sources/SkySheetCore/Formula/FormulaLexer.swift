@@ -78,7 +78,7 @@ struct FormulaLexer {
         case ",": return punctuation(.comma)
         case ":": return punctuation(.colon)
         case "@": throw FormulaSyntaxError.unsupported("implicit-intersection operator (@)")
-        case "[": throw FormulaSyntaxError.unsupported("bracketed reference (structured table or external workbook reference)")
+        case "[": return try structured(nil, from: start)
         case "{": return punctuation(.openBrace)
         case "}": return punctuation(.closeBrace)
         case ";": return punctuation(.semicolon)
@@ -163,7 +163,7 @@ struct FormulaLexer {
             position += 1
             return token(.function(name), from: start)
         case "[":
-            throw FormulaSyntaxError.unsupported("structured reference \(name)[…]")
+            return try structured(name, from: start)
         default:
             switch name.uppercased() {
             case "TRUE": return token(.bool(true), from: start)
@@ -171,6 +171,18 @@ struct FormulaLexer {
             default: return token(.name(name), from: start)
             }
         }
+    }
+
+    /// 方括号：表格引用。后面紧跟名字或 "!" 的是外部工作簿（`[1]Sheet1!A1`），数据不在这个文件里，不支持。
+    private mutating func structured(_ table: String?, from start: Int) throws(FormulaSyntaxError) -> FormulaToken {
+        guard let (reference, end) = StructuredReference.parse(scalars, at: position, table: table) else {
+            throw FormulaSyntaxError.unsupported("table reference \(table ?? "")[…]")
+        }
+        if let next = scalar(at: end), Self.isIdentifierContinue(next) || next == "!" || next == "'" {
+            throw FormulaSyntaxError.unsupported("reference to another workbook")
+        }
+        position = end
+        return token(.structured(reference), from: start)
     }
 
     /// 'sheet 名'!A1：引号里的 '' 是一个单引号。

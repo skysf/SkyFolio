@@ -420,9 +420,9 @@ private func subtotalChecks() {
         var sheet = makeSheet("Summary", id: 2, ["A1": "='SUBTOTAL (data)'!A1", "A2": "=TRIM(\"SUBTOTAL(\")",
                                                 "B1": "=SUBTOTAL(3,A1:A2)", "B3": "=SUBTOTAL(109,A3)",
                                                 "B4": "=SUBTOTAL(109,A4)", "B5": "=SUBTOTAL(109,A5)"])
-        sheet.cells[2, 0] = Cell(value: .number(18), formula: CellFormula(source: "IF(Table1[Flag],SUBTOTAL(9,C2:C8),0)",
+        sheet.cells[2, 0] = Cell(value: .number(18), formula: CellFormula(source: "IF([1]Ledger!A1,SUBTOTAL(9,C2:C8),0)",
                                                                      cachedValue: .number(18)))
-        sheet.cells[3, 0] = Cell(value: .number(19), formula: CellFormula(source: "SUBTOTAL(9,Table1[Amount])", cachedValue: .number(19)))
+        sheet.cells[3, 0] = Cell(value: .number(19), formula: CellFormula(source: "SUBTOTAL(9,[1]Ledger!A1:A9)", cachedValue: .number(19)))
         sheet.cells[4, 0] = sheet.cells[2, 0]
         sheet.setHidden(true, .rows, 4...4)
         sheet.cells[2, 1]?.formula?.cachedValue = .number(0)

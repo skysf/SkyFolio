@@ -13,7 +13,7 @@ func scalarFormulaFileChecks() {
                 <c r="D1"><f>SUBTOTAL(109,A2:A3)</f><v>110</v></c>
                 <c r="E1"><f>SUBTOTAL(9,A2)</f><v>0</v></c>
                 <c r="F1"><f>IFERROR(SUBTOTAL(A4,A2:A3),999)</f><v>10</v></c>
-                <c r="G1"><f>SUBTOTAL(9,A2:A3)</f></c>
+                <c r="G1"><f>SUBTOTAL(9,Q1)</f></c>
                 <c r="H1"><f>IFERROR(IFNA(G1,0),999)</f><v>10</v></c>
                 <c r="I1"><f>H1+1</f><v>11</v></c>
                 <c r="J1"><f>IFERROR(SUM(G1:G2),999)</f><v>10</v></c>
@@ -23,6 +23,7 @@ func scalarFormulaFileChecks() {
                 <c r="N1"><f>IFERROR(H3,999)</f><v>10</v></c>
                 <c r="O1"><f>IFERROR(P1,999)</f></c>
                 <c r="P1"><f>#NAME?</f></c>
+                <c r="Q1"><f>IF([1]Ledger!A1,SUBTOTAL(9,A2:A3),0)</f><v>10</v></c>
               </row>
               <row r="2"><c r="A2"><v>10</v></c></row>
               <row r="3" hidden="1"><c r="A3"><v>100</v></c><c r="H3"><f>G1</f></c></row>
@@ -37,19 +38,18 @@ func scalarFormulaFileChecks() {
         let h3 = CellAddress(a1: "H3")!, n1 = CellAddress(a1: "N1")!
         let cache = RecalcCache()
         let options = RecalcOptions(cache: cache)
-        check(workbook.sheets[0].mayHaveAutoFilter, "worksheet filter is detected on open")
+        checkEqual(workbook.sheets[0].filteredRows, [1...2], "the active filter's rows are known on open")
         checkEqual(workbook.sheets[0].cells[c1]?.formula?.cachedValue, .number(10), "original Excel cache")
 
         let report = Recalculator.recalculate(&workbook, options: options)
-        for address in [c1, f1, g1] {
-            check(report.notRecalculated[FormulaLocation(sheet: 0, address: address)]?.contains("filtered rows") == true,
-                  "\(address.a1) kept its original cache with a reason")
-        }
-        checkEqual(workbook.sheets[0].cells[c1]?.value, .number(10), "code 9 preserves Excel's filtered total")
+        check(report.notRecalculated[FormulaLocation(sheet: 0, address: g1)]?.contains("nested subtotal") == true,
+              "an unreadable nested subtotal keeps the original cache with a reason")
+        checkEqual(workbook.sheets[0].cells[c1]?.value, .number(10), "code 9 leaves out the filtered row, as Excel does")
+        checkEqual(workbook.sheets[0].cells[c1]?.formula?.status, .calculated, "and is calculated, not copied from the file")
         checkEqual(workbook.sheets[0].cells[d1]?.value, .number(10), "code 109 recalculates from visible rows")
         checkEqual(workbook.sheets[0].cells[d1]?.formula?.status, .calculated, "code 109 is calculated")
         checkEqual(workbook.sheets[0].cells[e1]?.value, .number(10), "range without hidden rows can be calculated")
-        checkEqual(workbook.sheets[0].cells[f1]?.value, .number(10), "IFERROR cannot hide unsupported subtotal")
+        checkEqual(workbook.sheets[0].cells[f1]?.value, .number(10), "a function number read from a cell works too")
         checkEqual(workbook.sheets[0].cells[g1]?.value, .error(.name), "no cache uses the normal on-screen placeholder")
         for address in [h1, j1, n1, h3] {
             check(report.notRecalculated[FormulaLocation(sheet: 0, address: address)]?.contains("no cached value") == true,
@@ -74,25 +74,21 @@ func scalarFormulaFileChecks() {
         }
         checkEqual(FormulaEvaluation.evaluate("H1+1", in: workbook, sheet: 0), .value(.number(11)),
                    "single-formula evaluation can use a deferred formula's Excel cache")
-        guard case .unsupported = FormulaEvaluation.evaluate("SUBTOTAL(9,Data!A2:A3)", in: workbook, sheet: 0) else {
-            fail("single-formula evaluation must report the filter restriction")
-            return
-        }
+        checkEqual(FormulaEvaluation.evaluate("SUBTOTAL(9,Data!A2:A3)", in: workbook, sheet: 0), .value(.number(10)),
+                   "single-formula evaluation follows the filter too")
         var crossSheet = workbook
         _ = try crossSheet.addSheet(named: "Summary")
         checkEqual(FormulaEvaluation.evaluate("SUBTOTAL(109,INDEX(Data!A2:A3,2))", in: crossSheet, sheet: 1), .value(.number(0)),
                    "INDEX into the filtered sheet still identifies the hidden row")
-        guard case .unsupported = FormulaEvaluation.evaluate("SUBTOTAL(9,INDEX(Data!A2:A3,2))", in: crossSheet, sheet: 1) else {
-            fail("a referenced sheet's filter applies through INDEX")
-            return
-        }
+        checkEqual(FormulaEvaluation.evaluate("SUBTOTAL(9,INDEX(Data!A2:A3,2))", in: crossSheet, sheet: 1), .value(.number(0)),
+                   "a referenced sheet's filter applies through INDEX")
 
         let baseline = workbook
         workbook.enter(.value(.number(7)), at: c2, sheet: 0)
         check(workbook.finishEditing(since: baseline, author: .user, cache: cache) == nil, "unrelated edit succeeded")
         let (write, reread) = try save(workbook, source: original.source, baseline: baseline)
         let saved = reread.workbook.sheets[0]
-        check(saved.mayHaveAutoFilter && saved.isHidden(.rows, 2), "filter and hidden row survived saving")
+        check(saved.filteredRows == [1...2] && saved.isHidden(.rows, 2), "filter and hidden row survived saving")
         checkEqual(saved.cells[c2]?.value, .number(7), "unrelated edit was saved")
         for address in [c1, d1, e1, f1, h1, j1, n1] {
             checkEqual(saved.cells[address]?.formula?.cachedValue, .number(10), "\(address.a1) persisted the correct cache")
@@ -117,10 +113,10 @@ func scalarFormulaFileChecks() {
         let copied = try workbook.copySheet(0)
         Recalculator.recalculate(&workbook)
         let (_, afterCopy) = try save(workbook, source: reread.source, baseline: reread.workbook)
-        check(afterCopy.workbook.sheets[0].mayHaveAutoFilter, "copying preserves the original sheet's filter")
-        check(!afterCopy.workbook.sheets[copied].mayHaveAutoFilter, "the copied sheet has no filter rules")
+        checkEqual(afterCopy.workbook.sheets[0].filteredRows, [1...2], "copying preserves the original sheet's filter")
+        checkEqual(afterCopy.workbook.sheets[copied].filteredRows, [], "the copied sheet has no filter rules")
         check(afterCopy.workbook.sheets[copied].isHidden(.rows, 2), "the copied sheet's hidden row survives saving")
-        checkEqual(afterCopy.workbook.sheets[copied].cells[g1]?.formula?.cachedValue, .number(110),
+        checkEqual(afterCopy.workbook.sheets[copied].cells[c1]?.formula?.cachedValue, .number(110),
                    "the copy includes its manually hidden row for code 9")
     }
 

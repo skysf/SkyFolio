@@ -20,7 +20,8 @@ extension Workbook {
             cell.value = value
             cell.formula = nil
         case .formula(let source):
-            cell.formula = CellFormula(source: source)
+            let table = sheets[index].tables.first { $0.range.contains(target) }
+            cell.formula = CellFormula(source: FormulaRewriter.canonicalTableReferences(in: source, inside: table?.name))
             cell.value = .empty
         case .number(let number, let format):
             cell.value = .number(number)
@@ -59,21 +60,25 @@ extension Workbook {
         }
         let old = sheets[index].name
         sheets[index].name = name
-        rewriteFormulas { FormulaRewriter.renameSheet(in: $0, from: old, to: name) }
+        rewriteFormulas { formula, _, _ in FormulaRewriter.renameSheet(in: formula, from: old, to: name) }
     }
 
     /// 删掉一张：指向它的引用变成 #REF!，只在它里面有效的定义名称一起删，后面 sheet 的位置往前挪。
     public mutating func deleteSheet(_ index: Int) throws(SheetEditError) {
         let visible = sheets.indices.filter { sheets[$0].visibility == .visible }
         guard visible.count > 1 || sheets[index].visibility != .visible else { throw SheetEditError.lastVisibleSheet }
-        let name = sheets.remove(at: index).name
+        let removed = sheets.remove(at: index)
+        let tables = Set(removed.tables.map { ReferenceBinder.key($0.name) })
         definedNames.removeAll { $0.sheetIndex == index }
         for position in definedNames.indices {
             if let scope = definedNames[position].sheetIndex, scope > index {
                 definedNames[position].sheetIndex = scope - 1
             }
         }
-        rewriteFormulas { FormulaRewriter.removeSheet(in: $0, named: name) }
+        rewriteFormulas { formula, _, _ in
+            let rewritten = FormulaRewriter.removeSheet(in: formula, named: removed.name)
+            return tables.isEmpty ? rewritten : FormulaRewriter.removeTables(in: rewritten, named: tables)
+        }
     }
 
     /// 复制一张，放在它后面，名字是「原名 (2)」（SheetOperations 的 copySheet）。图片、批注这些部件不跟着复制（设计第十五节）。
@@ -95,12 +100,14 @@ extension Workbook {
         return styles.cellFormats.count - 1
     }
 
-    private mutating func rewriteFormulas(_ rewrite: (String) -> String) {
+    /// 整本的公式和定义的名称逐条改写。`rewrite` 收到原文、公式所在的 sheet 和格子（名称没有格子，给左上角）。
+    mutating func rewriteFormulas(where applies: (String) -> Bool = { _ in true },
+                                  _ rewrite: (String, Sheet, CellAddress) -> String) {
         for index in sheets.indices {
             var cells = sheets[index].cells
             sheets[index].cells.forEach { address, cell in
-                guard var formula = cell.formula else { return }
-                let rewritten = rewrite(formula.source)
+                guard var formula = cell.formula, applies(formula.source) else { return }
+                let rewritten = rewrite(formula.source, sheets[index], address)
                 guard rewritten != formula.source else { return }
                 formula.source = rewritten
                 var changed = cell
@@ -109,8 +116,9 @@ extension Workbook {
             }
             sheets[index].cells = cells
         }
-        for index in definedNames.indices {
-            definedNames[index].formula = rewrite(definedNames[index].formula)
+        guard let first = sheets.first else { return }
+        for index in definedNames.indices where applies(definedNames[index].formula) {
+            definedNames[index].formula = rewrite(definedNames[index].formula, first, CellAddress(row: 0, column: 0))
         }
     }
 }
@@ -118,6 +126,7 @@ extension Workbook {
 extension Workbook {
     /// 三端对同一次编辑做相同的锁定检查、重算和署名；调用方在副本上执行，拒绝时丢弃副本。
     public mutating func finishEditing(since before: Workbook, author: AIAuthorship.Mark.Author, cache: RecalcCache) -> LockedFormulaChange? {
+        followTableHeaders(since: before)
         if let locked = lockedFormulaChange(since: before) { return locked }
         retireReplacedFormulas(since: before)
         let edited = Self.editedSheets(self, comparedTo: before)

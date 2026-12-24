@@ -25,6 +25,7 @@ public final class RecalcCache: Sendable {
     private struct Snapshot {
         let sheetIDs: [Int]
         let sheetNames: [String]
+        let names: ReferenceBinder.Names
         let plan: RecalcPlan
         var sheets: CachedSheets
     }
@@ -59,7 +60,8 @@ public final class RecalcCache: Sendable {
     }
 
     /// 这个工作簿的计划。上一次见过的表只看改过的行：改过的行里公式（原文、数组范围）都没变、sheet 的顺序和名字也没变，
-    /// 就是上一次的计划（计划只由这几样定），连整本的公式表都不用拼、不用比；否则拼出整本的公式（FormulaLayout）重排。
+    /// 表格和定义的名称也没变，就是上一次的计划（计划只由这几样定），连整本的公式表都不用拼、不用比；否则拼出整本的公式
+    /// （FormulaLayout）重排。
     func plan(for workbook: Workbook) -> RecalcPlan {
         plan(for: workbook, updatingCache: true)
     }
@@ -101,10 +103,11 @@ public final class RecalcCache: Sendable {
             perSheet.append(formulas)
         }
         let ids = workbook.sheets.map(\.id)
-        let names = workbook.sheets.map(\.name)
+        let sheetNames = workbook.sheets.map(\.name)
+        let names = ReferenceBinder.Names(workbook)
         let plan: RecalcPlan
         let built: Bool
-        if !formulasChanged, let previous, previous.sheetIDs == ids, previous.sheetNames == names {
+        if !formulasChanged, let previous, previous.sheetIDs == ids, previous.sheetNames == sheetNames, previous.names == names {
             plan = previous.plan
             built = false
         } else {
@@ -113,7 +116,7 @@ public final class RecalcCache: Sendable {
             built = true
         }
         if updatingCache {
-            state.withLock { $0 = Snapshot(sheetIDs: ids, sheetNames: names, plan: plan, sheets: next) }
+            state.withLock { $0 = Snapshot(sheetIDs: ids, sheetNames: sheetNames, names: names, plan: plan, sheets: next) }
             scans.withLock { $0 += fullScans }
             rescans.withLock { $0 += rowsRescanned }
             if built { builds.withLock { $0 += 1 } }
@@ -194,7 +197,6 @@ final class RecalcState {
     /// 计划已知和求值时发现的未重算公式。外面再套 IFERROR 也不能盖掉整个格子的原缓存。
     var deferred: [FormulaLocation: String]
     lazy var subtotalReferences = SubtotalReferences(workbook: workbook)
-    var hiddenRowsInFilterSheets: [Int: [Int]] = [:]
     /// 每张 sheet 用到的范围：一次重算里只算一次（查找函数裁整列引用时要用）。
     var usedRanges: [Int: CellRange?] = [:]
 
@@ -234,7 +236,7 @@ struct RecalcContext: EvaluationContext {
         return sheet.cells.entries(in: area.range).compactMap { address, cell in
             let location = FormulaLocation(sheet: area.sheet, address: address)
             if case .subtotal(let ignoreHiddenRows) = filter {
-                if ignoreHiddenRows, sheet.isHidden(.rows, address.row) { return nil }
+                if sheet.skipsInSubtotal(row: address.row, ignoringHidden: ignoreHiddenRows) { return nil }
                 if cell.formula != nil, state.subtotalReferences.nested.contains(location) { return nil }
             }
             let value = read(cell, at: location)
@@ -256,17 +258,10 @@ struct RecalcContext: EvaluationContext {
     func validateSubtotal(in area: Area, ignoreHiddenRows: Bool) throws(CellError) {
         guard state.workbook.sheets.indices.contains(area.sheet) else { throw CellError.ref }
         let sheet = state.workbook.sheets[area.sheet]
-        let reason: String
-        if !ignoreHiddenRows, sheet.mayHaveAutoFilter, containsHiddenRows(in: area, sheet: sheet) {
-            reason = "SUBTOTAL cannot distinguish filtered rows from manually hidden rows"
-        } else if state.subtotalReferences.uncertain[area.sheet]?.contains(where: { address in
-            area.range.contains(address) && !(ignoreHiddenRows && sheet.isHidden(.rows, address.row))
-        }) == true {
-            reason = "SUBTOTAL cannot determine whether a referenced formula contains a nested subtotal"
-        } else {
-            return
-        }
-        markDeferred(reason)
+        guard state.subtotalReferences.uncertain[area.sheet]?.contains(where: { address in
+            area.range.contains(address) && !sheet.skipsInSubtotal(row: address.row, ignoringHidden: ignoreHiddenRows)
+        }) == true else { return }
+        markDeferred("SUBTOTAL cannot determine whether a referenced formula contains a nested subtotal")
         throw CellError.name
     }
 
@@ -275,21 +270,19 @@ struct RecalcContext: EvaluationContext {
         if state.deferred[location] == nil { state.deferred[location] = reason }
     }
 
-    private func containsHiddenRows(in area: Area, sheet: Sheet) -> Bool {
-        if state.hiddenRowsInFilterSheets[area.sheet] == nil {
-            state.hiddenRowsInFilterSheets[area.sheet] = sheet.rowFormats.keys.filter { sheet.isHidden(.rows, $0) }.sorted()
-        }
-        let rows = state.hiddenRowsInFilterSheets[area.sheet] ?? []
-        let first = rows.lowerBound(of: area.range.start.row)
-        return first < rows.count && rows[first] <= area.range.end.row
-    }
-
     func usedRange(sheet: Int) -> CellRange? {
         guard state.workbook.sheets.indices.contains(sheet) else { return nil }
         if let cached = state.usedRanges[sheet] { return cached }
         let range = state.workbook.sheets[sheet].cells.usedRange
         state.usedRanges[sheet] = .some(range)
         return range
+    }
+}
+
+private extension Sheet {
+    /// 小计要不要跳过这一行：101–111 跳过所有藏着的，1–11 只跳过筛掉的。
+    func skipsInSubtotal(row: Int, ignoringHidden: Bool) -> Bool {
+        isHidden(.rows, row) && (ignoringHidden || filteredRows.contains { $0.contains(row) })
     }
 }
 

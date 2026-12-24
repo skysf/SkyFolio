@@ -87,6 +87,19 @@ private struct PackagePatch {
                                                                      strings: &strings, formulas: formulas)
             regenerated.insert(sheet.id)
         }
+        // 改过表头的表格，部件里的列名跟着换；别的表格的计算列公式也可能引用到这一列，一起过一遍。
+        let tables = workbook.sheets.flatMap(\.tables)
+        let renames = tables.compactMap { table in
+            source.tables[table.id].map { TableColumnRename(table: table.name, from: $0.columns, to: table.columns) }
+        }.filter { !$0.isEmpty }
+        if !renames.isEmpty {
+            for table in tables {
+                guard let part = source.tables[table.id] else { continue }
+                guard let data = TablePart.patched(try read(part.path), columns: table.columns, renames: renames, table: table.name)
+                else { throw XLSXWriteError.unreadablePart(part.path) }
+                replaced[ExactText(part.path.lowercased())] = data
+            }
+        }
         // 删掉的 sheet：部件和它的关系文件不要了。它引用的图片、批注留在包里没人指着，Excel 不在意。
         let live = Set(workbook.sheets.map(\.id))
         var removedIDs: Set<ExactText> = []

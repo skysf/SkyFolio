@@ -34,6 +34,8 @@ struct FormulaLayout: Equatable {
     typealias SheetFormulas = [Int: [Int: Entry]]
 
     let sheetNames: [String]
+    /// 表格和定义的名称：公式里按名字写的引用指到哪由它们定（ReferenceBinder）。
+    let names: ReferenceBinder.Names
     let formulas: [FormulaLocation: Entry]
 
     init(_ workbook: Workbook) {
@@ -43,6 +45,7 @@ struct FormulaLayout: Equatable {
     /// `sheets` 是每张表（按位置）里的公式（`formulas(in:)` 的结果，或者 RecalcCache 只改了几行的那一份）。
     init(_ workbook: Workbook, sheets: [SheetFormulas]) {
         sheetNames = workbook.sheets.map(\.name)
+        names = ReferenceBinder.Names(workbook)
         var formulas: [FormulaLocation: Entry] = [:]
         for (sheetIndex, rows) in sheets.enumerated() {
             for (row, columns) in rows {
@@ -160,6 +163,7 @@ struct RecalcPlan {
     init(layout: FormulaLayout, workbook: Workbook, parseCache: FormulaParseCache = .shared) {
         // 每张 sheet 上哪些格子有公式：sheet → 列 → 行（从小到大）。找依赖时按列二分查找。
         var formulaCells: [Int: [Int: [Int]]] = [:]
+        let binder = ReferenceBinder(workbook)
         for (location, formula) in layout.formulas {
             formulaCells[location.sheet, default: [:]][location.address.column, default: []].append(location.address.row)
             let result = parseCache.parse(formula.source)
@@ -171,11 +175,13 @@ struct RecalcPlan {
             switch result {
             case .failure(let error):
                 unsupported[location] = Unsupported(.syntax(error))
-            case .success(let node):
-                if let reason = Self.unsupportedReason(node, workbook: workbook) {
-                    unsupported[location] = Unsupported(reason)
-                } else {
+            case .success(let written):
+                do throws(FormulaSupportReason) {
+                    let node = try binder.bind(written, at: location)
+                    if let reason = Self.unsupportedReason(node, workbook: workbook) { throw reason }
                     parsed[location] = node
+                } catch {
+                    unsupported[location] = Unsupported(error)
                 }
             }
         }
@@ -242,6 +248,8 @@ struct RecalcPlan {
             return nil
         case .name(let name):
             return .definedName(name)
+        case .structured(let reference):
+            return .unknownTable(reference.table ?? "")
         case .dynamicRange:
             return .dynamicRange
         case .reference(let reference):
@@ -285,7 +293,7 @@ struct RecalcPlan {
                     forEachReference(in: argument, use: name == "INDEX" && index == 0 ? use : .ordinary, body)
                 }
             }
-        case .number, .text, .bool, .error, .missing, .name: break
+        case .number, .text, .bool, .error, .missing, .name, .structured: break
         }
     }
 
@@ -319,7 +327,7 @@ struct RecalcPlan {
             }
             return .reference(sheet: sheet, bounds: area, selection: .possibleCell)
         case .call(let name, _): return FunctionLibrary.spec(named: name)?.canReturnReference == false ? .scalar : .unknown
-        case .name, .dynamicRange: return .unknown
+        case .name, .structured, .dynamicRange: return .unknown
         default: return .scalar
         }
     }

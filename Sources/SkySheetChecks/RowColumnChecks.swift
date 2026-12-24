@@ -56,7 +56,9 @@ func rowColumnChecks() {
         checkEqual(columns("B1+A1", .insert(1, at: 1, .columns)), "C1+A1", "inserting a column")
         checkEqual(columns("SUM(A:C)+SUM(1:1)", .insert(1, at: 1, .columns)), "SUM(A:D)+SUM(1:1)", "whole columns grow, rows stay")
         checkEqual(columns("D1-C1", .delete(2...2, .columns)), "C1-#REF!", "deleting a column")
-        checkEqual(rows("SUM(Table1[Amount])", insert), nil, "formulas SkySheet can't read are reported, not skipped")
+        checkEqual(rows("SUM([1]Ledger!A1)", insert), nil, "formulas SkySheet can't read are reported, not skipped")
+        checkEqual(rows("SUM(Table1[Amount])+A5", insert), "SUM(Table1[Amount])+" + (rows("A5", insert) ?? ""),
+                   "a table reference stays as written")
     }
 
     group("rows and columns: inserting rows in a workbook") {
@@ -140,7 +142,7 @@ func rowColumnChecks() {
     }
 
     group("rows and columns: what insert and delete refuse") {
-        var workbook = Workbook(sheets: [makeSheet("Plan", id: 1, ["A1": "1", "B2": "=SUM(Table1[x])"])])
+        var workbook = Workbook(sheets: [makeSheet("Plan", id: 1, ["A1": "1", "B2": "=SUM([1]Ledger!A1)"])])
         workbook.sheets[0].cells[CellAddress(a1: "E1")!] = Cell(formula: CellFormula(source: "A1:A2*2", arrayRange: CellRange(a1: "E1:E3")))
         @MainActor func refuses(_ change: (inout Workbook) throws -> Void, _ expected: StructureEditError, _ message: String) {
             var copy = workbook
