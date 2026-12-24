@@ -296,6 +296,10 @@ public final class EditSession<File: EditableFile> {
         let spans = (message["spans"] as? [Int])?.filter { $0 > 0 }
         if page.spanLengths(of: id) == spans, Self.shown(file.text(of: id) ?? "") == after {
             reply["patches"] = [] as [Any]
+            // PPT 的空段落不显示符号，打出第一个字才有。
+            var markers = reply["markers"] as? [String: String] ?? [:]
+            markers[String(id)] = page.marker(of: id) ?? ""
+            reply["markers"] = markers
             reply["start"] = nil
             reply["end"] = nil
         }

@@ -86,6 +86,24 @@ enum SlideGeometry {
         return ("M0 0H\(n(w))V\(n(h))H0Z", false)
     }
 
+    /// 字能占的地方比外框小多少（上、右、下、左）：椭圆是里面接的那个方框，箭头要让开尖角。
+    static func textInsets(_ properties: MarkupElement?, width w: Double, height h: Double) -> (Double, Double, Double, Double) {
+        let preset = properties?.find("prstGeom")
+        let guide = preset?.find("avLst")?.elements.first.flatMap { $0["fmla"] }.flatMap { $0.hasPrefix("val ") ? Double($0.dropFirst(4)) : nil }.map { min(1, max(0, $0 / 100_000)) }
+        let short = min(w, h)
+        switch preset?["prst"] {
+        case "ellipse", "flowChartConnector", "wedgeEllipseCallout": return (h * 0.1464, w * 0.1464, h * 0.1464, w * 0.1464)
+        case "diamond", "flowChartDecision": return (h / 4, w / 4, h / 4, w / 4)
+        case "triangle", "flowChartExtract": return (h / 2, w / 4, 0, w / 4)
+        case "roundRect": let inset = short * (guide ?? 0.16667) * 0.29289; return (inset, inset, inset, inset)
+        case "chevron": let inset = min(w / 2.5, short * (guide ?? 0.5)); return (0, inset, 0, inset)
+        case "homePlate": return (0, min(w, short * (guide ?? 0.5)) / 2, 0, 0)
+        case "parallelogram", "hexagon": let inset = min(w / 3, short * (guide ?? 0.25) * 0.7); return (h * 0.08, inset, h * 0.08, inset)
+        case "octagon": let inset = short * (guide ?? 0.29289) / 2; return (inset, inset, inset, inset)
+        default: return (0, 0, 0, 0)
+        }
+    }
+
     /// 自己画的轮廓。坐标是它自己那块画布上的，换算到形状大小；用公式算的坐标不认，整个退回外框。
     private static func custom(_ list: MarkupElement, width: Double, height: Double) -> String? {
         var result = ""

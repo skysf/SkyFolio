@@ -306,7 +306,13 @@ enum EditorScript {
           default: break;
         }
       });
-      root.addEventListener("input", event => { deck?.typed(event.target); if (!composing) sync(); });
+      root.addEventListener("input", event => {
+        // 已经空了的一块里再按退格，WebKit 有时不先打招呼（beforeinput）就把最后那一段也删了：整页重来。
+        const scope = hostOf(event.target);
+        if (scope && !scope.querySelector("p[data-k]")) { before = null; send({ type: "refresh" }); return; }
+        deck?.typed(event.target);
+        if (!composing) sync();
+      });
 
       root.addEventListener("compositionstart", event => {
         composing = true;

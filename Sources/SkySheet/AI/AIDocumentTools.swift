@@ -181,7 +181,7 @@ enum AIDocumentTools {
             let range = try blockRange(arguments, model: model)
             // Word 的块照 Markdown 写法给，指纹就是这段写法的。
             let page = try readPage(arguments, model: model, range: range, includes: kinds,
-                                    rawBlock: isWord ? { [.paragraph, .heading, .table].contains($0.kind) ? $0.markdown : nil } : rawBlock)
+                                    rawBlock: isWord ? { [.paragraph, .heading, .table, .slide, .image].contains($0.kind) ? $0.markdown : nil } : rawBlock)
             result["blocks"] = .array(page.items)
             result["annotations"] = .array(page.annotations)
             result["next"] = page.next.map(JSONValue.string) ?? .null

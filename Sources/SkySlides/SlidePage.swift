@@ -249,8 +249,10 @@ public struct SlidePage: EditablePage {
         guard let body = element.find("txBody") else { return "" }
         let chain = scene.inheritance(element).compactMap { $0.find("txBody")?.find("bodyPr") }
         func value(_ name: String) -> String? { chain.lazy.compactMap { $0[name] }.first }
-        func inset(_ name: String, _ fallback: Double) -> String { PageText.points(value(name).flatMap(Double.init).map { $0 / 12_700 } ?? fallback) }
-        var css = "padding:\(inset("tIns", 3.6)) \(inset("rIns", 7.2)) \(inset("bIns", 3.6)) \(inset("lIns", 7.2));"
+        let geometry = scene.inheritance(element).lazy.compactMap { $0.find("spPr") }.first { $0.find("prstGeom") != nil || $0.find("custGeom") != nil }
+        let edges = scene.frame(of: element).map { SlideGeometry.textInsets(geometry, width: $0.width, height: $0.height) } ?? (0, 0, 0, 0)
+        func inset(_ name: String, _ fallback: Double, _ edge: Double) -> String { PageText.points((value(name).flatMap(Double.init).map { $0 / 12_700 } ?? fallback) + edge) }
+        var css = "padding:\(inset("tIns", 3.6, edges.0)) \(inset("rIns", 7.2, edges.1)) \(inset("bIns", 3.6, edges.2)) \(inset("lIns", 7.2, edges.3));"
         switch value("anchor") {
         case "ctr": css += "justify-content:center;"
         case "b": css += "justify-content:flex-end;"
@@ -332,8 +334,8 @@ public struct SlidePage: EditablePage {
         default: css += "text-align:left;"
         }
         var attributes = "data-k=\"\(element.id)\""
-        if let marker {
-            attributes += " data-m=\"\(PageText.escaped(marker))\""
+        if let marker { attributes += " data-m=\"\(PageText.escaped(marker))\"" }
+        if look.bullet != .none {
             css += "--hang:\(PageText.points(max(0, -look.indent)));--mark:\(first.bold ? 700 : 400);--mark-color:\((look.bulletColor ?? first.color)?.css ?? "inherit");--mark-size:\(PageText.points(first.size * scale * look.bulletScale));"
         }
         if look.isRightToLeft { attributes += " dir=\"rtl\"" }

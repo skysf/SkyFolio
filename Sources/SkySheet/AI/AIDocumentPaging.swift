@@ -78,6 +78,7 @@ extension AIDocumentTools {
             if let block {
                 if let raw { item["fingerprint"] = .string(AIMarkdownTools.fingerprint(raw)) }
                 item["kind"] = .string(block.kind.rawValue)
+                if let shape = block.shape { item["shape"] = .string(shape) }
                 if let lines = block.lines {
                     item["line"] = .number(Double(lines.lowerBound))
                     item["end_line"] = .number(Double(lines.upperBound))

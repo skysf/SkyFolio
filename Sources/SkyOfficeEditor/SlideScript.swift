@@ -20,14 +20,17 @@ enum SlideScript {
       function fit() {
         const deck = root.querySelector(".deck");
         if (!deck) return;
-        const wide = number(deck.style.getPropertyValue("--w")) / POINT;
-        const next = Math.min(1.5, Math.max(0.05, (root.clientWidth - (root.clientWidth < 600 ? 16 : 56)) / wide));
+        const wide = number(deck.style.getPropertyValue("--w")) / POINT, tall = number(deck.style.getPropertyValue("--h")) / POINT;
+        const isSmall = root.clientWidth < 600, across = (root.clientWidth - (isSmall ? 16 : 56)) / wide;
+        // 大屏幕上一页要整个看得见；窗口太矮也别缩得看不清字。
+        const next = Math.min(1.5, Math.max(0.05, isSmall ? across : Math.min(across, Math.max((window.innerHeight - 64) / tall, across * 0.55))));
         if (Math.abs(next - scale) < 0.001) return;
         scale = next;
         root.style.setProperty("--s", String(scale));
         root.style.setProperty("--back", String(1 / scale));
       }
       new ResizeObserver(fit).observe(root);
+      window.addEventListener("resize", fit);
 
       // 选中的框：四条边能拖着挪，八个点改大小。
       const grip = document.createElement("div");

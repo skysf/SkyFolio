@@ -165,7 +165,7 @@ extension SlideFile {
         case .deleteTable: return try deleteTable(place)
         case .deleteRow where table.rows.count == 1, .deleteColumn where table.widths.count <= area.columns: return try deleteTable(place)
         case .addRow(let above):
-            target.row = above ? area.row : area.row + area.rows
+            target = (above ? area.row : area.row + area.rows, 0)
             table.addRow(target.row, like: above ? area.row : area.row + area.rows - 1)
         case .addColumn(let before):
             target.column = before ? area.column : area.column + area.columns

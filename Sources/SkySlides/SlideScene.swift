@@ -129,37 +129,29 @@ struct SlideScene {
 
     // MARK: - 字的样子
 
-    /// 从最底下的默认到最上面的自己，第 `level` 级的定义，后面的盖住前面的。
-    func levels(for shape: MarkupElement?, level: Int) -> [MarkupElement] {
+    /// 从下往上，第 `level` 级的定义：后面的盖住前面的。文档默认的单独给：形状样式的字色夹在它和别的中间。
+    private func levels(for shape: MarkupElement?, level: Int) -> (defaults: MarkupElement?, own: [MarkupElement]) {
         let name = "lvl\(min(8, max(0, level)) + 1)pPr"
-        var styles: [MarkupElement?] = [defaults]
-        if let shape {
-            let chain = inheritance(shape)
-            let type = SlideFile.placeholder(of: chain.count > 1 ? chain[1] : shape)?.type ?? SlideFile.placeholder(of: shape)?.type
-            let texts = master?.root.find("txStyles")
-            if let type { styles.append(texts?.find(Self.isTitle(type) ? "titleStyle" : ["dt", "ftr", "sldNum"].contains(type) ? "otherStyle" : "bodyStyle") ?? master?.root.find("notesStyle")) }
-            for item in chain.reversed() { styles.append(item.find("txBody")?.find("lstStyle")) }
-        }
-        return styles.compactMap { $0?.find(name) }
-    }
-
-    /// 形状自带的样式里给字定的颜色（深底色的形状配白字）。
-    private func fontReference(_ shape: MarkupElement?) -> SlideColor? {
-        theme.color(in: shape?.find("style")?.find("fontRef"))
+        guard let shape else { return (defaults?.find(name), []) }
+        var styles: [MarkupElement?] = []
+        let chain = inheritance(shape)
+        let type = SlideFile.placeholder(of: chain.count > 1 ? chain[1] : shape)?.type ?? SlideFile.placeholder(of: shape)?.type
+        let texts = master?.root.find("txStyles")
+        if let type { styles.append(texts?.find(Self.isTitle(type) ? "titleStyle" : ["dt", "ftr", "sldNum"].contains(type) ? "otherStyle" : "bodyStyle") ?? master?.root.find("notesStyle")) }
+        for item in chain.reversed() { styles.append(item.find("txBody")?.find("lstStyle")) }
+        return (defaults?.find(name), styles.compactMap { $0?.find(name) })
     }
 
     func base(for shape: MarkupElement?, level: Int) -> SlideTextLook {
         var look = SlideTextLook()
-        look.color = theme.color(in: nil) ?? textColor
+        look.color = textColor
         look.latin = theme.font("+mn-lt")
         look.eastAsian = theme.font("+mn-ea")
         let levels = levels(for: shape, level: level)
-        for (index, item) in levels.enumerated() {
-            // 形状样式的字色比文档默认高、比形状自己写的低。
-            if index == 1 || levels.count == 1, let color = fontReference(shape) { look.color = color }
-            apply(item.find("defRPr"), to: &look)
-        }
-        if levels.isEmpty, let color = fontReference(shape) { look.color = color }
+        apply(levels.defaults?.find("defRPr"), to: &look)
+        // 形状自带的样式里给字定的颜色：深底色的形状配白字。
+        if let color = theme.color(in: shape?.find("style")?.find("fontRef")) { look.color = color }
+        for item in levels.own { apply(item.find("defRPr"), to: &look) }
         return look
     }
 
@@ -199,7 +191,8 @@ struct SlideScene {
 
     func paragraphLook(for shape: MarkupElement?, paragraph: MarkupElement) -> SlideParagraphLook {
         var look = SlideParagraphLook()
-        for item in levels(for: shape, level: Self.level(of: paragraph)) + [paragraph.find("pPr")].compactMap({ $0 }) { apply(item, to: &look) }
+        let levels = levels(for: shape, level: Self.level(of: paragraph))
+        for case let item? in [levels.defaults] + levels.own + [paragraph.find("pPr")] { apply(item, to: &look) }
         return look
     }
 

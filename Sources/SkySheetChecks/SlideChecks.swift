@@ -288,14 +288,23 @@ func slideChecks() {
     group("slides: what is drawn") {
         let deck = SlideDoc(try SlideFile(BlankPresentation.data(markdown: "# T\n\n## P\n- a\n1. b")))
         let html = SlidePage(deck.file).html()
-        for piece in ["data-x=\"\(deck.file.slides[1].id)\"", "data-hint=\"Title\"", "data-m=\"•\"", "font-size:44pt", "width:960pt;height:540pt"] { check(html.contains(piece), piece) }
+        for piece in ["data-x=\"\(deck.file.slides[1].id)\"", "data-hint=\"Title\"", "data-m=\"•\"", "font-size:44pt", "--w:960pt;--h:540pt"] { check(html.contains(piece), piece) }
         checkEqual(SlideColor(hex: "4472C4").map { $0.adjusted(by: MarkupElement("a:lumMod", .drawing, [MarkupAttribute("val", "75000")])).css }, "#2f5597", "accent 1, darker 25%, as PowerPoint shows it")
+        func adjusted(_ hex: String, _ name: String, _ value: String) -> String? { SlideColor(hex: hex)?.adjusted(by: MarkupElement("a:" + name, .drawing, [MarkupAttribute("val", value)])).css }
+        checkEqual(adjusted("4F81BD", "shade", "50000"), "#385d8a", "the outline of a default shape")
+        checkEqual(adjusted("000000", "tint", "75000"), "#898989", "the grey of a default subtitle")
         checkEqual((1...4).map { SlideScene.numbered("romanUcPeriod", $0) } + [SlideScene.numbered("ea1ChsPeriod", 21), SlideScene.numbered("alphaLcParenBoth", 27)], ["I.", "II.", "III.", "IV.", "二十一、", "(aa)"])
         for name in ["rect", "ellipse", "roundRect", "star5", "rightArrow", "chevron", "wedgeRectCallout", "bentConnector3", "nonsense", "leftRightArrow", "donut"] {
             let shape = try MarkupTree(Data("<p:spPr xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:prstGeom prst=\"\(name)\"><a:avLst><a:gd name=\"adj\" fmla=\"val 9223372036854775807\"/></a:avLst></a:prstGeom></p:spPr>".utf8)).root
             check(SlideGeometry.path(shape, width: 100, height: 50).path.hasPrefix("M"), name)
             _ = SlideGeometry.path(shape, width: 0, height: 0)
         }
+        let styled = try SlideDoc.shapes("<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"S\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"1270000\"/></a:xfrm><a:prstGeom prst=\"ellipse\"><a:avLst/></a:prstGeom></p:spPr>"
+            + "<p:style><a:lnRef idx=\"2\"><a:schemeClr val=\"accent1\"><a:shade val=\"50000\"/></a:schemeClr></a:lnRef><a:fillRef idx=\"1\"><a:schemeClr val=\"accent1\"/></a:fillRef><a:effectRef idx=\"0\"><a:schemeClr val=\"accent1\"/></a:effectRef><a:fontRef idx=\"minor\"><a:schemeClr val=\"lt1\"/></a:fontRef></p:style>"
+            + "<p:txBody><a:bodyPr anchor=\"ctr\"/><a:lstStyle/><a:p><a:r><a:t>in</a:t></a:r></a:p></p:txBody></p:sp>")
+        let drawn = SlidePage(styled.file).html()
+        check(drawn.contains("color:#ffffff;") && drawn.contains("fill=\"#4472c4\"") && drawn.contains("stroke=\"#2f528f\""), "a shape in the theme's style: white on blue: \(drawn)")
+        check(drawn.contains("padding:18.24pt 21.84pt 18.24pt 21.84pt;"), "text keeps inside an ellipse")
         // 改完换的几块，和从头画的对得上：一段一段比。
         var edited = deck
         edited.type("xyz", id: edited.id(of: "a"))

@@ -39,6 +39,18 @@ struct SlideColor: Equatable {
         return SlideColor(red: channel(hue + 1 / 3), green: channel(hue), blue: channel(hue - 1 / 3))
     }
 
+    static func linear(_ value: Double) -> Double { value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4) }
+    static func encoded(_ value: Double) -> Double {
+        let value = min(1, max(0, value))
+        return value <= 0.0031308 ? value * 12.92 : 1.055 * pow(value, 1 / 2.4) - 0.055
+    }
+
+    private func mapped(_ change: (Double) -> Double) -> SlideColor {
+        var color = self
+        (color.red, color.green, color.blue) = (Self.encoded(change(Self.linear(red))), Self.encoded(change(Self.linear(green))), Self.encoded(change(Self.linear(blue))))
+        return color
+    }
+
     /// `<a:lumMod val="75000"/>` 这些：主题色上再调深浅。
     func adjusted(by element: MarkupElement) -> SlideColor {
         guard let value = element["val"].flatMap(Double.init).map({ $0 / 100_000 }) else { return self }
@@ -58,8 +70,9 @@ struct SlideColor: Equatable {
         case "lum": result = shifted(saturation, value)
         case "satMod": result = shifted(saturation * value, light)
         case "satOff": result = shifted(saturation + value, light)
-        case "shade": (result.red, result.green, result.blue) = (red * value, green * value, blue * value)
-        case "tint": (result.red, result.green, result.blue) = (1 - (1 - red) * value, 1 - (1 - green) * value, 1 - (1 - blue) * value)
+        // 这两个按线性亮度算，和 PowerPoint 一样：accent1（4F81BD）shade 50% 是 385D8A。
+        case "shade": result = mapped { $0 * value }
+        case "tint": result = mapped { 1 - (1 - $0) * value }
         default: break
         }
         return result
@@ -108,16 +121,13 @@ struct SlideTheme {
         case "sysClr": element["lastClr"].flatMap(SlideColor.init(hex:)) ?? (value == "window" ? SlideColor(hex: "FFFFFF") : SlideColor(hex: "000000"))
         case "prstClr": Self.presets[value].flatMap(SlideColor.init(hex:))
         case "scrgbClr":
-            SlideColor(red: Self.linear(element["r"]), green: Self.linear(element["g"]), blue: Self.linear(element["b"]))
+            SlideColor(red: Self.part(element["r"]), green: Self.part(element["g"]), blue: Self.part(element["b"]))
         default: nil
         }
         return base.map { element.elements.reduce($0) { $0.adjusted(by: $1) } }
     }
 
-    private static func linear(_ value: String?) -> Double {
-        let value = min(1, max(0, (value.flatMap(Double.init) ?? 0) / 100_000))
-        return value <= 0.0031308 ? value * 12.92 : 1.055 * pow(value, 1 / 2.4) - 0.055
-    }
+    private static func part(_ value: String?) -> Double { SlideColor.encoded((value.flatMap(Double.init) ?? 0) / 100_000) }
 
     /// 装着颜色的元素（solidFill、buClr……）里的那个颜色。
     func color(in holder: MarkupElement?, placeholder: SlideColor? = nil) -> SlideColor? {

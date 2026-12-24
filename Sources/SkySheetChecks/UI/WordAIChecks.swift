@@ -1,5 +1,6 @@
 import AppKit
 import SkyDocs
+import SkyRichText
 import SkySheetMCPKit
 import SkyWord
 
@@ -24,7 +25,8 @@ func wordAIChecks() async {
         }
         let opened = await call(.openFile, ["path": .string(url.path)])
         checkEqual(opened["editable"]?.boolValue, true)
-        guard let document = AIDocumentTools.current as? WordDocument, let session = document.session else { return fail("Word did not open") }
+        guard let document = AIDocumentTools.current as? WordDocument, let content = document.word else { return fail("Word did not open") }
+        let session = content.session
         defer { document.close() }
         func texts() -> [String] { session.file.bodyParagraphs.map { session.file.text(of: $0) ?? "" } }
         func fingerprint(_ block: String) async -> JSONValue {
@@ -56,7 +58,7 @@ func wordAIChecks() async {
         check(applied["changed_blocks"]?.arrayValue?.contains("b2") == true && applied["changed_blocks"]?.arrayValue?.contains("t1") == true, "says what changed: \(applied["changed_blocks"] ?? .null)")
         checkEqual(document.tab?.mode, .edit, "the change is on view")
         checkEqual(document.tab?.banner, "check edited 5 places")
-        check(document.aiMarks.count >= 5, "and marked")
+        check(content.marks.count >= 5, "and marked")
         document.saving?.flush()
         checkEqual(try DocxReader.read(Data(contentsOf: url)).blocks[1].text, "Pay within 45 days.", "saved")
 
@@ -91,7 +93,7 @@ func wordAIChecks() async {
         check(!session.page.html().contains("#C00000"), "the last call is undone as one step")
         _ = await call(.undo, ["document": "Plan.docx", "round": true])
         checkEqual(texts(), ["Plan", "Pay within 30 days.", "First", "Second", "Item", "Cost", "Desk", "100", "Lamp", "20", "End."], "the whole round")
-        checkEqual(document.aiMarks, [], "no marks left")
+        checkEqual(content.marks, [], "no marks left")
         document.saving?.flush()
         checkEqual(try Data(contentsOf: url), original, "back to the original bytes")
 
@@ -115,7 +117,7 @@ func wordAIChecks() async {
         let batchURL = root.appendingPathComponent("Batch.docx")
         try BlankWordDocument.data(markdown: "A B and C\n\nmiddle\n\n| r0 | x0 |\n|---|---|\n| r1 | x1 |\n| r2 | x2 |\n| r3 | x3 |\n\nend").write(to: batchURL)
         _ = await call(.openFile, ["path": .string(batchURL.path)])
-        guard let batch = AIDocumentTools.current as? WordDocument, let batchSession = batch.session else { return fail("Batch did not open") }
+        guard let batch = AIDocumentTools.current as? WordDocument, let batchSession = batch.word?.session else { return fail("Batch did not open") }
         defer { batch.close() }
         func batchTexts() -> [String] { batchSession.file.bodyParagraphs.map { batchSession.file.text(of: $0) ?? "" } }
         func editBatch(_ edits: [JSONValue], error: Bool = false, line: UInt = #line) async -> JSONValue {
