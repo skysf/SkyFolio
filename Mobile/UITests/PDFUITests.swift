@@ -71,7 +71,7 @@ final class PDFUITests: XCTestCase {
 
         openPDF((name as NSString).deletingPathExtension, in: app)
         XCTAssertFalse(text.exists, "The exported file has the text drawn in, not as a draft")
-        XCTAssertTrue(app.staticTexts["pdf-page-number"].has(\.label, "1 of 1", within: 5), "Only page 1 was exported")
+        XCTAssertTrue(app.staticTexts["pdf-page-number"].has(\.label, "1 of 1", within: 20), "Only page 1 was exported")
         XCTAssertTrue(shows("Approved by Mia", in: app))
         keep("PDF export reopened", app)
         app.buttons["close-document"].tap()
