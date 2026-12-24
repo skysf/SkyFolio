@@ -28,6 +28,14 @@ public struct CivilDate: Hashable, Comparable, Sendable, CustomStringConvertible
         let parts = gregorian.dateComponents([.year, .month, .day], from: date)
         return CivilDate(year: parts.year ?? 1970, month: parts.month ?? 1, day: parts.day ?? 1)
     }
+
+    /// 本机时区的今天过了多少（0 到 1），精确到百分之一秒，和 Excel 的 NOW 一样。
+    static func dayFraction(at date: Date = Date()) -> Decimal {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = .current
+        let seconds = date.timeIntervalSince(gregorian.startOfDay(for: date))
+        return Decimal(Int((seconds * 100).rounded(.down))) / 8_640_000
+    }
 }
 
 /// 日期序列号和公历日期互换。数字格式显示日期、日期函数都用这一份（设计 5.2 节 DateMath）。

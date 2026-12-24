@@ -126,8 +126,8 @@ func exactTextChecks() {
                    "an unreadable formula doesn't pick up its look-alike's success")
 
         // 重算计划「公式没变」的判断也按标量比。
-        check(FormulaLayout.Entry(source: "Caf\u{E9}!A1", arrayRange: nil)
-              != FormulaLayout.Entry(source: "Cafe\u{301}!A1", arrayRange: nil), "layout entries compare by scalars")
+        check(FormulaLayout.Entry(CellFormula(source: "Caf\u{E9}!A1")) != FormulaLayout.Entry(CellFormula(source: "Cafe\u{301}!A1")),
+              "layout entries compare by scalars")
 
         // 同一格的公式只换了写法（重新载入文件时会这样）：格子的 == 看不出来，接着用的计划也得重排。
         let cache = RecalcCache()

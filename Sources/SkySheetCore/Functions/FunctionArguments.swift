@@ -4,13 +4,46 @@ import Foundation
 /// 转不了的抛出 `CellError`，就是格子里要显示的那个错误。
 final class FunctionArguments {
     private let nodes: [FormulaNode]
+    private let kinds: ParameterKinds
     let evaluator: Evaluator
     private var evaluated: [EvalValue?]
 
-    init(nodes: [FormulaNode], evaluator: Evaluator) {
+    init(nodes: [FormulaNode], kinds: ParameterKinds, evaluator: Evaluator) {
         self.nodes = nodes
+        self.kinds = kinds
         self.evaluator = evaluator
         evaluated = Array(repeating: nil, count: nodes.count)
+    }
+
+    /// 逐个算时第 (row, column) 个的参数：要一个值的换成数组里对应的那个，整块拿走的照旧（只求一次值，几份共用）。
+    func element(_ row: Int, _ column: Int) -> FunctionArguments {
+        let copy = FunctionArguments(nodes: nodes, kinds: kinds, evaluator: evaluator)
+        for index in nodes.indices {
+            let value = self[index]
+            switch kinds[index] {
+            case .range, .array, .position: copy.evaluated[index] = value
+            case .value, .branch:
+                if case .array(let grid) = value {
+                    copy.evaluated[index] = .value(grid.broadcast(row, column))
+                } else {
+                    copy.evaluated[index] = value
+                }
+            }
+        }
+        return copy
+    }
+
+    /// 第 `index` 个参数展开成一块值，不是一块的返回 nil。展开的结果记下来，逐个取的时候不用每次重来。
+    func spread(_ index: Int, wholeAreas: Bool) -> Grid? {
+        let value = evaluator.spread(self[index], wholeAreas: wholeAreas)
+        guard case .array(let grid) = value else { return nil }
+        evaluated[index] = value
+        return grid
+    }
+
+    /// 这个参数有没有可能是数组，不求值就能看出来（FormulaArrays）。
+    func mayBeArray(_ index: Int) -> Bool {
+        evaluator.variables.isEmpty ? FormulaArrays.shape(of: nodes[index]).mayBeArray(evaluator.arrays) : true
     }
 
     var context: any EvaluationContext { evaluator.context }
@@ -19,6 +52,8 @@ final class FunctionArguments {
     // 用到才算，取形状和取值也共用同一次结果，免得嵌套公式反复重算。
     subscript(index: Int) -> EvalValue {
         if let value = evaluated[index] { return value }
+        var evaluator = evaluator
+        if kinds[index] == .array { evaluator.arrays = true }
         let value = evaluator.evaluate(nodes[index])
         evaluated[index] = value
         return value
@@ -39,7 +74,17 @@ final class FunctionArguments {
     }
 
     func number(_ index: Int) throws(CellError) -> Decimal {
-        try Coercion.number(scalar(index))
+        try Coercion.number(scalar(index), system: context.dateSystem)
+    }
+
+    /// 分析工具库的函数（FunctionLibrary.toolPak）：直接给的逻辑值、空着的参数都不收。
+    func rejectBlanks() throws(CellError) {
+        for index in nodes.indices {
+            if case .missing = nodes[index] { throw CellError.na }
+            if case .area(let area) = self[index], kinds[index] == .range || area.range.start != area.range.end { continue }
+            if case .array = self[index] { continue }
+            if case .bool = scalar(index) { throw CellError.value }
+        }
     }
 
     func number(_ index: Int, default fallback: Decimal) throws(CellError) -> Decimal {
@@ -81,6 +126,7 @@ final class FunctionArguments {
     /// 整列、整行引用（A:A）裁掉「用到的范围」以外的尾部，左上角不动，位置照样对得上。
     func grid(_ index: Int) throws(CellError) -> Grid {
         let value = self[index]
+        if case .array(let grid) = value { return grid }
         guard case .area(let area) = value else { return Grid(single: try errorChecked(evaluator.scalar(value))) }
         var range = area.range
         if let used = context.usedRange(sheet: area.sheet) {
@@ -94,60 +140,11 @@ final class FunctionArguments {
                         context: context)
     }
 
-    /// XLOOKUP 的结果区域必须和查找区域等形；不能把一个值冒充多格的表，或者越过原引用取值。
-    func grid(_ index: Int, shapedLike shape: Grid) throws(CellError) -> Grid {
-        guard let area = area(index) else {
-            guard shape.rows == 1, shape.columns == 1 else { throw CellError.value }
-            return Grid(single: try errorChecked(scalar(index)))
-        }
-        let end = CellAddress(row: area.range.start.row + shape.rows - 1, column: area.range.start.column + shape.columns - 1)
-        guard end.row < CellAddress.maxRows, end.column < CellAddress.maxColumns else { throw CellError.ref }
-        return try Grid(area: Area(sheet: area.sheet, range: CellRange(area.range.start, end)),
-                        rows: shape.rows, columns: shape.columns, context: context)
-    }
-
-    /// 比较原引用形状，不能让 usedRange 的裁剪掩盖参数错误。
-    func requireSameShape(_ first: Int, _ second: Int) throws(CellError) {
-        let a = area(first)?.range
-        let b = area(second)?.range
-        guard (a?.rowCount ?? 1) == (b?.rowCount ?? 1),
-              (a?.columnCount ?? 1) == (b?.columnCount ?? 1) else { throw CellError.value }
-    }
+    /// 参数原样当一块值取出来：写明了起止的区域一格不少，错误也留在格子里。FILTER、SORT 这类要和别的参数对齐大小的用它。
+    func matrix(_ index: Int) throws(CellError) -> Grid { try evaluator.grid(self[index]) }
 
     private func errorChecked(_ value: CellValue) throws(CellError) -> CellValue {
         if case .error(let error) = value { throw error }
         return value
     }
-}
-
-/// 一块二维的值，行优先存放。
-struct Grid {
-    let rows: Int
-    let columns: Int
-    private(set) var values: [CellValue]
-
-    init(single value: CellValue) {
-        rows = 1
-        columns = 1
-        values = [value]
-    }
-
-    init(area: Area, rows: Int, columns: Int, context: any EvaluationContext) throws(CellError) {
-        // 一百万格以上的区域多半是写错了（比如 A:Z 整列又没有被裁掉），不要把内存撑爆。
-        guard rows * columns <= 1_000_000 else { throw CellError.num }
-        self.rows = rows
-        self.columns = columns
-        var values = [CellValue](repeating: .empty, count: rows * columns)
-        for (address, value) in context.entries(in: area) {
-            values[(address.row - area.range.start.row) * columns + (address.column - area.range.start.column)] = value
-        }
-        self.values = values
-    }
-
-    subscript(row: Int, column: Int) -> CellValue {
-        values[row * columns + column]
-    }
-
-    /// 一行或者一列。
-    var isVector: Bool { rows == 1 || columns == 1 }
 }

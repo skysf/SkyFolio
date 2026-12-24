@@ -23,10 +23,18 @@ struct FormulaLayout: Equatable {
     struct Entry: Equatable {
         let source: String
         let arrayRange: CellRange?
+        let isDynamicArray: Bool
+
+        init(_ formula: CellFormula) {
+            source = formula.source
+            arrayRange = formula.arrayRange
+            isDynamicArray = formula.isDynamicArray
+        }
 
         /// 原文按标量比（ExactText）：规范等价、写法不同的两个公式切出来的词可能不一样，不能当成「没变」接着用旧计划。
         static func == (lhs: Entry, rhs: Entry) -> Bool {
             ExactText(lhs.source) == ExactText(rhs.source) && lhs.arrayRange == rhs.arrayRange
+                && lhs.isDynamicArray == rhs.isDynamicArray
         }
     }
 
@@ -34,6 +42,8 @@ struct FormulaLayout: Equatable {
     typealias SheetFormulas = [Int: [Int: Entry]]
 
     let sheetNames: [String]
+    /// 表格和定义的名称：公式里按名字写的引用指到哪由它们定（ReferenceBinder）。
+    let names: ReferenceBinder.Names
     let formulas: [FormulaLocation: Entry]
 
     init(_ workbook: Workbook) {
@@ -43,6 +53,7 @@ struct FormulaLayout: Equatable {
     /// `sheets` 是每张表（按位置）里的公式（`formulas(in:)` 的结果，或者 RecalcCache 只改了几行的那一份）。
     init(_ workbook: Workbook, sheets: [SheetFormulas]) {
         sheetNames = workbook.sheets.map(\.name)
+        names = ReferenceBinder.Names(workbook)
         var formulas: [FormulaLocation: Entry] = [:]
         for (sheetIndex, rows) in sheets.enumerated() {
             for (row, columns) in rows {
@@ -59,7 +70,7 @@ struct FormulaLayout: Equatable {
         var rows: SheetFormulas = [:]
         cells.forEachUnordered { address, cell in
             guard let formula = cell.formula else { return }
-            rows[address.row, default: [:]][address.column] = Entry(source: formula.source, arrayRange: formula.arrayRange)
+            rows[address.row, default: [:]][address.column] = Entry(formula)
         }
         return rows
     }
@@ -69,7 +80,7 @@ struct FormulaLayout: Equatable {
         var columns: [Int: Entry] = [:]
         cells.forEach(inRowUnordered: row) { column, cell in
             guard let formula = cell.formula else { return }
-            columns[column] = Entry(source: formula.source, arrayRange: formula.arrayRange)
+            columns[column] = Entry(formula)
         }
         return columns.isEmpty ? nil : columns
     }
@@ -117,8 +128,9 @@ struct SubtotalReferences {
     }
 
     mutating func record(_ location: FormulaLocation, source: String, parsed: Result<FormulaNode, FormulaSyntaxError>) {
+        // 小计不算别的小计，AGGREGATE 也是一种。
         let presence: FormulaCallPresence = switch parsed {
-        case .success(let node): node.containsCall("SUBTOTAL") ? .present : .absent
+        case .success(let node): node.containsCall("SUBTOTAL") || node.containsCall("AGGREGATE") ? .present : .absent
         case .failure: FormulaLexer.callPresence("SUBTOTAL", in: source)
         }
         switch presence {
@@ -145,6 +157,15 @@ struct RecalcPlan {
         }
     }
 
+    /// 数组公式的结果往哪铺：写死的一块，还是多大铺多大。
+    enum ArrayKind: Equatable {
+        case fixed(CellRange)
+        case dynamic
+    }
+
+    private(set) var arrays: [FormulaLocation: ArrayKind] = [:]
+    /// 有 INDIRECT、OFFSET 这类指到哪要算了才知道的引用：依赖收集不全，要多算一遍直到不变（Recalculator）。
+    private(set) var hasUnknownReferences = false
     private(set) var parsed: [FormulaLocation: FormulaNode] = [:]
     /// 算不了的公式和原因。它们显示文件里的缓存值（设计 5.3 节）。
     private(set) var unsupported: [FormulaLocation: Unsupported] = [:]
@@ -160,22 +181,30 @@ struct RecalcPlan {
     init(layout: FormulaLayout, workbook: Workbook, parseCache: FormulaParseCache = .shared) {
         // 每张 sheet 上哪些格子有公式：sheet → 列 → 行（从小到大）。找依赖时按列二分查找。
         var formulaCells: [Int: [Int: [Int]]] = [:]
+        let binder = ReferenceBinder(workbook)
+        // 多于一格的数组公式：谁读到了它铺的地方，谁就要排在它后面。按上一次铺到的算，这次变了就再排一次（Recalculator）。
+        var spilled: [Int: [(range: CellRange, anchor: FormulaLocation)]] = [:]
         for (location, formula) in layout.formulas {
             formulaCells[location.sheet, default: [:]][location.address.column, default: []].append(location.address.row)
             let result = parseCache.parse(formula.source)
             subtotalReferences.record(location, source: formula.source, parsed: result)
-            if let range = formula.arrayRange {
-                unsupported[location] = Unsupported(.array(range))
-                continue
+            if formula.isDynamicArray {
+                arrays[location] = .dynamic
+            } else if let range = formula.arrayRange {
+                arrays[location] = .fixed(range)
             }
+            if let range = formula.arrayRange, range.start != range.end { spilled[location.sheet, default: []].append((range, location)) }
             switch result {
             case .failure(let error):
                 unsupported[location] = Unsupported(.syntax(error))
-            case .success(let node):
-                if let reason = Self.unsupportedReason(node, workbook: workbook) {
-                    unsupported[location] = Unsupported(reason)
-                } else {
+            case .success(let written):
+                do throws(FormulaSupportReason) {
+                    let node = try binder.bind(written, at: location)
+                    if let reason = Self.unsupportedReason(node, workbook: workbook) { throw reason }
                     parsed[location] = node
+                    hasUnknownReferences = hasUnknownReferences || Self.hasUnknownReferences(node)
+                } catch {
+                    unsupported[location] = Unsupported(error)
                 }
             }
         }
@@ -186,14 +215,22 @@ struct RecalcPlan {
             formulaColumns[sheet] = columns.keys.sorted().map { (column: $0, rows: columns[$0]!.sorted()) }
         }
 
+        for (location, range) in conflictingArrays(formulaColumns) {
+            parsed[location] = nil
+            unsupported[location] = Unsupported(.arrayRangeConflict(range))
+        }
+
         var dependencies: [FormulaLocation: [FormulaLocation]] = [:]
         var definiteDependencies: [FormulaLocation: [FormulaLocation]] = [:]
         for (location, node) in parsed {
             var found: [FormulaLocation] = []
             var possible: [FormulaLocation] = []
             Self.forEachReference(in: node) { name, range, use in
-                guard let sheet = name.map({ workbook.sheetIndex(named: $0) }) ?? location.sheet,
-                      let columns = formulaColumns[sheet] else { return }
+                guard let sheet = name.map({ workbook.sheetIndex(named: $0) }) ?? location.sheet else { return }
+                for (covered, anchor) in spilled[sheet] ?? [] where covered.intersection(range) != nil && !range.contains(anchor.address) {
+                    if use == .possibleTarget { possible.append(anchor) } else { found.append(anchor) }
+                }
+                guard let columns = formulaColumns[sheet] else { return }
                 for (column, rows) in columns where (range.start.column...range.end.column).contains(column) {
                     var index = rows.lowerBound(of: range.start.row)
                     while index < rows.count, rows[index] <= range.end.row {
@@ -230,6 +267,38 @@ struct RecalcPlan {
         }
     }
 
+    /// 写死区域的数组公式里，铺不得的那些：区域大得离谱，不从自己这一格开始，里面还有别的公式，或者和另一个数组叠在一起。
+    /// 规范的文件不会这样；真遇到了，铺下去会盖掉别的公式，整张表那么大的还会把内存撑爆。它们照旧显示文件里的结果。
+    private func conflictingArrays(_ formulaColumns: [Int: [(column: Int, rows: [Int])]]) -> [(FormulaLocation, CellRange)] {
+        var fixed: [Int: [(anchor: FormulaLocation, range: CellRange)]] = [:]
+        for (location, kind) in arrays {
+            if case .fixed(let range) = kind { fixed[location.sheet, default: []].append((location, range)) }
+        }
+        var result: [(FormulaLocation, CellRange)] = []
+        for (sheet, members) in fixed {
+            var sorted = members.sorted { $0.range.start.row < $1.range.start.row }
+            sorted.removeAll { anchor, range in
+                let hasOther = (formulaColumns[sheet] ?? []).contains { column, rows in
+                    guard (range.start.column...range.end.column).contains(column) else { return false }
+                    var index = rows.lowerBound(of: range.start.row)
+                    if column == anchor.address.column, index < rows.count, rows[index] == anchor.address.row { index += 1 }
+                    return index < rows.count && rows[index] <= range.end.row
+                }
+                let isBad = range.start != anchor.address || range.columnCount > Grid.limit / range.rowCount || hasOther
+                if isBad { result.append((anchor, range)) }
+                return isBad
+            }
+            // 从上往下扫：还没扫完的那些里，列也重叠的就是叠上了。
+            var open: [(anchor: FormulaLocation, range: CellRange)] = []
+            for member in sorted {
+                open.removeAll { $0.range.end.row < member.range.start.row }
+                if open.contains(where: { $0.range.intersection(member.range) != nil }) { result.append((member.anchor, member.range)) }
+                else { open.append(member) }
+            }
+        }
+        return result
+    }
+
     /// 为什么算不了；能算返回 nil。
     static func unsupportedReason(_ node: FormulaNode, workbook: Workbook) -> FormulaSupportReason? {
         switch node {
@@ -242,8 +311,12 @@ struct RecalcPlan {
             return nil
         case .name(let name):
             return .definedName(name)
-        case .dynamicRange:
-            return .dynamicRange
+        case .structured(let reference):
+            return .unknownTable(reference.table ?? "")
+        case .dynamicRange(let first, let last):
+            return unsupportedReason(first, workbook: workbook) ?? unsupportedReason(last, workbook: workbook)
+        case .binding(_, let values, let body):
+            return values.lazy.compactMap { unsupportedReason($0, workbook: workbook) }.first ?? unsupportedReason(body, workbook: workbook)
         case .reference(let reference):
             if let sheet = reference.sheet, workbook.sheetIndex(named: sheet) == nil {
                 return .missingSheet(sheet)
@@ -253,8 +326,18 @@ struct RecalcPlan {
             return unsupportedReason(operand, workbook: workbook)
         case .binary(_, let left, let right):
             return unsupportedReason(left, workbook: workbook) ?? unsupportedReason(right, workbook: workbook)
-        case .number, .text, .bool, .error, .missing:
+        case .number, .text, .bool, .error, .array, .missing, .variable:
             return nil
+        }
+    }
+
+    private static func hasUnknownReferences(_ node: FormulaNode) -> Bool {
+        switch node {
+        case .call(let name, let arguments): name == "OFFSET" || name == "INDIRECT" || arguments.contains(where: hasUnknownReferences)
+        case .negate(let operand), .unaryPlus(let operand), .percent(let operand): hasUnknownReferences(operand)
+        case .binary(_, let left, let right), .dynamicRange(let left, let right): hasUnknownReferences(left) || hasUnknownReferences(right)
+        case .binding(_, let values, let body): hasUnknownReferences(body) || values.contains(where: hasUnknownReferences)
+        case .number, .text, .bool, .error, .array, .reference, .structured, .missing, .name, .variable: false
         }
     }
 
@@ -269,28 +352,50 @@ struct RecalcPlan {
             if use != .expandedTarget { body(reference.sheet, reference.range, use) }
         case .unaryPlus(let operand): forEachReference(in: operand, use: use, body)
         case .negate(let operand), .percent(let operand): forEachReference(in: operand, body)
-        case .binary(_, let left, let right), .dynamicRange(let left, let right):
+        case .binary(_, let left, let right):
             forEachReference(in: left, body)
             forEachReference(in: right, body)
+        case .dynamicRange(let first, let last):
+            // 两头各自可能落在哪都知道：整块围起来都算读到了。不知道的（OFFSET）靠多算一遍。
+            if case .reference(let sheet, let start, _) = referenceBounds(of: first),
+               case .reference(let other, let end, _) = referenceBounds(of: last), sheet == other || other == nil {
+                body(sheet, start.union(end), use)
+            }
+            forEachReference(in: first, use: .expandedTarget, body)
+            forEachReference(in: last, use: .expandedTarget, body)
+        case .binding(_, let values, let calculation):
+            for value in values { forEachReference(in: value, body) }
+            forEachReference(in: calculation, body)
         case .call(let name, let arguments):
             let target = expandedTarget(of: name, arguments: arguments)
+            let parameters = FunctionLibrary.spec(named: name)?.parameters ?? .values
             for (index, argument) in arguments.enumerated() {
+                if parameters[index] == .position, case .reference = argument { continue }
                 if index == 2, case .range(let sheet, let range, let possible) = target {
                     body(sheet, range, possible ? .possibleTarget : .ordinary)
                     // 展开的范围已经覆盖目标；INDEX 的行列参数还需要单独收集依赖。
                     forEachReference(in: argument, use: .expandedTarget, body)
-                } else if name == "SUBTOTAL", index > 0 {
+                } else if name == "SUBTOTAL" && index > 0 || name == "AGGREGATE" && index > 1 && ignoresNestedSubtotals(arguments) {
                     forEachReference(in: argument, use: .subtotal, body)
                 } else {
                     forEachReference(in: argument, use: name == "INDEX" && index == 0 ? use : .ordinary, body)
                 }
             }
-        case .number, .text, .bool, .error, .missing, .name: break
+        case .number, .text, .bool, .error, .array, .missing, .name, .structured, .variable: break
         }
     }
 
+    /// AGGREGATE 的选项 0–3 不算嵌套的小计，4–7 照算。选项写在别的格子里的，要算了才知道：当成照算，宁可多排一层先后。
+    private static func ignoresNestedSubtotals(_ arguments: [FormulaNode]) -> Bool {
+        guard arguments.count > 1, let option = literalInteger(arguments[1]) else { return false }
+        return option < 4
+    }
+
     private enum ReferenceSelection {
-        case wholeRange, fixedCell, possibleCell
+        /// `possible`：INDEX 的行列要算了才知道，落在那一块里的哪里都行；最大是几行几列（行列给 0 就是整行整列）。
+        case wholeRange, fixedCell, possible(rows: Int, columns: Int)
+
+        var isPossible: Bool { if case .possible = self { true } else { false } }
     }
 
     private enum ReferenceBounds {
@@ -299,7 +404,8 @@ struct RecalcPlan {
 
         var size: (rows: Int, columns: Int)? {
             switch self {
-            case .scalar, .reference(_, _, .fixedCell), .reference(_, _, .possibleCell): (1, 1)
+            case .scalar, .reference(_, _, .fixedCell): (1, 1)
+            case .reference(_, _, .possible(let rows, let columns)): (rows, columns)
             case .reference(_, let bounds, .wholeRange): (bounds.rowCount, bounds.columnCount)
             case .unknown: nil
             }
@@ -314,24 +420,29 @@ struct RecalcPlan {
             guard let source = arguments.first else { return .scalar }
             let bounds = referenceBounds(of: source)
             guard case .reference(let sheet, let area, let selection) = bounds else { return bounds }
-            if selection != .possibleCell, let cell = literalIndexCell(in: area, arguments: arguments) {
-                return .reference(sheet: sheet, bounds: CellRange(cell), selection: .fixedCell)
-            }
-            return .reference(sheet: sheet, bounds: area, selection: .possibleCell)
+            let (range, picked) = picked(arguments, from: area, isKnown: !selection.isPossible)
+            return .reference(sheet: sheet, bounds: range, selection: picked)
         case .call(let name, _): return FunctionLibrary.spec(named: name)?.canReturnReference == false ? .scalar : .unknown
-        case .name, .dynamicRange: return .unknown
+        case .name, .structured, .dynamicRange, .variable, .binding: return .unknown
         default: return .scalar
         }
     }
 
-    private static func literalIndexCell(in range: CellRange, arguments: [FormulaNode]) -> CellAddress? {
-        guard arguments.count >= 2, let row = literalInteger(arguments[1]) else { return nil }
-        var column: Int?
-        if arguments.count > 2, arguments[2] != .missing {
-            guard let literal = literalInteger(arguments[2]) else { return nil }
-            column = literal
+    /// INDEX(区域, 行, [列]) 取出来的那一块。行列写死的，和求值用同一条规矩（LookupFunctions.indexed）；要算了才知道的，
+    /// 给最大可能的大小：SUMIF 按条件区域的大小展开求和区域，估小了就漏掉依赖，算出来是上一遍的旧值。
+    private static func picked(_ arguments: [FormulaNode], from area: CellRange, isKnown: Bool)
+        -> (bounds: CellRange, selection: ReferenceSelection) {
+        let row = arguments.count > 1 ? literalInteger(arguments[1]) : 0
+        let column = arguments.count > 2 ? literalInteger(arguments[2]) : nil
+        let hasColumn = arguments.count > 2
+        if isKnown, let row, column != nil || !hasColumn, let range = try? LookupFunctions.indexed(area, row: row, column: column) {
+            return (range, range.start == range.end ? .fixedCell : .wholeRange)
         }
-        return try? LookupFunctions.indexCell(in: range, row: row, column: column)
+        // 只有一行的区域，INDEX(区域, n) 的 n 是列号；多行多列只给行号，取的是一整行。
+        let isRowOfCells = area.rowCount == 1 && !hasColumn
+        let oneRow = row.map { $0 != 0 } == true && !isRowOfCells
+        let oneColumn = hasColumn ? column.map { $0 != 0 } == true : isRowOfCells && row.map { $0 != 0 } == true
+        return (area, .possible(rows: oneRow ? 1 : area.rowCount, columns: oneColumn ? 1 : area.columnCount))
     }
 
     private static func literalInteger(_ node: FormulaNode) -> Int? {
@@ -362,7 +473,7 @@ struct RecalcPlan {
         case .reference(let sheet, let bounds, let selection):
             guard let size = referenceBounds(of: arguments[0]).size else { return .unknown }
             // 动态 INDEX 的起点可随值变化，覆盖整个包围盒，编辑值时仍能复用计划。
-            let possible = selection == .possibleCell
+            let possible = selection.isPossible
             let starts = possible ? bounds : CellRange(bounds.start)
             let expanded = starts.extendingEnd(byRows: size.rows - 1, byColumns: size.columns - 1)
             return .range(sheet: sheet, range: expanded, possible: possible)

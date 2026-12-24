@@ -6,15 +6,21 @@ import SkySheetFiles
 @MainActor
 func functionChecks() {
     group("functions: every listed function is registered") {
-        let expected = ["ABS", "AND", "AVERAGE", "AVERAGEIF", "AVERAGEIFS", "COLUMN", "COLUMNS", "CONCAT", "CONCATENATE",
+        // 样例表和贷款计算一直在用的这些，一个都不能少；给 AI 的目录按字母排、不重复，界面上的 # 和 @ 不列进去。
+        let essential = ["ABS", "AND", "AVERAGE", "AVERAGEIF", "AVERAGEIFS", "COLUMN", "COLUMNS", "CONCAT", "CONCATENATE",
                         "COUNT", "COUNTA", "COUNTIF", "COUNTIFS", "CUMIPMT", "CUMPRINC", "DATE", "DATEDIF", "DAY", "DAYS",
-                        "EDATE", "EFFECT", "EOMONTH", "FIND", "FV", "HLOOKUP", "IF", "IFERROR", "IFNA", "IFS", "INDEX", "INT", "IPMT", "IRR",
-                        "ISBLANK", "ISERR", "ISERROR", "ISLOGICAL", "ISNA", "ISNONTEXT", "ISNUMBER", "ISTEXT", "LEFT",
+                        "EDATE", "EFFECT", "EOMONTH", "FILTER", "FIND", "FV", "HLOOKUP", "IF", "IFERROR", "IFNA", "IFS", "INDEX", "INT",
+                        "IPMT", "IRR", "ISBLANK", "ISERR", "ISERROR", "ISLOGICAL", "ISNA", "ISNONTEXT", "ISNUMBER", "ISTEXT", "LEFT",
                         "LEN", "MATCH", "MAX", "MEDIAN", "MID", "MIN", "MOD", "MONTH", "NOMINAL", "NOT", "NPER", "NPV", "OR", "PMT",
                         "POWER", "PPMT", "PRODUCT", "PV", "RANK", "RANK.EQ", "RATE", "RIGHT", "ROUND", "ROUNDDOWN",
-                        "ROUNDUP", "ROW", "ROWS", "SQRT", "SUBSTITUTE", "SUBTOTAL", "SUM", "SUMIF", "SUMIFS", "SUMPRODUCT",
-                        "SWITCH", "TEXT", "TODAY", "TRIM", "VLOOKUP", "WEEKDAY", "XIRR", "XLOOKUP", "XNPV", "YEAR"]
-        checkEqual(FunctionLibrary.names, expected, "function list")
+                        "ROUNDUP", "ROW", "ROWS", "SORT", "SQRT", "SUBSTITUTE", "SUBTOTAL", "SUM", "SUMIF", "SUMIFS", "SUMPRODUCT",
+                        "SWITCH", "TEXT", "TODAY", "TRIM", "UNIQUE", "VLOOKUP", "WEEKDAY", "XIRR", "XLOOKUP", "XNPV", "YEAR"]
+        checkEqual(essential.filter { !FunctionLibrary.names.contains($0) }, [], "nothing missing")
+        checkEqual(FunctionLibrary.names, Array(Set(FunctionLibrary.names)).sorted(), "sorted, listed once")
+        check(!FunctionLibrary.names.contains("ANCHORARRAY") && FunctionLibrary.spec(named: "ANCHORARRAY") != nil, "operators stay out of the list")
+        for name in FunctionLibrary.names where name.contains(".") || FormulaRewriter.storagePrefixes[name] != nil {
+            check(["ERROR.TYPE"].contains(name) || FormulaRewriter.storagePrefixes[name] != nil, "\(name) needs a prefix in files")
+        }
     }
 
     group("functions: information tests keep original types") {
@@ -75,7 +81,7 @@ func functionChecks() {
         checkValue("COUNTA(A1:A5)", cells, num("4"))
         checkValue("PRODUCT(A1:A2,5)", cells, num("10"))
         checkValue("SUMPRODUCT(A1:A2,B1:B1)", cells, .error(.value))
-        checkValue("SUMPRODUCT({1},2)", .error(.name))       // 数组常量第一版不支持（缓存值缺省时显示 #NAME?）
+        checkValue("SUMPRODUCT({1,2;3,4},{1,1;1,2})", num("14"))
         let table = ["A1": "2", "A2": "3", "B1": "10", "B2": "20"]
         checkValue("SUMPRODUCT(A1:A2,B1:B2)", table, num("80"))
     }
@@ -187,13 +193,13 @@ private func scalarFunctionChecks() {
         checkValue("IFNA(7,1/0)", .number(7))
         checkValue("IFNA(1/0,#N/A)", .error(.div0))
         checkValue("IFNA(#VALUE!,7)", .error(.value))
-        checkValue("IFNA(A1,7)", .text(""))
-        checkValue("IFNA(#N/A,A1)", .text(""))
+        // 微软的说明写着空格子当 ""，Excel 实际给的是 0（IronCalc 的 IFNA.xlsx），以实际为准。
+        checkValue("IFNA(A1,7)", .number(0))
+        checkValue("IFNA(#N/A,A1)", .number(0))
         checkValue("IFNA(,7)", .number(0))
         checkValue("IFNA(#N/A,)", .number(0))
         checkValue("IFNA(\"\",7)", .text(""))
-        checkValue("ISTEXT(IFNA(A1,7))", .bool(true))
-        checkValue("ISBLANK(IFNA(A1,7))", .bool(false))
+        checkValue("ISTEXT(IFNA(A1,7))", .bool(false))
         checkValue("SWITCH(\"ALPHA\",\"other\",1/0,\"alpha\",7,#REF!,9,#N/A)", .number(7))
         checkValue("SWITCH(1,1,7,1,8)", .number(7))
         checkValue("SWITCH(1,\"1\",7,TRUE,8,9)", .number(9))
@@ -420,9 +426,9 @@ private func subtotalChecks() {
         var sheet = makeSheet("Summary", id: 2, ["A1": "='SUBTOTAL (data)'!A1", "A2": "=TRIM(\"SUBTOTAL(\")",
                                                 "B1": "=SUBTOTAL(3,A1:A2)", "B3": "=SUBTOTAL(109,A3)",
                                                 "B4": "=SUBTOTAL(109,A4)", "B5": "=SUBTOTAL(109,A5)"])
-        sheet.cells[2, 0] = Cell(value: .number(18), formula: CellFormula(source: "IF(Table1[Flag],SUBTOTAL(9,C2:C8),0)",
+        sheet.cells[2, 0] = Cell(value: .number(18), formula: CellFormula(source: "IF([1]Ledger!A1,SUBTOTAL(9,C2:C8),0)",
                                                                      cachedValue: .number(18)))
-        sheet.cells[3, 0] = Cell(value: .number(19), formula: CellFormula(source: "SUBTOTAL(9,Table1[Amount])", cachedValue: .number(19)))
+        sheet.cells[3, 0] = Cell(value: .number(19), formula: CellFormula(source: "SUBTOTAL(9,[1]Ledger!A1:A9)", cachedValue: .number(19)))
         sheet.cells[4, 0] = sheet.cells[2, 0]
         sheet.setHidden(true, .rows, 4...4)
         sheet.cells[2, 1]?.formula?.cachedValue = .number(0)

@@ -9,14 +9,22 @@ enum NumberRenderer {
         // 源数有限不代表缩放后仍有限；所有数字排版共用这道边界，避免 NaN 进入整数转换。
         guard !magnitude.isNaN else { return DateRenderer.invalid }
         let body: String
+        // 四舍五入以后是 0 的，Excel 不留负号：-0.3 按 "0" 显示是 0，不是 -0。
+        var isZero = magnitude == 0
         if let slash = section.tokens.firstIndex(of: .fractionSlash) {
             body = FractionRenderer.render(magnitude, tokens: section.tokens, slash: slash)
         } else if let exponentIndex = section.tokens.firstIndex(where: \.isExponent) {
             body = scientific(magnitude, tokens: section.tokens, exponentIndex: exponentIndex)
         } else {
             body = fixed(magnitude, tokens: section.tokens, groupsThousands: section.groupsThousands)
+            if section.kind == .number { isZero = DecimalMath.round(magnitude, scale: fractionPlaces(section.tokens)) == 0 }
         }
-        return showMinus ? "-" + body : body
+        return showMinus && !isZero ? "-" + body : body
+    }
+
+    private static func fractionPlaces(_ tokens: [FormatToken]) -> Int {
+        guard let point = tokens.firstIndex(of: .decimalPoint) else { return 0 }
+        return tokens[point...].count { $0.isDigit }
     }
 
     /// 定点写法。数字按占位符从右往左填：整数位多出来的数字全给最左边那个占位符；占位符之间的文字照原位置插进去
@@ -143,6 +151,16 @@ enum NumberRenderer {
 /// Excel 的「常规」：最多 15 位有效数字，去掉末尾的 0；绝对值 ≥ 1E+15 或者 < 1E-9（不为 0）时用科学计数法。
 /// 公式里把数字接成文字（="合计"&A1）也是这个写法。界面上按列宽再缩短是 M2 的事。
 enum GeneralFormat {
+    /// 接成文字时的写法（`=A1&"元"`）：能写成 20 位以内普通数字的都不用科学计数法，和 Excel 一样。
+    static func joined(_ value: Decimal) -> String {
+        guard value != 0 else { return "0" }
+        let rounded = DecimalMath.roundSignificant(value, digits: 15)
+        let plain = DecimalMath.plainString(abs(rounded))
+        let places = plain.split(separator: ".", omittingEmptySubsequences: false)
+        guard places[0].count <= 20, places.count == 1 || places[1].count <= 20 else { return render(value) }
+        return rounded < 0 ? "-" + plain : plain
+    }
+
     static func render(_ value: Decimal, significantDigits: Int = 15) -> String {
         guard value != 0 else { return "0" }
         let rounded = DecimalMath.roundSignificant(value, digits: significantDigits)

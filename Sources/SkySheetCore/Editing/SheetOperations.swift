@@ -18,10 +18,10 @@ extension Workbook {
     }
 
     /// 复制一张，放在它后面。`name` 为 nil 时叫「原名 (2)」。里面的公式照抄：没写 sheet 名的引用指向复制出来的这张，
-    /// 写了原 sheet 名的仍然指向原来那张（Excel 也这样）。
+    /// 写了原 sheet 名的仍然指向原来那张（Excel 也这样）。引用原表里「表格」的换成副本自己的格子（convertingTablesToRanges）。
     @discardableResult
     public mutating func copySheet(_ index: Int, named name: String? = nil) throws(SheetEditError) -> Int {
-        var copy = sheets[index]
+        var copy = convertingTablesToRanges(sheets[index], at: index)
         copy.name = name ?? SheetName.copyName(of: copy.name, among: sheets.map(\.name))
         if let problem = SheetName.problem(with: copy.name, among: sheets.map(\.name)) {
             throw SheetEditError.invalidName(problem)
@@ -29,7 +29,7 @@ extension Workbook {
         copy.id = nextSheetID
         copy.visibility = .visible
         // 副本只带模型里的行和格子，xlsx 的筛选部件留在原表。
-        copy.mayHaveAutoFilter = false
+        copy.filteredRows = []
         insertSheet(copy, at: index + 1)
         nextSheetID += 1
         return index + 1
@@ -67,7 +67,7 @@ extension Workbook {
         for column in columns {
             let source = sheets[index].cells[row, column]
             for target in (row + 1)...lastRow {
-                guard var cell = source else {
+                guard var cell = source, !cell.isSpilled || cell.styleIndex != 0 else {
                     sheets[index].cells[target, column] = nil
                     continue
                 }
@@ -75,10 +75,13 @@ extension Workbook {
                     formula.source = ReferenceShift.shift(formula.source, rows: target - row, columns: 0)
                     formula.cachedValue = nil
                     formula.status = .pending
-                    formula.arrayRange = nil
+                    // 抄来的数组公式各铺各的，从自己这一格开始。
+                    formula.isDynamicArray = formula.isDynamicArray || formula.arrayRange != nil
+                    formula.arrayRange = formula.isDynamicArray ? CellRange(CellAddress(row: target, column: column)) : nil
                     cell.formula = formula
                     cell.value = .empty
                 }
+                cell.isSpilled = false
                 sheets[index].cells[target, column] = cell
             }
         }

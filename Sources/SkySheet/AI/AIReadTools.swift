@@ -32,7 +32,7 @@ enum AIReadTools {
             guard cell.value != .empty || cell.formula != nil, !blocks.contains(where: { $0.range.contains(address) }),
                   loose.count < 20 else { return }
             var item: [String: JSONValue] = ["cell": .string(address.a1), "value": AIFormat.json(cell.value)]
-            if let formula = cell.formula { item["formula"] = .string("=" + formula.source) }
+            if let formula = cell.formula { item["formula"] = .string("=" + FormulaRewriter.displayForm(formula.source)) }
             loose.append(.object(item))
         }
 
@@ -45,6 +45,13 @@ enum AIReadTools {
             "blocks": .array(blocks.map { block(json: $0, sheet, workbook) }),
         ]
         if let frozen = sheet.frozen { payload["frozen"] = ["rows": .number(Double(frozen.rows)), "columns": .number(Double(frozen.columns))] }
+        // Excel 自己的「表格」：公式里能按名字引用，AI 写公式时比记住区域可靠。
+        if !sheet.tables.isEmpty {
+            payload["excel_tables"] = .array(sheet.tables.prefix(20).map { table in
+                ["name": .string(table.name), "range": .string(table.range.a1),
+                 "columns": .array(table.columns.prefix(60).map { .string($0) })]
+            })
+        }
         if !sheet.merges.isEmpty { payload["merged"] = .array(sheet.merges.prefix(50).map { .string($0.a1) }) }
         for (key, value) in layout(of: sheet) { payload[key] = value }
         if sheet.role.isAI, let lock = context.document.structureLock(forSheet: sheet.id) {
@@ -159,7 +166,7 @@ enum AIReadTools {
                     }
                     textRow.append(shown.map { .string($0) } ?? .null)
                 }
-                if extras.contains("formulas") { formulaRow.append(cell?.formula.map { .string("=" + $0.source) } ?? .null) }
+                if extras.contains("formulas") { formulaRow.append(cell?.formula.map { .string("=" + FormulaRewriter.displayForm($0.source)) } ?? .null) }
             }
             values.append(.array(valueRow))
             texts.append(.array(textRow))
@@ -230,6 +237,16 @@ enum AIReadTools {
             var payload: [String: JSONValue] = ["formula": .string(formula.hasPrefix("=") ? formula : "=" + formula),
                                                 "value": AIFormat.json(value)]
             if case .number(let number) = value { payload["text"] = .string(ValueFormatter.general(number)) }
+            return .ok(.object(payload))
+        case .array(let grid):
+            // 和 read_range 一个上限：再多就该写进 sheet 里看。
+            let rows = min(grid.rows, max(readLimit / grid.columns, 1))
+            var payload: [String: JSONValue] = [
+                "formula": .string(formula.hasPrefix("=") ? formula : "=" + formula),
+                "rows": .number(Double(grid.rows)), "columns": .number(Double(grid.columns)),
+                "values": .array((0..<rows).map { row in .array((0..<grid.columns).map { AIFormat.json(grid[row, $0]) }) }),
+            ]
+            if rows < grid.rows { payload["note"] = .string("Only the first \(rows) rows are shown. Write the formula into an AI sheet to see all.") }
             return .ok(.object(payload))
         case .unsupported(let reason):
             throw AIToolError("SkyFolio can't calculate this formula: \(reason).")

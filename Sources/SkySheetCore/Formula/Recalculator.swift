@@ -25,8 +25,11 @@ public final class RecalcCache: Sendable {
     private struct Snapshot {
         let sheetIDs: [Int]
         let sheetNames: [String]
+        let names: ReferenceBinder.Names
         let plan: RecalcPlan
         var sheets: CachedSheets
+        /// 重算以后数组公式铺的大小变了：计划是按原来的大小排的，下一次要重排。
+        var isStale = false
     }
 
     // 后台预检可和前台重算同时运行，计划和用于判断命中的格子必须一起读取。
@@ -46,20 +49,27 @@ public final class RecalcCache: Sendable {
 
     /// 算完、值写回去以后的格子记下来：下一次编辑只和它比。要是记的是写回之前的，公式多的表每个公式格子的值都变了，
     /// 下一次就成了每一行都「改过」（2026-11-14 实测，一万行的还款表改一格从约 95 毫秒退到 150）。写回只改值和状态，
-    /// 公式本身（原文、数组范围）没变，记下的公式接着用。
-    func noteCalculated(_ workbook: Workbook, from original: Workbook) {
+    /// 公式本身没变，记下的接着用；只有 `reshaped` 这几个数组公式占的区域变了，换掉它们的记录，下一次重排计划。
+    func noteCalculated(_ workbook: Workbook, from original: Workbook, reshaped: [FormulaLocation]) {
         state.withLock { snapshot in
             guard snapshot?.sheetIDs == original.sheets.map(\.id), snapshot?.sheetNames == original.sheets.map(\.name) else { return }
-            for (before, after) in zip(original.sheets, workbook.sheets) {
+            for (index, (before, after)) in zip(original.sheets, workbook.sheets).enumerated() {
                 guard let previous = snapshot?.sheets[before.id],
                       SparseGrid<Cell>.sameStorage(before.cells.rows, previous.cells.rows) else { continue }
-                snapshot?.sheets[before.id] = (after.cells, previous.formulas)
+                var formulas = previous.formulas
+                for location in reshaped where location.sheet == index {
+                    guard let formula = after.cells[location.address]?.formula else { continue }
+                    formulas[location.address.row, default: [:]][location.address.column] = FormulaLayout.Entry(formula)
+                }
+                snapshot?.sheets[before.id] = (after.cells, formulas)
             }
+            if !reshaped.isEmpty { snapshot?.isStale = true }
         }
     }
 
     /// 这个工作簿的计划。上一次见过的表只看改过的行：改过的行里公式（原文、数组范围）都没变、sheet 的顺序和名字也没变，
-    /// 就是上一次的计划（计划只由这几样定），连整本的公式表都不用拼、不用比；否则拼出整本的公式（FormulaLayout）重排。
+    /// 表格和定义的名称也没变，就是上一次的计划（计划只由这几样定），连整本的公式表都不用拼、不用比；否则拼出整本的公式
+    /// （FormulaLayout）重排。
     func plan(for workbook: Workbook) -> RecalcPlan {
         plan(for: workbook, updatingCache: true)
     }
@@ -101,10 +111,11 @@ public final class RecalcCache: Sendable {
             perSheet.append(formulas)
         }
         let ids = workbook.sheets.map(\.id)
-        let names = workbook.sheets.map(\.name)
+        let sheetNames = workbook.sheets.map(\.name)
+        let names = ReferenceBinder.Names(workbook)
         let plan: RecalcPlan
         let built: Bool
-        if !formulasChanged, let previous, previous.sheetIDs == ids, previous.sheetNames == names {
+        if !formulasChanged, let previous, !previous.isStale, previous.sheetIDs == ids, previous.sheetNames == sheetNames, previous.names == names {
             plan = previous.plan
             built = false
         } else {
@@ -113,7 +124,7 @@ public final class RecalcCache: Sendable {
             built = true
         }
         if updatingCache {
-            state.withLock { $0 = Snapshot(sheetIDs: ids, sheetNames: names, plan: plan, sheets: next) }
+            state.withLock { $0 = Snapshot(sheetIDs: ids, sheetNames: sheetNames, names: names, plan: plan, sheets: next) }
             scans.withLock { $0 += fullScans }
             rescans.withLock { $0 += rowsRescanned }
             if built { builds.withLock { $0 += 1 } }
@@ -138,12 +149,27 @@ public struct RecalcReport: Sendable {
 
 /// 整本重算（设计 5.5 节）。第一版每次都全算：几千行、几百个公式是毫秒级，慢了再做增量。
 public enum Recalculator {
+    /// 绝大多数工作簿算一遍就完。两种情况要再算：数组公式铺的大小变了，读到那一片的公式要排到它后面；
+    /// INDIRECT、OFFSET 指到哪要算了才知道，读到的可能是上一遍的旧值，算到不变为止。遍数有上限，来回跳的不会没完没了。
     @discardableResult
     public static func recalculate(_ workbook: inout Workbook, options: RecalcOptions = RecalcOptions()) -> RecalcReport {
+        for _ in 1..<10 {
+            let (report, isSettled) = pass(&workbook, options: options)
+            if isSettled { return report }
+        }
+        return pass(&workbook, options: options).report
+    }
+
+    private static func pass(_ workbook: inout Workbook, options: RecalcOptions) -> (report: RecalcReport, isSettled: Bool) {
         let plan = options.cache?.plan(for: workbook) ?? RecalcPlan(layout: FormulaLayout(workbook), workbook: workbook)
         let today = options.today ?? CivilDate.today()
         let state = RecalcState(workbook: workbook, todaySerial: DateSerial.serial(from: today, system: workbook.dateSystem),
                                 plan: plan)
+        if options.today == nil { state.dayFraction = CivilDate.dayFraction() }
+        // INDIRECT、OFFSET 读到哪排不进先后：它们可能比铺格子的公式先算。那一片先留着上一遍的结果给它们读，轮到铺的时候再清；
+        // 一上来就全清掉的话，它们每一遍读到的都是空格子，算多少遍也不对。
+        state.clearSpills { plan.unsupported[$0] != nil || (plan.hasUnknownReferences && plan.arrays[$0] != nil && plan.parsed[$0] != nil) }
+        var ranges: [FormulaLocation: CellRange] = [:]
 
         for location in plan.unsupported.keys {
             let formula = workbook.sheets[location.sheet].cells[location.address]?.formula
@@ -155,10 +181,22 @@ public enum Recalculator {
         for location in plan.order where !plan.circular.contains(location) {
             guard let node = plan.parsed[location] else { continue }
             let context = RecalcContext(state: state, currentSheet: location.sheet, currentCell: location.address)
-            let evaluator = Evaluator(context: context)
-            let result = evaluator.scalar(evaluator.evaluate(node))
+            let array = plan.arrays[location]
+            if array != nil { state.clearSpill(at: location) }
+            let evaluator = Evaluator(context: context, arrays: array != nil)
+            let value = evaluator.evaluate(node)
+            var result = array == nil ? evaluator.scalar(value) : .empty
+            if let array, state.deferred[location] == nil {
+                do throws(CellError) {
+                    let grid = try evaluator.grid(value)
+                    if state.deferred[location] == nil { (result, ranges[location]) = state.spill(grid, at: location, as: array) }
+                } catch {
+                    (result, ranges[location]) = state.spill(Grid(single: .error(error)), at: location, as: array)
+                }
+            }
             if state.deferred[location] != nil {
                 state.values[location] = workbook.sheets[location.sheet].cells[location.address]?.formula?.cachedValue ?? .error(.name)
+                if array != nil { state.restoreSpill(at: location) }
             } else {
                 // =A1 引用一个空格子显示 0，和 Excel 一样。
                 state.values[location] = result == .empty ? .number(0) : result
@@ -166,6 +204,10 @@ public enum Recalculator {
         }
 
         var report = RecalcReport()
+        var reshaped: [FormulaLocation] = []
+        var changed = state.spillsChanged
+        // 铺出来的格子已经写在 state.workbook 里，公式的结果再写上去。
+        workbook = state.workbook
         for (location, value) in state.values {
             guard var cell = workbook.sheets[location.sheet].cells[location.address], var formula = cell.formula else { continue }
             if let reason = state.deferred[location] {
@@ -175,31 +217,42 @@ public enum Recalculator {
                 formula.status = .calculated
                 report.calculated += 1
             }
+            if let range = ranges[location], formula.isDynamicArray, formula.arrayRange != range {
+                formula.arrayRange = range
+                reshaped.append(location)
+            }
+            changed = changed || cell.value != value
             cell.value = value
             cell.formula = formula
             workbook.sheets[location.sheet].cells[location.address] = cell
         }
-        options.cache?.noteCalculated(workbook, from: state.workbook)
+        options.cache?.noteCalculated(workbook, from: state.original, reshaped: reshaped)
         report.circular = plan.circular
-        return report
+        return (report, reshaped.isEmpty && !(plan.hasUnknownReferences && changed))
     }
 }
 
 /// 一次重算里大家共用的东西：工作簿（只读）和已经算好的公式值。
 final class RecalcState {
-    let workbook: Workbook
+    /// 数组公式铺出来的格子边算边写在里面，后面的公式读得到。
+    var workbook: Workbook
+    /// 这一遍开始时的样子。
+    let original: Workbook
+    /// 铺出来的格子有没有哪一格和这一遍开始时不一样。
+    var spillsChanged = false
     let todaySerial: Int
+    var dayFraction: Decimal = 0
     let readsStoredResults: Bool
     var values: [FormulaLocation: CellValue] = [:]
     /// 计划已知和求值时发现的未重算公式。外面再套 IFERROR 也不能盖掉整个格子的原缓存。
     var deferred: [FormulaLocation: String]
     lazy var subtotalReferences = SubtotalReferences(workbook: workbook)
-    var hiddenRowsInFilterSheets: [Int: [Int]] = [:]
     /// 每张 sheet 用到的范围：一次重算里只算一次（查找函数裁整列引用时要用）。
     var usedRanges: [Int: CellRange?] = [:]
 
     init(workbook: Workbook, todaySerial: Int, plan: RecalcPlan? = nil) {
         self.workbook = workbook
+        original = workbook
         self.todaySerial = todaySerial
         readsStoredResults = plan == nil
         deferred = plan?.unsupported.mapValues(\.english) ?? [:]
@@ -215,9 +268,27 @@ struct RecalcContext: EvaluationContext {
 
     var dateSystem: DateSystem { state.workbook.dateSystem }
     var todaySerial: Int { state.todaySerial }
+    var dayFraction: Decimal { state.dayFraction }
+    var sheetCount: Int { state.workbook.sheets.count }
 
     func sheetIndex(named name: String) -> Int? {
         state.workbook.sheetIndex(named: name)
+    }
+
+    func sheetName(_ index: Int) -> String? {
+        state.workbook.sheets.indices.contains(index) ? state.workbook.sheets[index].name : nil
+    }
+
+    func hasFormula(sheet: Int, at address: CellAddress) -> Bool {
+        state.workbook.sheets.indices.contains(sheet) && state.workbook.sheets[sheet].cells[address]?.formula != nil
+    }
+
+    /// 铺开了就是那一块；只有一格的数组公式是它自己。
+    func arrayRange(sheet: Int, at address: CellAddress) -> CellRange? {
+        guard state.workbook.sheets.indices.contains(sheet) else { return nil }
+        let formula = state.workbook.sheets[sheet].cells[address]?.formula
+        guard formula?.isDynamicArray == true || formula?.arrayRange != nil else { return nil }
+        return state.workbook.sheets[sheet].spills[address] ?? CellRange(address)
     }
 
     func value(sheet: Int, at address: CellAddress) -> CellValue {
@@ -233,9 +304,16 @@ struct RecalcContext: EvaluationContext {
         let sheet = state.workbook.sheets[area.sheet]
         return sheet.cells.entries(in: area.range).compactMap { address, cell in
             let location = FormulaLocation(sheet: area.sheet, address: address)
-            if case .subtotal(let ignoreHiddenRows) = filter {
-                if ignoreHiddenRows, sheet.isHidden(.rows, address.row) { return nil }
-                if cell.formula != nil, state.subtotalReferences.nested.contains(location) { return nil }
+            let hidden: Bool, nested: Bool
+            switch filter {
+            case .all: (hidden, nested) = (false, false)
+            case .subtotal(let ignoreHiddenRows): (hidden, nested) = (ignoreHiddenRows, true)
+            case .aggregate(let ignoreHiddenRows, let ignoreNested): (hidden, nested) = (ignoreHiddenRows, ignoreNested)
+            }
+            if case .all = filter {} else {
+                // AGGREGATE 选了「不忽略」时，筛掉的行也算。
+                if case .aggregate(false, _) = filter {} else if sheet.skipsInSubtotal(row: address.row, ignoringHidden: hidden) { return nil }
+                if nested, cell.formula != nil, state.subtotalReferences.nested.contains(location) { return nil }
             }
             let value = read(cell, at: location)
             return value == .empty ? nil : (address, value)
@@ -256,17 +334,10 @@ struct RecalcContext: EvaluationContext {
     func validateSubtotal(in area: Area, ignoreHiddenRows: Bool) throws(CellError) {
         guard state.workbook.sheets.indices.contains(area.sheet) else { throw CellError.ref }
         let sheet = state.workbook.sheets[area.sheet]
-        let reason: String
-        if !ignoreHiddenRows, sheet.mayHaveAutoFilter, containsHiddenRows(in: area, sheet: sheet) {
-            reason = "SUBTOTAL cannot distinguish filtered rows from manually hidden rows"
-        } else if state.subtotalReferences.uncertain[area.sheet]?.contains(where: { address in
-            area.range.contains(address) && !(ignoreHiddenRows && sheet.isHidden(.rows, address.row))
-        }) == true {
-            reason = "SUBTOTAL cannot determine whether a referenced formula contains a nested subtotal"
-        } else {
-            return
-        }
-        markDeferred(reason)
+        guard state.subtotalReferences.uncertain[area.sheet]?.contains(where: { address in
+            area.range.contains(address) && !sheet.skipsInSubtotal(row: address.row, ignoringHidden: ignoreHiddenRows)
+        }) == true else { return }
+        markDeferred("SUBTOTAL cannot determine whether a referenced formula contains a nested subtotal")
         throw CellError.name
     }
 
@@ -275,21 +346,19 @@ struct RecalcContext: EvaluationContext {
         if state.deferred[location] == nil { state.deferred[location] = reason }
     }
 
-    private func containsHiddenRows(in area: Area, sheet: Sheet) -> Bool {
-        if state.hiddenRowsInFilterSheets[area.sheet] == nil {
-            state.hiddenRowsInFilterSheets[area.sheet] = sheet.rowFormats.keys.filter { sheet.isHidden(.rows, $0) }.sorted()
-        }
-        let rows = state.hiddenRowsInFilterSheets[area.sheet] ?? []
-        let first = rows.lowerBound(of: area.range.start.row)
-        return first < rows.count && rows[first] <= area.range.end.row
-    }
-
     func usedRange(sheet: Int) -> CellRange? {
         guard state.workbook.sheets.indices.contains(sheet) else { return nil }
         if let cached = state.usedRanges[sheet] { return cached }
         let range = state.workbook.sheets[sheet].cells.usedRange
         state.usedRanges[sheet] = .some(range)
         return range
+    }
+}
+
+private extension Sheet {
+    /// 小计要不要跳过这一行：101–111 跳过所有藏着的，1–11 只跳过筛掉的。
+    func skipsInSubtotal(row: Int, ignoringHidden: Bool) -> Bool {
+        isHidden(.rows, row) && (ignoringHidden || filteredRows.contains { $0.contains(row) })
     }
 }
 

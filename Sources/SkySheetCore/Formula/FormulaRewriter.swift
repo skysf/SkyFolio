@@ -23,6 +23,41 @@ public enum FormulaRewriter {
         renameSheets(in: formula, renames: [], removed: [name])
     }
 
+    /// 表格跟着 sheet 一起删掉以后，引用它们的地方变成 #REF!。
+    static func removeTables(in formula: String, named names: Set<String>) -> String {
+        rewriteTokens(in: formula) { kind, _ in
+            switch kind {
+            case .structured(let reference): reference.table.map { names.contains(ReferenceBinder.key($0)) } == true ? "#REF!" : nil
+            case .name(let name): names.contains(ReferenceBinder.key(name)) ? "#REF!" : nil
+            default: nil
+            }
+        }
+    }
+
+    /// 表格的列改了名字，引用这一列的表格引用跟着改。`inside` 是公式所在的表格：不写表格名字的 `[@Amount]` 指它。
+    public static func renameTableColumns(in formula: String, _ rename: TableColumnRename, inside table: String?) -> String {
+        rewriteTokens(in: formula) { kind, _ in
+            guard case .structured(var reference) = kind, let owner = reference.table ?? table,
+                  ReferenceBinder.key(owner) == ReferenceBinder.key(rename.table) else { return nil }
+            let first = reference.firstColumn.flatMap(rename.newName), last = reference.lastColumn.flatMap(rename.newName)
+            guard first != nil || last != nil else { return nil }
+            reference.firstColumn = first ?? reference.firstColumn
+            reference.lastColumn = last ?? reference.lastColumn
+            return reference.text
+        }
+    }
+
+    /// 输入的公式换成文件里的写法：`[@Amount]`、`Table1[@Amount]` 是 Excel 界面上的简写，文件里要写表格名字和 [#This Row]，
+    /// 照简写存 Excel 打不开。`table` 是公式所在的表格。
+    static func canonicalTableReferences(in formula: String, inside table: String?) -> String {
+        guard formula.contains("[") else { return formula }
+        return rewriteTokens(in: formula) { kind, original in
+            guard case .structured(var reference) = kind, reference.table != nil || table != nil else { return nil }
+            reference.table = reference.table ?? table
+            return reference.sections == [.thisRow] || original.first == "[" ? reference.text : nil
+        }
+    }
+
     /// 插删行列以后改公式里的引用（设计第 11 条）：指向 `sheet` 的引用按 `shift` 挪，指向被删掉的格子的变成 #REF!
     /// （带 sheet 名的写成 `Loan!#REF!`，和 Excel 一样）。`local` 表示公式就在这张 sheet 上：不写 sheet 名的引用也指它。
     /// 没变的引用一个字不动（原文里的小写、多余的 $ 都留着）。切不了词返回 nil：调用方不能悄悄跳过，引用会对不上。
@@ -68,25 +103,6 @@ public enum FormulaRewriter {
         return moved
     }
 
-    /// 写进 xlsx 的写法：不带开头的 "="；Excel 2010 以后才有的函数加上 `_xlfn.` 前缀，不加的话 Excel 打开是 #NAME?。
-    public static func storageForm(_ formula: String) -> String {
-        let text = formula.hasPrefix("=") ? String(formula.dropFirst()) : formula
-        guard let tokens = try? FormulaLexer.tokenize(text) else { return text }
-        var result = ""
-        var cursor = text.startIndex
-        for token in tokens {
-            guard case .function(let name) = token.kind,
-                  prefixedFunctions.contains(FormulaParser.canonicalFunctionName(name)),
-                  !name.uppercased().hasPrefix("_XLFN.") else { continue }
-            result += text[cursor..<token.range.lowerBound] + "_xlfn."
-            cursor = token.range.lowerBound
-        }
-        return result + text[cursor...]
-    }
-
-    /// 我们支持的函数里，Excel 存文件时要加 `_xlfn.` 的那些（Excel 2010 以后新加的）。
-    static let prefixedFunctions: Set<String> = ["CONCAT", "IFS", "XLOOKUP", "DAYS", "RANK.EQ", "IFNA", "SWITCH"]
-
     /// 公式里写 sheet 名：只有字母、数字、下划线、中文，而且不像格子地址、不以数字开头的，可以不加引号；
     /// 其余加单引号，名字里的单引号写两个。
     public static func quotedSheetName(_ name: String) -> String {
@@ -101,12 +117,19 @@ public enum FormulaRewriter {
     /// 逐个引用问 `replacement`：返回 nil 表示不改，否则用返回的文字替换这个引用的原文（含 sheet 前缀）。
     private static func rewriteReferences(in formula: String,
                                           _ replacement: (ReferenceToken, Substring) -> String?) -> String {
+        rewriteTokens(in: formula) { kind, original in
+            guard case .reference(let reference) = kind else { return nil }
+            return replacement(reference, original)
+        }
+    }
+
+    /// 逐个词问，别的字符一个不动。切不了词的公式原样返回。
+    static func rewriteTokens(in formula: String, _ replacement: (FormulaToken.Kind, Substring) -> String?) -> String {
         guard let tokens = try? FormulaLexer.tokenize(formula) else { return formula }
         var result = ""
         var cursor = formula.startIndex
         for token in tokens {
-            guard case .reference(let reference) = token.kind,
-                  let replaced = replacement(reference, formula[token.range]) else { continue }
+            guard let replaced = replacement(token.kind, formula[token.range]) else { continue }
             result += formula[cursor..<token.range.lowerBound] + replaced
             cursor = token.range.upperBound
         }

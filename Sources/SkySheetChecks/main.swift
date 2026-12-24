@@ -5,6 +5,11 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--bounded-chec
     boundedCheckCase(CommandLine.arguments[2])
     finishChecks()
 }
+// 拿一整个文件夹由 Excel 存的工作簿对照（比如 IronCalc 的 calc_tests），列出算得和 Excel 不一样的。查函数时在本机用，CI 不跑。
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--compare-excel" {
+    compareFolderWithExcel(URL(fileURLWithPath: CommandLine.arguments[2]))
+    exit(0)
+}
 if CommandLine.arguments.contains("--table-blocks") {
     tableBlockRegressionChecks()
     finishChecks()
@@ -24,6 +29,8 @@ if CommandLine.arguments.contains("--formula-support") {
     finishChecks()
 }
 if CommandLine.arguments.contains("--formula-checks") {
+    tableReferenceChecks()
+    arrayFormulaChecks()
     formulaChecks()
     functionChecks()
     finishChecks()
@@ -87,6 +94,8 @@ zipChecks()
 formatChecks()
 formulaChecks()
 formulaCompatibilityChecks()
+tableReferenceChecks()
+arrayFormulaChecks()
 circularChecks()
 functionChecks()
 conditionalRegressionChecks()

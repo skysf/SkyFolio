@@ -55,6 +55,7 @@ Claude Code、Codex 等通过 Mac 的 MCP（`skyfolio`）读表和文档，把�
 | 每条决定和理由（下称「设计」） | `docs/plans/2026-10-08-skysheet-design.md` |
 | 2026-11-15、11-16 定的计划：同一个 App 还开 Word 和 Markdown、改名 SkyFolio、以后给别人用（下称「新方案」）。按设计第十三节的里程碑一步步做，还没做的别当成已经有了 | `docs/plans/2026-11-15-skyfolio-word-markdown.md` |
 | 2026-12-23 定的 PDF 方案（M11） | `docs/plans/2026-12-23-pdf.md` |
+| Excel 公式怎么兼容（表格引用、数组公式），还差什么 | `docs/plans/2026-12-24-excel-formulas.md` |
 | 编译、自检、CI、截图、测速、试 MCP；写代码的规矩；多个 AI 怎么分工 | `docs/development.md` |
 | 打包、签名、公证；Apple 开发者账号；发布渠道 | `docs/release.md` |
 | MCP 的长期约束 | `docs/architecture/mcp.md` |

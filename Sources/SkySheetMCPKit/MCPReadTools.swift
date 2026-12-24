@@ -40,7 +40,8 @@ enum MCPReadTools {
                     Describes one sheet so you know where things are before reading: its used range; each table \
                     block (a header row and the rows under it, separated by empty rows) with the table name to use in \
                     query, and for each column its header, type (number, date, text, mixed), number format, count, \
-                    a few sample values, and sum, min and max for numbers; merged cells; frozen panes; column widths \
+                    a few sample values, and sum, min and max for numbers; Excel tables, which formulas can use by \
+                    name, e.g. =SUM(Sales[Amount]); merged cells; frozen panes; column widths \
                     and row heights that differ from the default; hidden rows and columns; whether rows and columns \
                     can be inserted or deleted; how many formulas; and cells SkyFolio could not recalculate (they keep \
                     the value saved in the file).
@@ -90,7 +91,8 @@ enum MCPReadTools {
                     Calculates one formula with SkyFolio's engine without writing it anywhere, e.g. \
                     =PMT(3.1%/12,360,-1000000) for a monthly payment, or =RATE(36,-1220.38,42318.57)*12. \
                     References such as B2 or Loan!B2 read the workbook; sheet sets where plain references point \
-                    (default: the current sheet). Returns the value and how it displays. Use it to try a formula \
+                    (default: the current sheet). Returns the value and how it displays; a formula that gives several \
+                    values, e.g. =FILTER(Loan!A2:C9,Loan!C2:C9>0), returns all of them as rows. Use it to try a formula \
                     before writing it.
                     """,
                 input: MCPSchema.object([

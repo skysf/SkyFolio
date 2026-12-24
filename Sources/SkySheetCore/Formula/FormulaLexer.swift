@@ -32,17 +32,18 @@ struct FormulaLexer {
     static func tokenize(_ source: String) throws(FormulaSyntaxError) -> [FormulaToken] {
         var lexer = FormulaLexer(source)
         var tokens: [FormulaToken] = []
-        do throws(FormulaSyntaxError) {
-            while let token = try lexer.next() { tokens.append(token) }
-        } catch FormulaSyntaxError.unexpectedCharacter("#") {
-            // 错误字面量由 errorLiteral 先认；只有引用或右括号后剩下的 # 才是溢出运算符。
-            guard let previous = tokens.last, previous.range.upperBound == lexer.indices[lexer.position] else {
-                throw FormulaSyntaxError.unexpectedCharacter("#")
+        while let token = try lexer.next() {
+            // 错误字面量由 errorLiteral 先认；只有紧跟在引用、名字或右括号后面的 # 才是溢出运算符。
+            if token.kind == .spill {
+                guard let previous = tokens.last, previous.range.upperBound == token.range.lowerBound else {
+                    throw FormulaSyntaxError.unexpectedCharacter("#")
+                }
+                switch previous.kind {
+                case .reference, .closeParen, .name, .structured: break
+                default: throw FormulaSyntaxError.unexpectedCharacter("#")
+                }
             }
-            switch previous.kind {
-            case .reference, .closeParen, .name: throw FormulaSyntaxError.unsupported("dynamic array spill operator (#)")
-            default: throw FormulaSyntaxError.unexpectedCharacter("#")
-            }
+            tokens.append(token)
         }
         return tokens
     }
@@ -77,12 +78,11 @@ struct FormulaLexer {
         case ")": return punctuation(.closeParen)
         case ",": return punctuation(.comma)
         case ":": return punctuation(.colon)
-        case "@": throw FormulaSyntaxError.unsupported("implicit-intersection operator (@)")
-        case "[": throw FormulaSyntaxError.unsupported("bracketed reference (structured table or external workbook reference)")
+        case "[": return try structured(nil, from: start)
         case "{": return punctuation(.openBrace)
         case "}": return punctuation(.closeBrace)
         case ";": return punctuation(.semicolon)
-        case "+", "-", "*", "/", "^", "&", "%", "=":
+        case "+", "-", "*", "/", "^", "&", "%", "=", "@":
             return punctuation(.op(String(character)))
         case "<", ">":
             let next = scalar(at: position + 1)
@@ -123,9 +123,7 @@ struct FormulaLexer {
     private mutating func errorLiteral() throws(FormulaSyntaxError) -> FormulaToken {
         let start = position
         let rest = String(String.UnicodeScalarView(scalars[position...].prefix(16))).uppercased()
-        guard let code = Self.errorCodes.first(where: { rest.hasPrefix($0) }) else {
-            throw FormulaSyntaxError.unexpectedCharacter("#")
-        }
+        guard let code = Self.errorCodes.first(where: { rest.hasPrefix($0) }) else { return punctuation(.spill) }
         position += code.unicodeScalars.count
         return token(.error(CellError(code: code)), from: start)
     }
@@ -163,7 +161,7 @@ struct FormulaLexer {
             position += 1
             return token(.function(name), from: start)
         case "[":
-            throw FormulaSyntaxError.unsupported("structured reference \(name)[…]")
+            return try structured(name, from: start)
         default:
             switch name.uppercased() {
             case "TRUE": return token(.bool(true), from: start)
@@ -171,6 +169,18 @@ struct FormulaLexer {
             default: return token(.name(name), from: start)
             }
         }
+    }
+
+    /// 方括号：表格引用。后面紧跟名字或 "!" 的是外部工作簿（`[1]Sheet1!A1`），数据不在这个文件里，不支持。
+    private mutating func structured(_ table: String?, from start: Int) throws(FormulaSyntaxError) -> FormulaToken {
+        guard let (reference, end) = StructuredReference.parse(scalars, at: position, table: table) else {
+            throw FormulaSyntaxError.unsupported("table reference \(table ?? "")[…]")
+        }
+        if let next = scalar(at: end), Self.isIdentifierContinue(next) || next == "!" || next == "'" {
+            throw FormulaSyntaxError.unsupported("reference to another workbook")
+        }
+        position = end
+        return token(.structured(reference), from: start)
     }
 
     /// 'sheet 名'!A1：引号里的 '' 是一个单引号。

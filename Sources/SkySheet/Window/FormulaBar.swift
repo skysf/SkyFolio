@@ -32,10 +32,38 @@ struct FormulaBar: View {
                     .foregroundStyle(.orange)
                     .help("SkyFolio shows the value saved in the file: \(reason).")
                     .padding(.trailing, 10)
+            } else if session.editing == nil, let note = arrayNote(cell, at: cursor) {
+                Label(note.title, systemImage: note.icon)
+                    .font(.system(size: 11))
+                    .foregroundStyle(note.isProblem ? Color.orange : FolioTheme.secondaryInk.color)
+                    .help(note.detail)
+                    .padding(.trailing, 10)
             }
         }
         .frame(height: 28)
         .background(FolioTheme.paper.color)
+    }
+}
+
+private extension FormulaBar {
+    struct ArrayNote {
+        let title: String, icon: String, detail: String
+        var isProblem = false
+    }
+
+    /// 数组公式铺出来的格子自己没有公式，说明它是哪一格算出来的；铺不开的说明为什么。
+    func arrayNote(_ cell: Cell?, at address: CellAddress) -> ArrayNote? {
+        guard let cell else { return nil }
+        if cell.isSpilled, let anchor = session.sheet.spillAnchor(of: address) {
+            return ArrayNote(title: String(localized: "Filled by \(anchor.a1)"), icon: "arrow.down.right", detail: session.rawText(at: anchor))
+        }
+        if cell.formula?.isDynamicArray == true, cell.value == .error(.other("#SPILL!")) {
+            return ArrayNote(title: String(localized: "No room for the result"), icon: "exclamationmark.triangle", detail: String(localized: """
+                This formula gives several values, and some of the cells it needs below or to the right are not empty, are merged, \
+                or belong to an Excel table.
+                """), isProblem: true)
+        }
+        return nil
     }
 }
 

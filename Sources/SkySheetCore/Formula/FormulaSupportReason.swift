@@ -1,17 +1,24 @@
 import Foundation
 
 /// 保留原因的类型和参数：MCP 固定用英文，面板可以使用界面的语言，两边读的是同一个判断。
-public enum FormulaSupportReason: Equatable, Sendable {
+public enum FormulaSupportReason: Error, Equatable, Sendable {
     case syntax(FormulaSyntaxError)
     case function(String)
     case argumentCount(String, ClosedRange<Int>, Int)
     case unpairedArguments(function: String, leading: Int, count: Int)
-    case unsupportedArrayResult(function: String)
     case definedName(String)
+    /// 名称里写的是相对引用，指到哪随公式的位置变。
+    case relativeDefinedName(String)
+    case unknownTable(String)
+    case unknownTableColumn(table: String, column: String)
+    /// `[@Amount]` 这种不写表格名字的，写在了表格外面。
+    case tableReferenceOutsideTable
     case missingSheet(String)
-    case dynamicRange
     case unknownConditionalTarget(function: String)
-    case array(CellRange?)
+    /// 数组公式没写占哪几格（文件不规范）。
+    case arrayWithoutRange
+    /// 数组公式占的格子里还有别的公式，或者大得离谱（文件不规范）。
+    case arrayRangeConflict(CellRange)
     case circular
     case possibleIndexCycle
     case dataTable(CellRange)
@@ -38,20 +45,24 @@ public enum FormulaSupportReason: Equatable, Sendable {
             "\(name) requires arguments in pairs, got \(count) arguments"
         case let .unpairedArguments(name, leading, count):
             "\(name) requires pairs after the first \(leading) argument, got \(count) arguments"
-        case .unsupportedArrayResult(let name):
-            "this use of \(name) returns an array, which SkyFolio cannot calculate"
         case .definedName(let name):
-            "defined names such as \(name) are not supported yet"
+            "this workbook has no table or defined name called \(name)"
+        case .relativeDefinedName(let name):
+            "the defined name \(name) uses a relative reference, which SkyFolio cannot calculate"
+        case .unknownTable(let name):
+            "this workbook has no table called \(name)"
+        case let .unknownTableColumn(table, column):
+            "table \(table) has no column called \(column)"
+        case .tableReferenceOutsideTable:
+            "a reference such as [@Amount] needs a table name outside the table"
         case .missingSheet(let name):
             "sheet \(name) is not in this workbook"
-        case .dynamicRange:
-            "ranges built from expressions (such as A1:INDEX(…)) are not supported yet"
         case .unknownConditionalTarget(let name):
             "\(name) cannot determine how far its target reference may extend"
-        case .array(let range?):
-            "array formulas are not supported yet (range \(range.a1))"
-        case .array(nil):
-            "array formulas are not supported yet"
+        case .arrayWithoutRange:
+            "the file does not say which cells this array formula fills"
+        case .arrayRangeConflict(let range):
+            "the array formula’s cells \(range.a1) hold other formulas, or there are too many of them"
         case .circular:
             "the formula is part of a circular reference"
         case .possibleIndexCycle:

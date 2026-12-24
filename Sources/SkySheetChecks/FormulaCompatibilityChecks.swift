@@ -8,7 +8,7 @@ func formulaCompatibilityChecks() {
         let groups = FunctionLibrary.groups
         checkEqual(groups.map(\.category), groups.map(\.category).sorted(), "categories in alphabetical order")
         checkEqual(groups.flatMap(\.names).sorted(), FunctionLibrary.names, "every function occurs in exactly one group")
-        checkEqual(FunctionLibrary.names.count, 86, "catalog includes the nine scalar functions")
+        check(FunctionLibrary.names.count >= 226, "the catalog does not shrink (\(FunctionLibrary.names.count))")
         for group in groups {
             checkEqual(group.names, group.names.sorted(), group.category)
             check(!group.names.isEmpty, group.category)
@@ -37,16 +37,14 @@ func formulaCompatibilityChecks() {
 
     group("formula support: pending formulas, syntax and cross-sheet cycles") {
         let cases: [(String, FormulaSupportReason)] = [
-            ("sum(_xlfn._xlws.Sort(A1:A2))", .function("SORT")),
-            ("Table1[Amount]", .syntax(.unsupported("structured reference Table1[…]"))),
-            ("[@Amount]", .syntax(.unsupported("bracketed reference (structured table or external workbook reference)"))),
-            ("@A1", .syntax(.unsupported("implicit-intersection operator (@)"))),
-            ("sum({1,2})", .syntax(.unsupported("array constant"))),
-            ("A1#", .syntax(.unsupported("dynamic array spill operator (#)"))),
+            ("sum(_xlfn.WebService(A1:A2))", .function("WEBSERVICE")),
+            ("Table1[Amount]", .unknownTable("Table1")), ("[@Amount]", .tableReferenceOutsideTable),
+            ("[1]Ledger!A1", .syntax(.unsupported("reference to another workbook"))),
+            ("SUM({1,A1})", .syntax(.unexpectedToken("cell reference"))), ("{1,2;3}", .syntax(.unexpectedToken("}"))),
             ("#bogus", .syntax(.unexpectedCharacter("#"))), ("\"abc", .syntax(.unterminatedText)),
             ("1+?", .syntax(.unexpectedCharacter("?"))), ("SUM(1,", .syntax(.unexpectedEnd)),
             ("PMT(1)", .argumentCount("PMT", 3...5, 1)), ("Amount*2", .definedName("Amount")),
-            ("Absent!A1", .missingSheet("Absent")), ("A1:INDEX(C1:C2,1)", .dynamicRange),
+            ("Absent!A1", .missingSheet("Absent")),
         ]
         var sheet = Sheet(id: 8, name: "Input")
         for (i, entry) in cases.enumerated() {
@@ -82,10 +80,10 @@ func formulaCompatibilityChecks() {
         checkEqual(issues.map { $0.address.a1 }, ["B1", "E1", "B2", "E2", "H2", "B3"], "sparse, row-major, one issue per cell")
         let byCell = Dictionary(uniqueKeysWithValues: issues.map { ($0.address.a1, $0) })
         let locked = FormulaSupportReason.lockedSharedGroup(CellRange(a1: "B1:B3")!)
-        checkEqual(byCell["B1"]?.reasons, [.syntax(.unsupported("structured reference Table1[…]")), locked])
+        checkEqual(byCell["B1"]?.reasons, [.syntax(.unsupported("reference to another workbook")), locked])
         checkEqual(byCell["B2"]?.reasons, [.sharedFollower(master: CellAddress(a1: "B1")), locked])
         checkEqual(byCell["B2"]?.source, "", "the master text never replaces a missing follower formula")
-        checkEqual(byCell["E2"]?.reasons, [.syntax(.unsupported("structured reference Table1[…]"))], "known follower")
+        checkEqual(byCell["E2"]?.reasons, [.syntax(.unsupported("reference to another workbook"))], "known follower")
         checkEqual(byCell["H2"]?.reasons, [.dataTable(CellRange(a1: "H2:H3")!)])
         checkEqual(workbook.sheets[0].cells[1, 1]?.formula?.cachedValue, .number(5), "Excel cache retained")
 
@@ -97,10 +95,10 @@ func formulaCompatibilityChecks() {
         var imported = try XLSXReader.readDocument(data).workbook
         let more = imported.formulaIssues()
         checkEqual(more.map(\.reasons), [[.sharedFollower(master: nil), .lockedSharedGroup(CellRange(a1: "A1")!)],
-                                         [.array(CellRange(a1: "B1:B2"))], [.array(nil)]])
+                                         [.arrayWithoutRange]])
         imported.sheets[0].storedFormulas[CellAddress(a1: "A1")!]?.replaced = true
         imported.sheets[0].cells[0, 2]?.formula?.source = "1+2"
-        checkEqual(imported.formulaIssues().map(\.reasons), [[.syntax(.unexpectedEnd)], [.array(CellRange(a1: "B1:B2"))]],
+        checkEqual(imported.formulaIssues().map(\.reasons), [[.syntax(.unexpectedEnd)]],
                    "retired and mismatched metadata no longer describes a formula")
     }
 
@@ -127,7 +125,7 @@ func formulaCompatibilityChecks() {
         check(workbook.formulaIssues().isEmpty, "complete pairs work with and without a leading argument")
     }
 
-    group("formula support: known array-returning calls are distinguished from runtime shape errors") {
+    group("formula support: calls that return a row or a column are supported") {
         let sheet = makeSheet("Data", id: 1, [
             "H1": "=INDEX(A1:B3,0,2)", "H2": "=SUM(INDEX(A1:B3,2,-0))", "H3": "=INDEX(A1:A3,+0)",
             "H4": "=_xlfn.XLOOKUP(1,A1:A3,B1:C3)", "H5": "=XLOOKUP(1,A1:C1,A2:C3)",
@@ -136,18 +134,15 @@ func formulaCompatibilityChecks() {
         ])
         let workbook = Workbook(sheets: [sheet])
         let issues = workbook.formulaIssues()
-        checkEqual(issues.map { $0.address.a1 }, ["H1", "H2", "H3", "H4", "H5"], "only statically known array returns")
-        checkEqual(issues.map(\.reasons), [[.unsupportedArrayResult(function: "INDEX")], [.unsupportedArrayResult(function: "INDEX")],
-            [.unsupportedArrayResult(function: "INDEX")], [.unsupportedArrayResult(function: "XLOOKUP")],
-            [.unsupportedArrayResult(function: "XLOOKUP")]])
+        checkEqual(issues.map { $0.address.a1 }, [], "nothing to report")
         checkEqual(FormulaEvaluation.evaluate("INDEX(7,0)", in: workbook, sheet: 0), .value(.number(7)), "scalar INDEX stays supported")
     }
 
     group("formula support: diagnostics leave outer calls and dependency recalculation intact") {
         let examples: [(String, CellValue)] = [
-            ("IF(FALSE,INDEX(A1:A3,0),42)", .number(42)),
-            ("IFERROR(INDEX(A1:A3,0),99)", .number(99)),
-            ("ISERROR(INDEX(A1:A3,0))", .bool(true)),
+            ("IF(FALSE,IFS(TRUE,1,FALSE),42)", .number(42)),
+            ("IFERROR(IFS(TRUE,1,FALSE),99)", .number(99)),
+            ("ISERROR(IFS(TRUE,1,FALSE))", .bool(true)),
             ("IFERROR(IFS(TRUE,1,FALSE),7)", .number(7)),
         ]
         var sheet = makeSheet("Data", id: 1, ["D1": "100"])
@@ -156,7 +151,7 @@ func formulaCompatibilityChecks() {
         }
         let dependent = CellAddress(a1: "B5")!
         sheet.cells[dependent] = Cell(value: .number(100), formula: CellFormula(
-            source: "IF(FALSE,INDEX(A1:A3,0),D1)", cachedValue: .number(100)))
+            source: "IF(FALSE,IFS(TRUE,1,FALSE),D1)", cachedValue: .number(100)))
         var workbook = Workbook(sheets: [sheet])
         let cache = RecalcCache()
         let options = RecalcOptions(cache: cache)
@@ -167,7 +162,7 @@ func formulaCompatibilityChecks() {
         checkEqual(issues.count, 5, "preflight still finds the nested calls")
         checkEqual(issues.first { $0.address.a1 == "B4" }?.reasons,
                    [.unpairedArguments(function: "IFS", leading: 0, count: 3)])
-        checkEqual(issues.first { $0.address == dependent }?.reasons, [.unsupportedArrayResult(function: "INDEX")])
+        checkEqual(issues.first { $0.address == dependent }?.reasons, [.unpairedArguments(function: "IFS", leading: 0, count: 3)])
         for (row, example) in examples.enumerated() {
             checkEqual(workbook.sheets[0].cells[row, 1]?.value, example.1, example.0)
             checkEqual(FormulaEvaluation.evaluate(example.0, in: workbook, sheet: 0), .value(example.1), example.0)

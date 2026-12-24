@@ -8,13 +8,17 @@ struct FormulaToken: Equatable {
         case bool(Bool)
         case error(CellError)
         case reference(ReferenceToken)
+        /// 表格引用：`Table1[Amount]`、`[@Qty]`。
+        case structured(StructuredReference)
         /// 函数名，原样（含 `_xlfn.` 这类前缀）。后面紧跟的 "(" 已经吃掉。
         case function(String)
-        /// 定义的名称，或者别的认不出的名字。第一版不支持。
+        /// 定义的名称、单写的表格名字，或者别的认不出的名字（ReferenceBinder 去找）。
         case name(String)
         case op(String)
         case openParen, closeParen, comma, colon
-        /// 数组常量 {1,2;3,4} 用到的。第一版不支持。
+        /// `D2#`：D2 的数组公式铺到的整块。
+        case spill
+        /// 数组常量 {1,2;3,4} 用到的。
         case openBrace, closeBrace, semicolon
     }
 
@@ -44,7 +48,7 @@ public enum FormulaSyntaxError: Error, Equatable, Sendable {
     case unterminatedText
     case unexpectedToken(String)
     case unexpectedEnd
-    /// 语法对，但第一版不支持（数组常量、结构化引用、三维引用……）。
+    /// 语法对，但还不支持（外部工作簿、三维引用……）。
     case unsupported(String)
 }
 

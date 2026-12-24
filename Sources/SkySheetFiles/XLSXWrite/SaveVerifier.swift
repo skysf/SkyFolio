@@ -26,6 +26,10 @@ public enum SaveVerifier {
             guard ExactText(memory.name) == ExactText(reread.name), memory.visibility == reread.visibility else {
                 throw XLSXWriteError.verificationFailed("Sheet “\(memory.name)” was saved with a different name or visibility.")
             }
+            // 列名和表头格子对不上，Excel 会说文件坏了：不管这张表重写没有都比。新建的文件不写表格，没得比。
+            guard source == nil || memory.tables.map(TableImage.init) == reread.tables.map(TableImage.init) else {
+                throw XLSXWriteError.verificationFailed("Sheet “\(memory.name)”: its Excel tables don't match after saving.")
+            }
             // 没改过的 sheet 是原字节照抄的，上面已经逐字节比过。
             if result.regeneratedSheets.contains(memory.id) {
                 // 哪些公式该照原样写回 `<f>`，按内存里这张表的记录重新算一遍（不拿写的那一边算好的）。
@@ -97,6 +101,7 @@ public enum SaveVerifier {
             let address = Set(expected.keys).union(actual.keys).sorted().first { expected[$0] != actual[$0] }
             throw fail("cell \(address?.a1 ?? "?")")
         }
+        if let address = memory.cells.firstReworded(comparedTo: saved.cells) { throw fail("the meaning of the formula in \(address.a1)") }
         let order: (ColumnFormat, ColumnFormat) -> Bool = { ($0.first, $0.last) < ($1.first, $1.last) }
         guard memory.columns.sorted(by: order) == saved.columns.sorted(by: order) else { throw fail("column widths") }
         let rows = memory.rowFormats.filter { $0.value.height != nil || $0.value.hidden || $0.value.styleIndex != nil }
@@ -143,12 +148,39 @@ public enum SaveVerifier {
     }
 }
 
+private extension SparseGrid<Cell> {
+    /// 换了写法存的公式（@、#、新函数的前缀），读回来还得是同一个意思。两边原文都用 `storageForm` 换过再比，
+    /// 换错了也会「一样」，所以要按语法树再比一次。
+    func firstReworded(comparedTo saved: SparseGrid<Cell>) -> CellAddress? {
+        var found: CellAddress?
+        forEachUnordered { address, cell in
+            guard found == nil, let source = cell.formula?.source, let reread = saved[address]?.formula?.source,
+                  FormulaRewriter.storageForm(source) != source else { return }
+            if !FormulaRewriter.meanTheSame(source, reread) { found = address }
+        }
+        return found
+    }
+}
+
+/// 表格按标量比名字，道理同 CellImage。
+private struct TableImage: Equatable {
+    let table: SheetTable
+    let names: [ExactText]
+
+    init(_ table: SheetTable) {
+        self.table = table
+        names = ([table.name] + table.columns).map(ExactText.init)
+    }
+}
+
 /// 一个格子写进文件后应有的样子：数字按写进文件的写法（17 位有效数字）比，公式按标准写法比，
 /// 循环引用的格子不写值（设计 5.5 节）。字、公式、`<f>` 的属性都逐个标量比（ExactText）。
 private struct CellImage: Equatable {
     let value: ExactText
     let formula: ExactText?
     let arrayRange: CellRange?
+    let isDynamicArray: Bool
+    let isSpilled: Bool
     let formulaAttributes: [ExactText: ExactText]
     let style: Int
 
@@ -159,11 +191,15 @@ private struct CellImage: Equatable {
         case .number(let number): text = "n" + XLSXNumber.text(number)
         case .text(let string): text = "s" + string
         case .bool(let flag): text = flag ? "b1" : "b0"
-        case .error(let error): text = cell.formula != nil && error == .circular ? "" : "e" + error.code
+        case .error(let error):
+            text = cell.formula != nil && error == .circular ? ""
+                : "e" + (cell.isSpilled ? FormulaElements.storable(error) : error).code
         }
         value = ExactText(text)
         formula = cell.formula.map { ExactText(FormulaRewriter.storageForm($0.source)) }
         arrayRange = cell.formula?.arrayRange
+        isDynamicArray = cell.formula?.isDynamicArray == true
+        isSpilled = cell.isSpilled
         self.formulaAttributes = Dictionary(formulaAttributes.map { (ExactText($0.key), ExactText($0.value)) },
                                             uniquingKeysWith: { first, _ in first })
         style = cell.styleIndex

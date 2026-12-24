@@ -19,7 +19,12 @@ func formulaChecks() {
         checkValue("\"合计\"&1/3", .text("合计0.333333333333333"))
         checkValue("\"10\"+1", num("11"))
         checkValue("\"abc\"+1", .error(.value))
-        checkValue("\"1,234\"+1", .error(.value))   // 带逗号的文字不是数
+        // 文字里的金额、日期、时刻也能算，和 Excel 一样（对照 IronCalc 的 MINUS_MINUS.xlsx）。
+        checkValue("\"1,234\"+1", num("1235"))
+        checkValue("\"$5\"*2", num("10"))
+        checkValue("\"12:00\"+0", num("0.5"))
+        checkValue("\"2020-01-01\"+0", num("43831"))
+        checkValue("\"12,34\"+1", .error(.value))
         checkValue("TRUE+1", num("2"))
         checkValue("\"a\"=\"A\"", .bool(true))       // 文字比较不分大小写
         checkValue("1<\"a\"", .bool(true))           // 数字 < 文字
@@ -31,7 +36,8 @@ func formulaChecks() {
         checkValue("1/0+#N/A", .error(.div0))        // 左边的错误优先
         checkValue("2^0.5", num("1.4142135623730951"))
         checkValue("0^0", .error(.num))
-        checkValue("(-8)^(1/3)", .error(.num))
+        checkValue("(-8)^(1/3)", num("-2"))          // 负数开奇数次方
+        checkValue("(-8)^0.5", .error(.num))
         checkValue("1.0025^360", .number(try! decimalPower("1.0025", 360)))
     }
 
@@ -57,8 +63,9 @@ func formulaChecks() {
 
     group("formula: what we cannot calculate keeps the cached value") {
         var sheet = makeSheet("Sheet1", id: 1, ["A1": "5"])
-        let cases: [(String, String)] = [("NOSUCHFUNC(A1)", "function NOSUCHFUNC"), ("MyName*2", "defined names"),
-                                         ("SUM({1,2})", "could not read"), ("Table1[Amount]", "could not read"),
+        let cases: [(String, String)] = [("NOSUCHFUNC(A1)", "function NOSUCHFUNC"), ("MyName*2", "no table or defined name called MyName"),
+                                         ("SUM(1,", "could not read"), ("Table1[Amount]", "no table called Table1"),
+                                         ("[1]Ledger!A1", "another workbook"),
                                          ("Missing!A1", "sheet Missing")]
         for (row, (formula, _)) in cases.enumerated() {
             sheet.cells[CellAddress(row: row, column: 1)] = Cell(
@@ -119,21 +126,23 @@ func formulaChecks() {
     group("formula: which formulas the shift gets right") {
         // 共享公式的跟随者只能拿算得准的平移结果当公式（读文件排查第 2 条）：切不了词的，方括号以外没有会平移的引用才算准。
         check(ReferenceShift.isExact("A1*2"), "anything we can tokenize")
-        check(!ReferenceShift.isExact("A1+SUM(Table1[Amount])"), "a relative reference next to a structured one")
+        check(ReferenceShift.isExact("A1+SUM(Table1[Amount])"), "a relative reference next to a structured one")
+        check(!ReferenceShift.isExact("A1+[1]Ledger!$B$2"), "a relative reference next to another workbook's cell")
+        check(ReferenceShift.isExact("[1]Ledger!$B$2*$A$1"), "nothing moves, so the text itself is right")
         check(ReferenceShift.isExact("SUM(Table1[Amount])*$A$1"), "only absolute references outside the brackets")
         check(ReferenceShift.isExact("[@Price]*[@Qty]"), "this-row references without a table name")
         check(ReferenceShift.isExact("Table1[[#This Row],[Price]]*2"), "nested brackets")
         check(ReferenceShift.isExact("Table1['[Odd']]+1"), "escaped brackets in a column name")
         check(!ReferenceShift.isExact("[1]Sheet1!A1"), "an external reference still shifts")
         check(!ReferenceShift.isExact("Table1[Amount"), "unbalanced brackets")
-        check(!ReferenceShift.isExact("SUM(Table1[x])+\"[\"&B2"), "a bracket inside text doesn't hide B2")
-        check(!ReferenceShift.isExact("SUM(Table1[x])+'Q[1]'!B2"), "nor one inside a quoted sheet name")
+        check(!ReferenceShift.isExact("[1]Ledger!$B$2+\"[\"&B2"), "a bracket inside text doesn't hide B2")
+        check(!ReferenceShift.isExact("[1]Ledger!$B$2+'Q[1]'!B2"), "nor one inside a quoted sheet name")
         // 第一轮审查第 2 条：没有会平移的引用就是准的，哪怕切不了词——带 sheet 名的定义名称、绝对引用的溢出区。
         check(ReferenceShift.isExact("Sheet1!Rate*2"), "a defined name scoped to a sheet")
         check(ReferenceShift.isExact("'Q 1'!Rate*2"), "on a sheet whose name needs quotes")
         check(!ReferenceShift.isExact("Sheet1!Rate*A1"), "but not with a relative reference next to it")
-        check(ReferenceShift.isExact("$A$1#*2"), "the spill of an absolute reference")
-        check(!ReferenceShift.isExact("A1#*2"), "the spill of a relative one shifts")
+        check(ReferenceShift.isExact("[1]Q!$A$1#*2"), "the spill of an absolute reference")
+        check(!ReferenceShift.isExact("[1]Q!$A$1+A1#*2"), "the spill of a relative one shifts")
         check(ReferenceShift.isExact("#REF!+Sheet1!Rate"), "error values are left as they are")
         // 第二轮审查第 1 条：看的是引用动没动，不是写出来的字一不一样（平移会把 $a$1 写成 $A$1）。
         check(ReferenceShift.isExact("Sheet1!Rate*$a$1"), "an absolute reference in lowercase doesn't move either")

@@ -4,7 +4,7 @@ import Foundation
 enum TextFunctions {
     static let all: [FunctionSpec] = [
         FunctionSpec("TEXT", 2...2, text),
-        FunctionSpec("CONCAT", 1...FunctionSpec.many, concat),
+        FunctionSpec("CONCAT", 1...FunctionSpec.many, takes: .ranges, concat),
         FunctionSpec("CONCATENATE", 1...FunctionSpec.many, concatenate),
         FunctionSpec("LEFT", 1...2, left),
         FunctionSpec("RIGHT", 1...2, right),
@@ -21,7 +21,22 @@ enum TextFunctions {
         if case .error(let error) = value { throw error }
         if case .text(let text) = value, let number = DecimalMath.parse(text) { value = .number(number) }
         let code = try arguments.text(1)
-        return .text(ValueFormatter.format(value, code: code, dateSystem: arguments.context.dateSystem).text)
+        // TEXT 里的「常规」和格子里一样最多 11 个字符宽，不是接文字时的 15 位。
+        if code.caseInsensitiveCompare("General") == .orderedSame, let number = value.number { return .text(cellGeneral(number)) }
+        let shown = ValueFormatter.format(value, code: code, dateSystem: arguments.context.dateSystem).text
+        // 格子里显示一串 # 的日期（负数、9999 年以后），TEXT 报错。
+        guard shown != DateRenderer.invalid else { throw CellError.value }
+        return .text(shown)
+    }
+
+    private static func cellGeneral(_ number: Decimal) -> String {
+        guard number != 0 else { return "0" }
+        let magnitude = abs(number)
+        let digits = DecimalMath.exponent10(magnitude) + 1
+        if digits > 11 || digits < -3 { return ValueFormatter.format(.number(number), code: "0.#####E+00").text.replacingOccurrences(of: ".E", with: "E") }
+        // 整数部分加小数点一共 11 个字符，剩下的都给小数。
+        let scale = digits >= 10 ? 0 : 10 - max(digits, 1)
+        return DecimalMath.plainString(DecimalMath.round(number, scale: scale))
     }
 
     /// CONCAT 可以给区域，按行优先接起来；CONCATENATE 是老函数，区域按隐式交集取一格。
@@ -33,6 +48,8 @@ enum TextFunctions {
             case .value(let value): result += try Coercion.text(value)
             case .area(let area):
                 for (_, value) in arguments.context.entries(in: area) { result += try Coercion.text(value) }
+            case .array(let grid):
+                for value in grid.values { result += try Coercion.text(value) }
             }
         }
         return .text(result)
@@ -45,16 +62,16 @@ enum TextFunctions {
     }
 
     private static func left(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
+        let units = try arguments.text(0).unicodeScalars
         let count = try arguments.integer(1, default: 1)
         guard count >= 0 else { throw CellError.value }
-        let units = try arguments.text(0).unicodeScalars
         return .text(String(units.prefix(min(count, units.count))))
     }
 
     private static func right(_ arguments: FunctionArguments) throws(CellError) -> CellValue {
+        let units = try arguments.text(0).unicodeScalars
         let count = try arguments.integer(1, default: 1)
         guard count >= 0 else { throw CellError.value }
-        let units = try arguments.text(0).unicodeScalars
         return .text(String(units.suffix(min(count, units.count))))
     }
 
@@ -96,6 +113,10 @@ enum TextFunctions {
         let text = try arguments.text(0)
         let old = try arguments.text(1)
         let replacement = try arguments.text(2)
+        if arguments.count > 3 {
+            if case .bool = arguments.scalar(3) { throw CellError.value }
+            if arguments.isOmitted(3) { throw CellError.value }
+        }
         let requested = try arguments.number(3, default: 1)
         guard requested >= 1 else { throw CellError.value }
         let replaceAll = arguments.isOmitted(3)

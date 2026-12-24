@@ -19,6 +19,8 @@ extension Workbook {
     public mutating func editSparingOriginalFormulas(_ edit: (inout Workbook) throws -> Void) throws {
         var edited = self
         try edit(&edited)
+        // 改 Excel 表格的表头会把整本里引用那一列的公式一起改掉，也要算进来：等到提交时才联动，这里就看不见了。
+        edited.followTableHeaders(since: self)
         let changed = edited.originalFormulasChanged(since: self)
         guard changed.isEmpty else { throw OriginalFormulasWouldChange(cells: changed) }
         self = edited

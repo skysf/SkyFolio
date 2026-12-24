@@ -29,11 +29,23 @@ enum OOXML {
     static let declaration = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
 }
 
-/// 数字写进文件的样子：最多 17 位有效数字（Double 的全部精度，Excel 读进去不丢东西），普通写法、不用科学计数法。
-/// 读回来核对时两边都过一遍它（SaveVerifier）。
+/// 数字写进文件的样子：普通写法，不用科学计数法。带小数的写成能原样读回同一个 Double 的最短写法（Excel 就是按 Double 算的，
+/// 再多的位数它也留不住）；整数留 17 位，编号这类长整数一位不变。读回来核对时两边都过一遍它（SaveVerifier）。
 enum XLSXNumber {
     static func text(_ value: Decimal) -> String {
-        DecimalMath.plainString(DecimalMath.roundSignificant(value, digits: 17))
+        if !DecimalMath.isInteger(value), let short = DecimalMath.decimal(DecimalMath.double(value)) { return DecimalMath.plainString(short) }
+        return DecimalMath.plainString(DecimalMath.roundSignificant(value, digits: 17))
+    }
+
+    /// 读文件里的数字。Excel 把 1.1 写成 1.1000000000000001（Double 的 17 位写法），照字面读进来，`=A1=1.1` 就不成立了，
+    /// ROUND(2.675,2) 也会少一分。16 位以上的小数按 Double 认，取最短写法，就是用户当初输入的那个数。
+    static func parse(_ text: String) -> Decimal? {
+        guard text.utf8.count > 16, text.utf8.contains(where: { $0 == UInt8(ascii: ".") || $0 | 0x20 == UInt8(ascii: "e") }),
+              let double = Double(text) else { return DecimalMath.parse(text) }
+        // 小到 Decimal 放不下的当 0：Excel 里这种数只来自误差。大到放不下的照旧留成文字。
+        if double != 0, abs(double) < 1e-120 { return 0 }
+        guard let value = DecimalMath.parse(text) else { return nil }
+        return DecimalMath.isInteger(value) ? value : DecimalMath.decimal(double)
     }
 
     /// 列宽、行高、字号这类小数：整数不带 ".0"，其余用能原样读回来的最短写法。

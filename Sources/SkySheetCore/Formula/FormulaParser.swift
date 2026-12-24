@@ -6,7 +6,11 @@ indirect enum FormulaNode: Equatable, Sendable {
     case text(String)
     case bool(Bool)
     case error(CellError)
+    /// 数组常量 {1,2;3,4}。
+    case array(Grid)
     case reference(ReferenceToken)
+    /// 表格引用。排计划时换成普通引用（ReferenceBinder），求值时见不到它。
+    case structured(StructuredReference)
     /// 函数里空着的参数，如 PMT(r, n, pv, , 1) 的第 4 个。
     case missing
     case negate(FormulaNode)
@@ -15,10 +19,13 @@ indirect enum FormulaNode: Equatable, Sendable {
     case binary(BinaryOperator, FormulaNode, FormulaNode)
     /// 函数调用。名字已经转成大写、去掉了 `_xlfn.` 这类前缀。
     case call(String, [FormulaNode])
-    /// 定义的名称：第一版不支持。
+    /// 定义的名称、单写的表格名字。和表格引用一样，排计划时换成它指的东西。
     case name(String)
-    /// 引用和函数结果拼成的区域（A1:INDEX(…)）：第一版不支持。
+    /// 引用和函数结果拼成的区域（A1:INDEX(…)）。
     case dynamicRange(FormulaNode, FormulaNode)
+    /// LET 起的名字，和它们的值、最后要算的式子。由 ReferenceBinder 从 `LET(…)` 换来。
+    case binding([String], [FormulaNode], FormulaNode)
+    case variable(String)
 
     func containsCall(_ name: String) -> Bool {
         switch self {
@@ -26,7 +33,8 @@ indirect enum FormulaNode: Equatable, Sendable {
         case .negate(let operand), .unaryPlus(let operand), .percent(let operand): return operand.containsCall(name)
         case .binary(_, let left, let right), .dynamicRange(let left, let right):
             return left.containsCall(name) || right.containsCall(name)
-        default: return false
+        case .binding(_, let values, let body): return body.containsCall(name) || values.contains { $0.containsCall(name) }
+        case .number, .text, .bool, .error, .array, .reference, .structured, .missing, .name, .variable: return false
         }
     }
 }
@@ -98,16 +106,75 @@ struct FormulaParser {
         default:
             break
         }
-        var node = try primary()
-        while case .colon? = peek {
-            position += 1
-            node = .dynamicRange(node, try primary())
-        }
+        var node = try operand()
         while case .op("%")? = peek {
             position += 1
             node = .percent(node)
         }
         return node
+    }
+
+    /// 一个引用、函数或值，连同紧贴着它的 `@`（只取一格）、`:`（拼成区域）、`#`（铺到的整块）。
+    /// `@`、`#` 是 Excel 界面上的写法，文件里写成 SINGLE(…)、ANCHORARRAY(…)，解析出来都是函数。
+    /// `#` 只管紧挨着的那一个，`@` 管后面整个区域：两种写法互换时（FormulaForms）按同一条规矩找边界，不然存一次公式的意思就变了。
+    private mutating func operand() throws(FormulaSyntaxError) -> FormulaNode {
+        if case .op("@")? = peek {
+            position += 1
+            return .call("SINGLE", [try operand()])
+        }
+        var node = try spillable()
+        while case .colon? = peek {
+            position += 1
+            node = .dynamicRange(node, try spillable())
+        }
+        return node
+    }
+
+    private mutating func spillable() throws(FormulaSyntaxError) -> FormulaNode {
+        var node = try primary()
+        // `A1:F1#` 切出来 `A1:F1` 是一个词，`#` 只管后面那个角：A1 到 F1 铺到的最后一格。
+        if case .reference(let reference) = node, let last = reference.end, case .spill? = peek {
+            position += 1
+            let corner = ReferenceToken(sheet: reference.sheet, start: last, end: nil)
+            node = .dynamicRange(.reference(ReferenceToken(sheet: reference.sheet, start: reference.start, end: nil)),
+                                 .call("ANCHORARRAY", [.reference(corner)]))
+        }
+        while case .spill? = peek {
+            position += 1
+            node = .call("ANCHORARRAY", [node])
+        }
+        return node
+    }
+
+    /// 数组常量：同一行用逗号隔开，换行用分号，每行一样长。里面只能写常量。
+    private mutating func arrayConstant() throws(FormulaSyntaxError) -> FormulaNode {
+        var rows: [[CellValue]] = [[]]
+        while true {
+            var negative = false
+            while case .op(let sign)? = peek, sign == "-" || sign == "+" {
+                if sign == "-" { negative.toggle() }
+                position += 1
+            }
+            guard let kind = peek else { throw FormulaSyntaxError.unexpectedEnd }
+            position += 1
+            switch kind {
+            case .number(let value): rows[rows.count - 1].append(.number(negative ? -value : value))
+            case .text(let value) where !negative: rows[rows.count - 1].append(.text(value))
+            case .bool(let value) where !negative: rows[rows.count - 1].append(.bool(value))
+            case .error(let value) where !negative: rows[rows.count - 1].append(.error(value))
+            default: throw FormulaSyntaxError.unexpectedToken(Self.describe(kind))
+            }
+            guard let separator = peek else { throw FormulaSyntaxError.unexpectedEnd }
+            position += 1
+            switch separator {
+            case .comma: continue
+            case .semicolon: rows.append([])
+            case .closeBrace:
+                guard rows.allSatisfy({ $0.count == rows[0].count }) else { throw FormulaSyntaxError.unexpectedToken("}") }
+                return .array(Grid(rows: rows.count, columns: rows[0].count, values: rows.flatMap { $0 }))
+            default: throw FormulaSyntaxError.unexpectedToken(Self.describe(separator))
+            }
+        }
     }
 
     private mutating func primary() throws(FormulaSyntaxError) -> FormulaNode {
@@ -119,6 +186,7 @@ struct FormulaParser {
         case .bool(let value): return .bool(value)
         case .error(let value): return .error(value)
         case .reference(let reference): return .reference(reference)
+        case .structured(let reference): return .structured(reference)
         case .name(let name): return .name(name)
         case .function(let name): return .call(Self.canonicalFunctionName(name), try arguments())
         case .openParen:
@@ -126,8 +194,7 @@ struct FormulaParser {
             guard case .closeParen? = peek else { throw FormulaSyntaxError.unexpectedEnd }
             position += 1
             return inner
-        case .openBrace:
-            throw FormulaSyntaxError.unsupported("array constant")
+        case .openBrace: return try arrayConstant()
         default:
             throw FormulaSyntaxError.unexpectedToken(Self.describe(kind))
         }
@@ -160,12 +227,14 @@ struct FormulaParser {
         case .name(let name), .function(let name): name
         case .comma: ","
         case .colon: ":"
+        case .spill: "#"
         case .closeParen: ")"
         case .openParen: "("
         case .semicolon: ";"
         case .openBrace: "{"
         case .closeBrace: "}"
         case .reference: "cell reference"
+        case .structured: "table reference"
         case .text: "text literal"
         case .number(let number): "\(number)"
         case .error(let error): error.code

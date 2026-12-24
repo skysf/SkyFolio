@@ -46,6 +46,12 @@ public struct CellRange: Hashable, Sendable, CustomStringConvertible {
         return CellRange(start, extended)
     }
 
+    /// 把两块都围起来的最小区域。
+    public func union(_ other: CellRange) -> CellRange {
+        CellRange(CellAddress(row: min(start.row, other.start.row), column: min(start.column, other.start.column)),
+                  CellAddress(row: max(end.row, other.end.row), column: max(end.column, other.end.column)))
+    }
+
     public func intersection(_ other: CellRange) -> CellRange? {
         let top = max(start.row, other.start.row)
         let bottom = min(end.row, other.end.row)

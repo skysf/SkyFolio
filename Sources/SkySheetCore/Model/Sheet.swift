@@ -11,8 +11,9 @@ public struct Sheet: Hashable, Sendable {
     /// 列宽和隐藏，按 xlsx 的 `<col min max>` 一段一段记。
     public var columns: [ColumnFormat]
     public var rowFormats: [Int: RowFormat]
-    /// 原文件的筛选可能藏了行。xlsx 的行标记只说是否隐藏，没记是谁藏的。
-    public var mayHaveAutoFilter = false
+    /// 文件里有条件、正在生效的筛选管着哪几行（表和「表格」上的都算，不含表头）。xlsx 的行标记只说藏没藏，没说是谁藏的；
+    /// Excel 的规矩是筛选生效时，这个区域里藏着的行都算筛掉的，手动藏的也一样。`SUBTOTAL` 的 1–11 只跳过筛掉的行。
+    public var filteredRows: [ClosedRange<Int>] = []
     public var frozen: FrozenPanes?
     public var merges: [CellRange]
     /// 页签颜色，xlsx 里的 ARGB 十六进制（如 "FFFFFFFF"）。
@@ -26,6 +27,10 @@ public struct Sheet: Hashable, Sendable {
     /// 复制 sheet 时跟着复制，副本里的共享公式组、模拟运算表照原样写。插删行列以后对不上了，整个清空（有模拟运算表、
     /// 有算不出来的共享公式的表本来就不让插删）。
     public var storedFormulas: [CellAddress: StoredFormula]
+    /// 这张表上的 Excel「表格」（SheetTable）。插删行列在有表格的表上本来就不许做（StructureLock），区域不会变。
+    public var tables: [SheetTable] = []
+    /// 上一次重算时数组公式铺到了哪：起始格 → 整块（含起始格）。只记多于一格的。起始格的公式删掉以后，靠它找到要清掉的格子。
+    public var spills: [CellAddress: CellRange] = [:]
 
     public init(id: Int, name: String, role: SheetRole = .original) {
         self.id = id

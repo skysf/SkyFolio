@@ -17,6 +17,12 @@ public struct XLSXSource: Sendable {
         let name: String
     }
 
+    struct TableSource: Sendable {
+        let path: String
+        /// 打开时的列名：和现在的比，知道改了哪几个表头。
+        let columns: [String]
+    }
+
     let package: OPCPackage
     let workbookPart: String
     /// sheetId → 它的部件和在 workbook 关系里的 id。
@@ -36,6 +42,11 @@ public struct XLSXSource: Sendable {
     /// sheetId → 格子 → 原来的 `<f>` 带着的属性（StoredFormula）：插删保护看原来的表上有没有模拟运算表。
     /// 写文件按 `Sheet.storedFormulas`（跟着复制 sheet 走）。
     let formulas: [Int: [CellAddress: StoredFormula]]
+    /// 表格的 `id` → 它的部件。
+    let tables: [Int: TableSource]
+    /// `xl/metadata.xml`（有的话），和里面哪几条的意思是动态数组。
+    let metadataPart: String?
+    let dynamicArrays: Set<Int>
 }
 
 /// 读 xlsx，得到 SkySheetCore 的工作簿模型（设计 7.1 节）。读进来的公式都是 `.pending`：
@@ -80,9 +91,15 @@ public enum XLSXReader {
             try XMLScanner.scan(try package.data(path), part: path, handler: theme)
         }
 
+        let metadataPart = part("sheetMetadata")
+        let dynamicArrays = metadataPart.flatMap { path in
+            (try? package.data(path)).map { MetadataPart.dynamicArrays(in: $0, part: path) }
+        } ?? []
+
         var sheets: [Sheet] = []
         var sheetParts: [Int: XLSXSource.SheetPart] = [:]
         var formulas: [Int: [CellAddress: StoredFormula]] = [:]
+        var tables: [Int: XLSXSource.TableSource] = [:]
         /// workbook.xml 里第几个 <sheet>（包括跳过的图表 sheet）→ 模型里第几张。定义名称的 localSheetId 按前者数。
         var modelIndex: [Int: Int] = [:]
         for (position, entry) in workbookPart.sheets.enumerated() {
@@ -92,10 +109,19 @@ public enum XLSXReader {
             var sheet = Sheet(id: entry.sheetID, name: entry.name)
             sheet.visibility = entry.visibility
             let reader = WorksheetPart(sheet: sheet, sharedStrings: strings.strings, richIndices: strings.richIndices,
-                                       dateSystem: workbookPart.dateSystem)
+                                       dateSystem: workbookPart.dateSystem, dynamicArrays: dynamicArrays)
             try XMLScanner.scan(try package.data(relationship.target), part: relationship.target, handler: reader)
             var read = reader.sheet
             read.storedFormulas = reader.storedFormulas
+            // 表格的定义在单独的部件里。读不出来就当没有这个表格，引用它的公式显示缓存值，文件照常打开。
+            for link in (try? package.relationships(of: relationship.target)) ?? [] where link.hasType("table") && !link.isExternal {
+                let part = TablePart()
+                guard let data = try? package.data(link.target),
+                      (try? XMLScanner.scan(data, part: link.target, handler: part)) != nil, let table = part.table else { continue }
+                read.tables.append(table)
+                if let rows = part.filteredRows { read.filteredRows.append(rows) }
+                if tables[table.id] == nil { tables[table.id] = .init(path: link.target, columns: table.columns) }
+            }
             sheets.append(read)
             if !reader.storedFormulas.isEmpty { formulas[entry.sheetID] = reader.storedFormulas }
             sheetParts[entry.sheetID] = XLSXSource.SheetPart(path: relationship.target, relationshipID: entry.relationshipID,
@@ -141,7 +167,8 @@ public enum XLSXReader {
                                 stylesPart: part("styles"), fileStyles: fileStyles, sharedStringsPart: part("sharedStrings"),
                                 sharedStrings: strings.strings, richStrings: strings.richIndices,
                                 calcChainPart: part("calcChain"), relationshipIDs: Set(relationships.map(\.id)),
-                                customPropertiesPart: customPart, aiProperties: aiProperties, formulas: formulas)
+                                customPropertiesPart: customPart, aiProperties: aiProperties, formulas: formulas,
+                                tables: tables, metadataPart: metadataPart, dynamicArrays: dynamicArrays)
         return XLSXDocument(workbook: workbook, source: source)
     }
 
