@@ -265,7 +265,9 @@ public final class WordEditSession {
         }
         problem = nil
         let caret = WordSelection(at: WordPoint(paragraph: id, offset: offset))
-        let from = inserted.isEmpty ? removed.upperBound : removed.lowerBound
+        // 连着退格是往前删，连着按向前删除是停在原地删，都接得上刚才打字的位置。
+        let isForward = undoSteps.last?.typing.map { $0.paragraph == id && $0.next == removed.lowerBound } ?? false
+        let from = inserted.isEmpty && !isForward ? removed.upperBound : removed.lowerBound
         let to = inserted.isEmpty ? removed.lowerBound : removed.lowerBound + inserted.utf16.count
         var reply = commit(next, selected: caret, title: String(localized: "Typing"), typing: (id, from, to))
         // 网页上已经是这个样子，不用重画，除非字落进了别的格式里。

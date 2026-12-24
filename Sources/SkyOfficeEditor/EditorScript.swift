@@ -236,6 +236,8 @@ enum EditorScript {
         const collapsed = window.getSelection().isCollapsed;
         if (type === "insertText" || type === "insertReplacementText") {
           const text = event.data ?? event.dataTransfer?.getData("text/plain") ?? "";
+          // 有的键盘不先发按键，直接送来一个制表符。
+          if (text === "\t") { event.preventDefault(); act("tab"); return; }
           const range = target(event);
           const p = paragraphOf(range.startContainer);
           const simple = p && p === paragraphOf(range.endContainer) && !pending && !busy && !/[\r\n]/.test(text) && !hasAtom(range);
@@ -299,8 +301,13 @@ enum EditorScript {
           later(() => send({ type: "insert", data: event.data ?? "", redraw: true, ...range }));
           return;
         }
-        // 有的系统在 compositionend 之后才把最后的字写进来。
-        setTimeout(() => { if (!composing) sync(); }, 0);
+        const p = before ? byKey(before.k) : null;
+        sync();
+        // 有的系统在 compositionend 之后才把最后的字写进来：晚一点再对一次。
+        if (p) {
+          remember(p);
+          setTimeout(() => { if (!composing) sync(); }, 0);
+        }
       });
 
       root.addEventListener("keydown", event => {
