@@ -59,8 +59,6 @@
 9. **等 GitHub 客服处理清理申请**（2026-12-18 已提交）。有回复就转给 AI 核对；工单和核对办法
    在本机 `SampleData/github-support-request.md`，不进仓库。
 10. **M11 PDF 真机验收**：按 [PDF 清单](docs/testing/m11-pdf.md) 走一遍，先看 Mac 0.10.0（本机已装），手机和平板等新的 TestFlight 包。
-11. **在 GitHub 网页上删掉旧 PDF 小工具的仓库** `skysf/pdfmark-app`（Settings 最下面的 Delete this repository）。
-    2026-12-24 官网上的介绍、本机的 App 和源码都已经删了，只剩这一处；删了以后它的历史就找不回来了。
 
 ## 三、作者使用报告里还没做的
 
@@ -252,8 +250,8 @@ PR #17（2026-11-16、17）修读文件、保存、恢复时留下的。都是�
   审核通过后自动上架。截图：iPhone 6.9 寸 3 张、iPad 13 寸横屏 4 张，虚构的咖啡店数据。2026-12-17 已送审，苹果要补资料，已补（第二节第 4 条）。
   上架以后改简介、截图要跟着新版本一起送审，推广文字随时能改。
 - **官网、支持页面、隐私政策** 2026-12-17 已上线（个人网站 PR #42）：`skylu.ai/projects/skyfolio/`、`/support/`、`/privacy/`，
-  用 SkyFolio 自己的配色（作者定：先放个人网站，做大了再买独立域名）。Mac 下载 2026-12-24 起指向 0.10.0，介绍里加上了 PDF（个人网站 PR #45）。
-  还有两句没改，等作者点头：隐私政策没写到「没导出的 PDF 标注也存在本机」；产品页「Saves as you go」说改动自动存回原文件，对 PDF 不成立。
+  用 SkyFolio 自己的配色（作者定：先放个人网站，做大了再买独立域名）。Mac 下载 2026-12-24 起指向 0.10.0，介绍和隐私政策里加上了 PDF（个人网站 PR #45、#46）。
+  隐私政策写明了本机留着什么：以后 App 多存一样东西，那里要跟着改，生效日期也要改（四种语言）。
   iPhone、iPad 那节标着 "Coming soon"，上架后换成 App Store 按钮。
 - **Mac 版和 iCloud 容器**（读代码看出来的，没实测）：商店外的 Developer ID 版没有 iCloud entitlement，
   `WorkspaceStore.detectICloudLocation` 只能直接找 `~/Library/Mobile Documents/iCloud~ai~skylu~skyfolio`。这个目录要等移动端在同一个账号下
