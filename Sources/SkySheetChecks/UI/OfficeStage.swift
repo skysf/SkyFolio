@@ -76,6 +76,7 @@ final class OfficeStage<File: CheckedFile> {
         throw CancellationError()
     }
 
+    @discardableResult
     func script<T>(_ body: String, _ arguments: [String: Any] = [:], as type: T.Type = T.self) async -> T? {
         do { return try await view.callAsyncJavaScript(body, arguments: arguments, in: nil, contentWorld: .defaultClient) as? T }
         catch { fail("script: \(error)"); return nil }

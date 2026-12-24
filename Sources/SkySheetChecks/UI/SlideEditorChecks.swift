@@ -7,21 +7,28 @@ import SkySlides
 import WebKit
 
 extension OfficeStage where File == SlideFile {
-    /// 在页面上按下、拖动、松开，和鼠标、手指走同一条路。`from`、`to` 是相对形状左上角的磅数；`handle` 是八个点里的哪一个。
-    func drag(_ shape: Int, handle: String? = nil, by delta: (Double, Double), shift: Bool = false, type: String = "mouse") async throws {
-        await script("""
+    /// 在页面上按下、拖动、松开，和鼠标、手指走同一条路。`delta` 是想拖多少磅，`handle` 是八个点里的哪一个；返回真正拖了多少磅。
+    ///
+    /// 位置一律给整像素，和真的鼠标一样：macOS 15 的 WebKit 会把事件坐标截成整数，新系统留着小数，给小数的话同一次拖动
+    /// 在两边差零点几磅（2026-12-24 的 CI 就挂在这里）。一个像素合多少磅跟窗口走，有没有滚动条都不一样，所以由这里报出来。
+    @discardableResult
+    func drag(_ shape: Int, handle: String? = nil, by delta: (Double, Double), shift: Bool = false, type: String = "mouse") async throws -> (x: Double, y: Double) {
+        let moved: [Double]? = await script("""
             const page = document.getElementById("page"), scale = Number(page.style.getPropertyValue("--s"));
             const node = document.querySelector(`.shapes > .shape[data-x="${shape}"]`);
             const target = handle ? document.querySelector(`.grip b[data-at="${handle}"]`) : type === "grip" ? document.querySelector(".grip i.n") : node;
-            const box = target.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
+            const box = target.getBoundingClientRect(), x = Math.round(box.left + box.width / 2), y = Math.round(box.top + box.height / 2);
+            const across = Math.round(dx * scale / 0.75), down = Math.round(dy * scale / 0.75);
             const fire = (name, x, y) => target.dispatchEvent(new PointerEvent(name, { bubbles: true, cancelable: true, isPrimary: true, pointerId: 1, pointerType: "mouse", button: name === "pointermove" ? -1 : 0, buttons: 1, clientX: x, clientY: y, shiftKey: shift }));
             fire("pointerdown", x, y);
-            if (dx || dy) { fire("pointermove", x + 5, y + 5); fire("pointermove", x + dx * scale / 0.75, y + dy * scale / 0.75); }
-            fire("pointerup", x + dx * scale / 0.75, y + dy * scale / 0.75);
-            return 1;
-            """, ["shape": shape, "handle": handle as Any? ?? NSNull(), "dx": delta.0, "dy": delta.1, "shift": shift, "type": type], as: Int.self)
+            if (across || down) { fire("pointermove", x + 5, y + 5); fire("pointermove", x + across, y + down); }
+            fire("pointerup", x + across, y + down);
+            return [across / scale * 0.75, down / scale * 0.75];
+            """, ["shape": shape, "handle": handle as Any? ?? NSNull(), "dx": delta.0, "dy": delta.1, "shift": shift, "type": type])
         try await settle()
         try await Task.sleep(for: .milliseconds(40))
+        guard let moved, moved.count == 2 else { throw EditError.missingParagraph }
+        return (moved[0], moved[1])
     }
 
     func key(_ key: String, shift: Bool = false) async throws {
@@ -36,6 +43,13 @@ extension OfficeStage where File == SlideFile {
     func shownFrame(_ shape: Int) async -> [Double] {
         await script("const s = document.querySelector(`.shapes > .shape[data-x=\"${shape}\"]`)?.style; return s ? [s.left, s.top, s.width, s.height].map(v => Math.round(parseFloat(v) * 10) / 10) : [];", ["shape": shape]) ?? []
     }
+}
+
+/// 位置和大小对不对得上：两边都只留一位小数，所以容 0.1 磅。
+@MainActor
+private func checkFrame(_ actual: [Double], _ expected: [Double], _ message: String, file: StaticString = #fileID, line: UInt = #line) {
+    check(actual.count == expected.count && zip(actual, expected).allSatisfy { abs($0 - $1) < 0.1 },
+          "\(message) got \(actual), expected \(expected)", file: file, line: line)
 }
 
 @MainActor
@@ -125,18 +139,23 @@ func slideEditorChecks() async {
         checkEqual(stage.session.file.slide(containing: picture)?.id, stage.session.file.slides[0].id, "on the slide in view")
         stage.session.act { try $0.setFrame(picture, SlideFrame(x: 100, y: 100, width: 200, height: 100)); return EditOutcome("Set", object: picture) }
         try await stage.settle()
-        try await stage.drag(picture, by: (50, 20))
-        checkEqual(stage.frame(picture), [150, 120, 200, 100], "dragged")
-        checkEqual(await stage.shownFrame(picture), [150, 120, 200, 100], "and drawn there")
+        let move = try await stage.drag(picture, by: (50, 20))
+        check(abs(move.x - 50) < 2 && abs(move.y - 20) < 2, "about as far as asked: \(move)")
+        var x = 100 + move.x, y = 100 + move.y
+        checkFrame(stage.frame(picture), [x, y, 200, 100], "dragged")
+        checkFrame(await stage.shownFrame(picture), [x, y, 200, 100], "and drawn there")
         checkEqual(stage.session.undoTitle, "Move")
-        try await stage.drag(picture, handle: "se", by: (100, 0))
-        checkEqual(stage.frame(picture), [150, 120, 300, 150], "a picture keeps its proportions from a corner")
-        try await stage.drag(picture, handle: "w", by: (50, 0))
-        checkEqual(stage.frame(picture), [200, 120, 250, 150], "but not from a side; the other side stays")
+        let corner = try await stage.drag(picture, handle: "se", by: (100, 0))
+        let wide = 200 + corner.x, tall = wide / 2
+        checkFrame(stage.frame(picture), [x, y, wide, tall], "a picture keeps its proportions from a corner")
+        let side = try await stage.drag(picture, handle: "w", by: (50, 0))
+        x += side.x
+        checkFrame(stage.frame(picture), [x, y, wide - side.x, tall], "but not from a side; the other side stays")
         checkEqual(stage.session.undoTitle, "Resize")
         try await stage.key("ArrowRight")
         try await stage.key("ArrowDown", shift: true)
-        checkEqual(stage.frame(picture), [201, 130, 250, 150], "arrow keys nudge")
+        x += 1; y += 10
+        checkFrame(stage.frame(picture), [x, y, wide - side.x, tall], "arrow keys nudge")
         checkEqual(stage.session.object, picture, "still selected")
         try await stage.key("Escape")
         checkEqual(stage.session.object, nil)
@@ -147,12 +166,12 @@ func slideEditorChecks() async {
         check(stage.session.file.shape(picture) == nil, "deleted")
         stage.session.undo()
         try await stage.settle()
-        checkEqual(await stage.shownFrame(picture), [201, 130, 250, 150], "and back")
+        checkFrame(await stage.shownFrame(picture), [x, y, wide - side.x, tall], "and back")
         // 正在打字的文本框拖边挪；选中整个框，工具栏改里面所有的字。
         try await stage.select(0, 1)
         let title = stage.shape(of: stage.paragraphs[0]), before = stage.frame(title)
-        try await stage.drag(title, by: (10, 30), type: "grip")
-        checkEqual(stage.frame(title), [before[0] + 10, before[1] + 30, before[2], before[3]].map { ($0 * 10).rounded() / 10 }, "a text box moves by its edge")
+        let edge = try await stage.drag(title, by: (10, 30), type: "grip")
+        checkFrame(stage.frame(title), [before[0] + edge.x, before[1] + edge.y, before[2], before[3]], "a text box moves by its edge")
         checkEqual(stage.session.object, title)
         stage.session.toggle(.italic(true))
         try await stage.settle()
