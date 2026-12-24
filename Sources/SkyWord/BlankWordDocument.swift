@@ -85,6 +85,9 @@ public enum BlankWordDocument {
 }
 
 extension WordFile {
+    /// 正文里的每一段，表格里的也在内，从上到下。
+    public var bodyParagraphs: [Int] { body.map { Self.paragraphs(in: $0).map(\.id) } ?? [] }
+
     /// 正文的第一段。
     public var firstParagraph: Int? { body.flatMap { Self.paragraphs(in: $0).first?.id } }
 }

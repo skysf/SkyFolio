@@ -187,7 +187,7 @@ enum AIWorkspaceTools {
         let subfolder = (rawSubfolder?.isEmpty == false) ? rawSubfolder : nil
 
         if let content {
-            guard kind == .markdown else { throw AIToolError("content is only supported when creating a .md file.") }
+            guard kind != .xlsx else { throw AIToolError("content is only supported when creating a .md or .docx file.") }
             guard content.utf8.count <= 2 * 1024 * 1024 else { throw AIToolError("Markdown content exceeds the 2 MB limit.") }
         }
 
@@ -435,11 +435,13 @@ enum AIWorkspaceTools {
         let affectedWorkbooks = affected.compactMap { $0 as? WorkbookDocument }
         let affectedMarkdown = affected.compactMap { $0 as? MarkdownDocument }
         let affectedPDFs = affected.compactMap { $0 as? SkyPDFDocument }
+        let affectedWord = affected.compactMap { $0 as? WordDocument }
         // 在最后一次安全检查之前即暂停受影响工作簿的新编辑，防止后台文件协调等待期间产生未保存输入并在回收后丢失；
         // 只要检查或回收失败，立即恢复可编辑状态和 FilePresenter。
         for doc in affectedWorkbooks { doc.session?.isEditingLocked = true }
         for doc in affectedMarkdown { doc.lockEditing(true) }
         for doc in affectedPDFs { doc.session?.isLocked = true }
+        for doc in affectedWord { doc.editor?.setLocked(true) }
 
         let targetStore = store
         let timeoutBudget = requestTimeoutSeconds
@@ -488,6 +490,7 @@ enum AIWorkspaceTools {
             for doc in affectedWorkbooks { doc.session?.isEditingLocked = false }
             for doc in affectedMarkdown { doc.lockEditing(false) }
             for doc in affectedPDFs { doc.session?.isLocked = false }
+            for doc in affectedWord { doc.editor?.setLocked(false) }
             throw error
         }
 
@@ -645,6 +648,12 @@ enum AIWorkspaceTools {
                 }
             } else if let markdown = document as? MarkdownDocument, markdown.editor?.textView.hasMarkedText() == true {
                 throw AIToolError("Refused: Finish the Markdown input before deleting this file.")
+            } else if let office = document as? OfficeDocument {
+                guard !office.isComposing else { throw AIToolError("Refused: Finish the Word input before deleting this file.") }
+                if flushPendingAutosave { office.saving?.flush() }
+                guard !office.isDocumentEdited || (!flushPendingAutosave && office.saving?.problem == nil) else {
+                    throw AIToolError("Refused: \"\(office.fileURL?.lastPathComponent ?? "document")\" has unsaved changes that have not been written to disk. Save or close it in SkyFolio before deleting.")
+                }
             } else if let pdf = document as? SkyPDFDocument {
                 let name = pdf.fileURL?.lastPathComponent ?? "document"
                 // 没打完的字还没进草稿，不替用户收尾，和表格里的格内草稿一样。
@@ -688,11 +697,12 @@ enum AIWorkspaceTools {
         let inferred: CreatableFileKind? = switch ext {
         case "xlsx": .xlsx
         case "md", "markdown": .markdown
+        case "docx": .word
         default: nil
         }
         if let explicit {
             guard let chosen = CreatableFileKind(rawValue: explicit.lowercased()) else {
-                throw AIToolError("kind must be \"xlsx\" or \"md\".")
+                throw AIToolError("kind must be \"xlsx\", \"docx\" or \"md\".")
             }
             if let inferred, inferred != chosen {
                 throw AIToolError("File name \"\(name)\" does not match kind \"\(explicit)\".")
@@ -700,7 +710,7 @@ enum AIWorkspaceTools {
             return chosen
         }
         if let inferred { return inferred }
-        throw AIToolError("Specify a .xlsx or .md extension in name, or pass kind (\"xlsx\" or \"md\").")
+        throw AIToolError("Specify a .xlsx, .docx or .md extension in name, or pass kind (\"xlsx\", \"docx\" or \"md\").")
     }
 
     private nonisolated static func fileJSON(_ entry: WorkspaceFileEntry) -> JSONValue {

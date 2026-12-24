@@ -451,7 +451,8 @@ enum EditorScript {
       document.addEventListener("selectionchange", () => {
         if (scheduled || composing) return;
         scheduled = true;
-        requestAnimationFrame(() => {
+        // 不用 requestAnimationFrame：窗口被挡住时它不来，工具栏和 AI 就不知道光标挪了。
+        setTimeout(() => {
           scheduled = false;
           if (composing || busy) return;
           const range = current();
@@ -461,7 +462,7 @@ enum EditorScript {
           if (text === reported) return;
           reported = text;
           if (!before) { pending = false; host.postMessage({ type: "select", ...range }); }
-        });
+        }, 15);
       });
 
       function paint() {

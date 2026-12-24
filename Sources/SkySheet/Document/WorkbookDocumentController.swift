@@ -71,6 +71,10 @@ final class WorkbookDocumentController: NSDocumentController {
             document.editor?.commitText()
             document.finishAutosave()
         }
+        for case let document as OfficeDocument in documents {
+            document.commitInput()
+            document.saving?.flush()
+        }
         for case let document as SkyPDFDocument in documents { document.finishDraft() }
         return super.hasEditedDocuments
     }

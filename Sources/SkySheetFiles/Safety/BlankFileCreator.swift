@@ -2,8 +2,9 @@ import Darwin
 import Foundation
 import SkyDocs
 import SkySheetCore
+import SkyWord
 
-/// 创建空白工作簿（`.xlsx`）或 Markdown 文档（`.md`）。
+/// 创建空白工作簿（`.xlsx`）、Word 文档（`.docx`）或 Markdown 文档（`.md`）。
 /// 始终采用独占不覆盖落盘（`NewFile.write` 或基于已核验目录描述符的 `openat(..., O_CREAT | O_EXCL | O_NOFOLLOW)`），绝不覆盖已有文件。
 public enum BlankFileCreator {
     /// 规范化用户输入的文件名并补上对应扩展名；非法文件名抛出 `WorkspaceError.invalidName`。
@@ -92,6 +93,8 @@ public enum BlankFileCreator {
             let workbook = Workbook(sheets: [sheet])
             let result = try XLSXWriter.write(workbook, source: nil, baseline: nil, now: now)
             return result.data
+        case .word:
+            return try BlankWordDocument.data(markdown: initialMarkdown)
         case .markdown:
             let title = (fileName as NSString).deletingPathExtension
             let text = initialMarkdown ?? "# \(title)\n\n"

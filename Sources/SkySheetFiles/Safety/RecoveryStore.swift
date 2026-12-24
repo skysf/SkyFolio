@@ -14,15 +14,18 @@ public struct RecoveryStore: Sendable {
         public let displayName: String
         public let savedAt: Date
         public let textFormat: OriginalText.Format?
+        /// Word 这类整包存的文档是哪种扩展名；表格和 Markdown 不写。
+        public let package: String?
         fileprivate var textRevision: UUID?
 
         public init(id: UUID, originalPath: String?, displayName: String, savedAt: Date,
-                    textFormat: OriginalText.Format? = nil) {
+                    textFormat: OriginalText.Format? = nil, package: String? = nil) {
             self.id = id
             self.originalPath = originalPath
             self.displayName = displayName
             self.savedAt = savedAt
             self.textFormat = textFormat
+            self.package = package
         }
     }
 
@@ -56,7 +59,7 @@ public struct RecoveryStore: Sendable {
     }
 
     public func remove(_ id: UUID) {
-        if let entry = loadEntry(at: infoURL(id)), entry.textFormat != nil {
+        if let entry = loadEntry(at: infoURL(id)), entry.textFormat != nil || entry.package != nil {
             try? FileManager.default.removeItem(at: dataURL(entry))
         }
         try? FileManager.default.removeItem(at: infoURL(id))
@@ -78,6 +81,8 @@ public struct RecoveryStore: Sendable {
     }
 
     public func dataURL(_ entry: Entry) -> URL {
+        // 扩展名来自我们自己写的说明，还是只认这几种：文件夹里的东西可能被别人动过。
+        if let package = entry.package, ["docx", "docm", "dotx"].contains(package) { return root.appendingPathComponent(entry.id.uuidString + "." + package) }
         guard entry.textFormat != nil else { return dataURL(entry.id) }
         let revision = entry.textRevision.map { "-" + $0.uuidString } ?? ""
         return root.appendingPathComponent(entry.id.uuidString + revision + ".md")

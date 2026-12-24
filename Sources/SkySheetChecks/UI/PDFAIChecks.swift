@@ -349,7 +349,7 @@ private func showChecks(_ folder: URL) async throws {
         switch request.name {
         case "PDF": checkEqual(answer["page"]?.doubleValue, 3); checkEqual(answer["navigation_available"]?.boolValue, true); check(answer["message"] == nil, "nothing to explain")
         case "Markdown": checkEqual(answer["block"]?.stringValue, "b2"); checkEqual(answer["navigation_available"]?.boolValue, true); check(answer["message"] == nil, "nothing to explain")
-        case "Word": checkEqual(answer["message"]?.stringValue, "The Word system preview is in front. Block navigation is unavailable in this preview.")
+        case "Word": checkEqual(answer["block"]?.stringValue, "t1"); checkEqual(answer["navigation_available"]?.boolValue, true); check(answer["message"] == nil, "nothing to explain")
         default: checkEqual(answer.objectValue?.count, 1, "a workbook answer stays as it was: \(answer)")
         }
     }

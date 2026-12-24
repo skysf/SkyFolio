@@ -506,7 +506,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSM
                         return
                     }
                     reviewedRevisions[pending.id] = .some((document as? WorkbookDocument)?.session?.revision
-                        ?? (document as? MarkdownDocument)?.revision ?? (document as? SkyPDFDocument)?.revision)
+                        ?? (document as? MarkdownDocument)?.revision ?? (document as? OfficeDocument)?.revision ?? (document as? SkyPDFDocument)?.revision)
                     continue
                 }
                 // 若前面已通过检查的工作簿在等待其他标签确认期间又被新编辑改动，重新纳入审核。
@@ -521,6 +521,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSM
                         markdown.editor?.commitText()
                         markdown.finishAutosave()
                         revision = markdown.revision
+                    } else if let office = tab.document as? OfficeDocument {
+                        office.commitInput()
+                        office.saving?.flush()
+                        revision = office.revision
                     } else if let pdf = tab.document as? SkyPDFDocument {
                         pdf.finishDraft()
                         revision = pdf.revision
@@ -560,6 +564,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSM
     @objc func showVersionHistory(_ sender: Any?) {
         (activeDocument as? WorkbookDocument)?.showVersionHistory(sender)
         (activeDocument as? MarkdownDocument)?.showVersionHistory(sender)
+        (activeDocument as? OfficeDocument)?.showVersionHistory(sender)
     }
 
     @objc func exportPDF(_ sender: Any?) { (activeDocument as? SkyPDFDocument)?.exportPDF(sender) }
@@ -572,7 +577,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSM
             guard let doc = activeDocument else { return false }
             return doc.validateUserInterfaceItem(item)
         case #selector(WorkbookDocument.showVersionHistory(_:)):
-            return activeDocument is WorkbookDocument || activeDocument is MarkdownDocument
+            return activeDocument is WorkbookDocument || activeDocument is MarkdownDocument || (activeDocument as? OfficeDocument)?.saving != nil
         default:
             return true
         }

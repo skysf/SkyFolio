@@ -27,7 +27,7 @@ enum MCPDocumentTools {
                     to continue; for tables pass next_row as start_row. Use a table's block id with from/to to read \
                     its text if any cells were truncated. Read a PDF by page, e.g. section="Page 3"; its filled-in form \
                     fields are at the end of the page and its notes come with include=["comments"]. A PDF stores \
-                    lines, not tables, so columns may arrive out of order. Markdown includes edit \
+                    lines, not tables, so columns may arrive out of order. Markdown and Word include edit \
                     fingerprints. Merged coordinates and start_row are zero-based.
                     """,
                 input: MCPSchema.object([
@@ -57,24 +57,43 @@ enum MCPDocumentTools {
                 ], required: ["query"]), readOnly: true)
         case .editDocument:
             return MCPToolDefinition(
-                .editDocument, title: "Edit Markdown",
+                .editDocument, title: "Edit document",
                 description: """
-                    Edits an open Markdown document in one undo step. Read the document first. All edits refer to the \
-                    same pre-edit version. Every expect must be the exact block text or fingerprint from read_document; \
-                    append uses document_fingerprint or the full source. A mismatch or overlapping edit rejects the \
-                    entire call. Text, including line endings, is inserted literally. Save uses local version history \
-                    and never overwrites an external change without the user. Word and PDF are read-only.
+                    Edits an open Markdown or Word document in one undo step. Read the document first. All edits refer to the \
+                    same pre-edit version. Every expect must be the exact block text or fingerprint from read_document; a \
+                    mismatch or overlapping edit rejects the entire call. Saves keep local version history and never overwrite \
+                    an external change without the user. PDF is read-only.
+                    Markdown: ops replace, insert_after, delete, replace_text, append. Text, including line endings, is inserted \
+                    literally. append uses document_fingerprint or the full source as expect.
+                    Word: text for replace, insert_after and append is simple Markdown (# headings, - and 1. lists, > quotes, \
+                    | tables |, **bold**, *italic*, ~~strike~~, [links](https://…)); blank lines separate paragraphs. New \
+                    text takes the look of the surrounding paragraphs, and replace keeps the paragraph's own style. For small \
+                    changes prefer replace_text: find and text are plain, without Markdown marks or list numbers, and all other \
+                    formatting stays. For tables use set_cell, insert_row and delete_row with zero-based positions. format \
+                    changes the look of a whole block, or only of find.
                     """,
                 input: MCPSchema.object([
                     "document": document,
                     "edits": MCPSchema.array(of: MCPSchema.object([
-                        "op": MCPSchema.string("Operation.", oneOf: ["replace", "insert_after", "delete", "replace_text", "append"]),
+                        "op": MCPSchema.string("Operation. The last four are for Word.", oneOf: ["replace", "insert_after", "delete", "replace_text", "append",
+                                                                                                  "set_cell", "insert_row", "delete_row", "format"]),
                         "block": MCPSchema.string("Block id from read_document. Omit for append."),
-                        "expect": MCPSchema.string("Exact source text or fingerprint for the target."),
-                        "text": MCPSchema.string("Literal replacement or insertion, with any desired line breaks. Required except for delete."),
-                        "find": MCPSchema.string("Exact text that occurs once in the block. Required for replace_text.")
-                    ], required: ["op", "expect"]),
-                    "One to 100 edits. insert_after inserts after the block's last line ending, or at EOF.", minItems: 1)
+                        "expect": MCPSchema.string("Exact text or fingerprint of the target. set_cell: the cell's current text. delete_row: its cells joined with \" | \". Not needed for insert_row or a Word append."),
+                        "text": MCPSchema.string("Replacement or insertion. Required except for delete, insert_row, delete_row and format."),
+                        "find": MCPSchema.string("Exact text that occurs once in the block. Required for replace_text."),
+                        "row": MCPSchema.integer("Word table row, from 0. insert_row adds after it; -1 adds at the top.", minimum: -1),
+                        "column": MCPSchema.integer("Word table column, from 0.", minimum: 0),
+                        "cells": MCPSchema.array(of: MCPSchema.string("Cell text"), "Texts for insert_row, left to right."),
+                        "style": MCPSchema.string("format: body, title, heading1 to heading6, or a style name in the document."),
+                        "bold": MCPSchema.boolean("format"), "italic": MCPSchema.boolean("format"), "underline": MCPSchema.boolean("format"),
+                        "strike": MCPSchema.boolean("format"),
+                        "color": MCPSchema.string("format: text color such as #C00000, or auto."),
+                        "highlight": MCPSchema.string("format: a Word highlight color such as yellow, or none."),
+                        "size": MCPSchema.number("format: font size in points."),
+                        "font": MCPSchema.string("format: font name."),
+                        "align": MCPSchema.string("format", oneOf: ["left", "center", "right", "justify"])
+                    ], required: ["op"]),
+                    "One to 100 edits. In Markdown insert_after inserts after the block's last line ending, or at EOF.", minItems: 1)
                 ], required: ["edits"]), destructive: true)
         default:
             preconditionFailure("\(tool) is not a document tool")

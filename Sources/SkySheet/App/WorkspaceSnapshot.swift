@@ -30,6 +30,8 @@ struct WorkspaceSnapshotRequest {
     /// 分屏分隔条放在哪（0 到 1，占左右两侧总宽的比例），相当于用户拖了分隔条。不给就是 App 打开分屏时自己排的样子。
     let splitPosition: Double?
     let markdownMode: String?
+    /// Word 标签画编辑那一页，不画系统预览。
+    let showsWordEditor: Bool
     let sheetName: String?
     let selection: String?
     let zoom: Double?
@@ -52,6 +54,7 @@ struct WorkspaceSnapshotRequest {
         split = options["--split"]
         splitPosition = options["--split-position"].flatMap(Double.init)
         markdownMode = options["--markdown-mode"]
+        showsWordEditor = options["--word-mode"] == "edit"
         sheetName = options["--sheet"]
         selection = options["--select"]
         zoom = options.zoom
@@ -249,6 +252,10 @@ enum WorkspaceSnapshotRenderer {
             return WorkspaceTab(document: document, viewController: editor)
         case .word:
             let document = try WordDocument(contentsOf: url, ofType: type)
+            if request.showsWordEditor, let tab = document.makeTab() {
+                tab.mode = .edit
+                return WorkspaceTab(document: document, viewController: WordViewController(tab: tab))
+            }
             let controller = NSViewController()
             // 只给看得见的 Word 标签跑 Quick Look；后台标签不画。
             controller.view = visible ? try await QuickLookSnapshotPage.webView(for: url, scratch: scratch) : NSView()

@@ -64,6 +64,7 @@ public enum WorkspaceFileCategory: String, CaseIterable, Codable, Sendable {
 /// 可以新建的空白文件类型。Word 目前只读、Slides 尚未支持，新建只开放能直接使用的格式。
 public enum CreatableFileKind: String, CaseIterable, Codable, Sendable {
     case xlsx
+    case word = "docx"
     case markdown = "md"
 
     public var fileExtension: String { rawValue }
@@ -71,6 +72,7 @@ public enum CreatableFileKind: String, CaseIterable, Codable, Sendable {
     public var title: String {
         switch self {
         case .xlsx: String(localized: "Spreadsheet")
+        case .word: String(localized: "Word Document")
         case .markdown: String(localized: "Markdown Note")
         }
     }
@@ -78,6 +80,7 @@ public enum CreatableFileKind: String, CaseIterable, Codable, Sendable {
     public var defaultBaseName: String {
         switch self {
         case .xlsx: String(localized: "Untitled Sheet")
+        case .word: String(localized: "Untitled Document")
         case .markdown: String(localized: "Untitled Note")
         }
     }
@@ -177,10 +180,6 @@ public struct WorkspaceFileEntry: Identifiable, Equatable, Hashable, Sendable {
     public let fileSize: Int64?
     public let pinned: Bool
     public let bookmark: Data?
-
-    public var isReadOnly: Bool {
-        documentKind == .word || documentKind == .markdown || category == .slides
-    }
 
     public var isPlannedFormat: Bool { category == .slides }
 

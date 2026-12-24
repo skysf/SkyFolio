@@ -282,9 +282,7 @@ struct WorkspaceHomeView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(FolioTheme.ink.color)
                     .lineLimit(1)
-                if entry.documentKind == .word {
-                    tagBadge(String(localized: "Read-Only"))
-                } else if entry.isPlannedFormat {
+                if entry.isPlannedFormat {
                     tagBadge(String(localized: "System App"))
                 }
             }

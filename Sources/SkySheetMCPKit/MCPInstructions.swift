@@ -13,8 +13,8 @@ public enum MCPInstructions {
     public static let text = """
     SkyFolio opens spreadsheets, Word, Markdown and PDF on the user's Mac. Start with get_status or open_file. \
     Use describe_sheet, then read_range, query or evaluate. Put results in a new AI sheet with add_sheet and \
-    write_cells. For documents, use describe_document and read_document. Use edit_document for Markdown, and \
-    show to point the user to results. Use list_functions or check_formulas to check formula support.
+    write_cells. For documents, use describe_document and read_document. Use edit_document for Word and Markdown, \
+    and show to point the user to results. Use list_functions or check_formulas to check formula support.
 
     Rules:
     - Original sheets are read-only. To edit their data, use add_sheet copy_from=<sheet> and work in the copy.
@@ -22,7 +22,7 @@ public enum MCPInstructions {
     - For heavy analysis on this Mac, export_sheet gives a CSV path. Import results with add_sheet from_csv or write_cells.
     - Only open files the user named or the tools returned. Do not open, edit or save the user's spreadsheets with other programs, \
     or edit any files open in SkyFolio with other programs.
-    - Word and PDF are read-only. A PDF is read by page; scanned pages have no text and are listed as unreadable. \
+    - PDF is read-only and read by page; scanned pages have no text and are listed as unreadable. \
     Cite document block ids such as b12. Edits autosave with local version history. \
     Use undo round=true to undo a round, and save_copy replace=true only when replacing an existing workbook.
     - Project changes need L3 access. Deletion moves files to Trash only after the user approves.

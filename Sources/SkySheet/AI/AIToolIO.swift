@@ -61,6 +61,11 @@ struct AIToolArguments {
         return Int(number)
     }
 
+    func requiredInt(_ key: String) throws -> Int {
+        guard let value = try int(key) else { throw AIToolError("\(key) is required.") }
+        return value
+    }
+
     func bool(_ key: String) throws -> Bool? {
         guard let value = raw[key], !value.isNull else { return nil }
         switch value {

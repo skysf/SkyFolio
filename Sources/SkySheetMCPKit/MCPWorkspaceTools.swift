@@ -23,17 +23,17 @@ enum MCPWorkspaceTools {
             return MCPToolDefinition(
                 .createFile, title: "Create a new file in a project",
                 description: """
-                    Creates a new blank .xlsx workbook or .md Markdown file inside a registered SkyFolio project \
+                    Creates a new blank .xlsx workbook, .docx Word document or .md Markdown file inside a registered SkyFolio project \
                     folder (available in L2 and L3). Refuses to overwrite existing files or write outside the project. \
                     For .xlsx, the initial sheet is created as an AI sheet so you can write into it immediately. \
                     Opens the new file in SkyFolio by default.
                     """,
                 input: MCPSchema.object([
                     "project": MCPSchema.string("Registered project name or folder path from list_workspace."),
-                    "name": MCPSchema.string("File name such as Budget.xlsx or Notes.md."),
-                    "kind": MCPSchema.string("Optional file type; inferred from name if omitted.", oneOf: ["xlsx", "md"]),
+                    "name": MCPSchema.string("File name such as Budget.xlsx, Report.docx or Notes.md."),
+                    "kind": MCPSchema.string("Optional file type; inferred from name if omitted.", oneOf: ["xlsx", "docx", "md"]),
                     "subfolder": MCPSchema.string("Optional relative subfolder inside the project."),
-                    "content": MCPSchema.string("Optional initial Markdown text (for .md files only)."),
+                    "content": MCPSchema.string("Optional initial text in Markdown, for .md and .docx files."),
                     "open": MCPSchema.boolean("Open the new file in SkyFolio immediately. Default true."),
                 ], required: ["project", "name"]))
         case .manageWorkspace:
