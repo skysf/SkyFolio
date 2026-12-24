@@ -385,8 +385,9 @@ func wordEditorChecks() async {
             guard shown == stage.texts else { return fail("step \(step): page \(shown) document \(stage.texts)") }
         }
         // 网页上攒了那么多次改动，和从头画一遍的一模一样。
+        // （系统写过字的段落，停下来一会儿以后才换成标准画法。）
         try await stage.select(0, 0)
-        try await Task.sleep(for: .milliseconds(80))
+        try await Task.sleep(for: .milliseconds(1_300))
         let live = await stage.script("return document.querySelector('main').innerHTML", as: String.self)
         stage.editor.page.reload()
         try await Task.sleep(for: .milliseconds(60))

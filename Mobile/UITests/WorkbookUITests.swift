@@ -321,10 +321,15 @@ final class ReaderUITests: XCTestCase {
         app.buttons["word-bold"].tap()
         app.typeText("Bold")
         XCTAssertTrue(page.staticTexts["Bold"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
-        page.staticTexts["Top left"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["word-table"].waitForExistence(timeout: 5), "the table menu follows the caret")
-        app.typeText("Cell ")
-        XCTAssertTrue(page.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Cell'")).firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        // 系统自己放光标时会越过格子（EditorScript 的 keepTapped）：来回点几次，字都要落在点的那一格里。
+        for round in 1...3 {
+            page.staticTexts["Bold"].firstMatch.tap()
+            page.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Top' AND label ENDSWITH 'left'")).firstMatch.tap()
+            XCTAssertTrue(app.buttons["word-table"].waitForExistence(timeout: 5), "the table menu follows the caret")
+            app.typeText("Cell")
+            let cell = page.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Top' AND label ENDSWITH 'left' AND label CONTAINS %@", String(repeating: "Cell", count: round)))
+            XCTAssertTrue(cell.firstMatch.waitForExistence(timeout: 5), "round \(round): " + app.debugDescription)
+        }
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "SkyFolio Word editor"
         screenshot.lifetime = .keepAlways

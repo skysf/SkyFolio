@@ -15,7 +15,7 @@ enum EditorScript {
       let replaced = null;         // 选中好几段时开始用输入法拼字
       let before = null;           // 系统写字之前这一段的内容
       let sequence = 0;
-      let dirty = null;            // 系统在里面写过字的那一段
+      const dirty = new Set();     // 系统在里面写过字的那几段
       let pending = false;         // 没选字先按了格式，下一个字由 App 来写
       let marks = { read: new Set(), changed: new Set(), selected: null };
 
@@ -148,22 +148,24 @@ enum EditorScript {
 
       function send(message) {
         busy = true;
-        host.postMessage(message).then(apply, () => {}).then(() => {
+        // 换的时候万一出错，也得把排着队的放行，不然键盘就再也没反应了。
+        host.postMessage(message).then(apply).catch(() => {}).then(() => {
           busy = false;
           while (!busy && waiting.length) waiting.shift()();
+          if (!busy) report();
         });
       }
       const later = job => { if (busy) waiting.push(job); else job(); };
       const act = (type, extra = {}, whole = false) => later(() => {
         const range = current(whole);
-        if (range) { tidyNow(); pending = false; send({ type, ...range, ...extra }); }
+        if (range) { pending = false; send({ type, ...range, ...extra }); }
       });
 
       const child = (box, k) => box.querySelector(`:scope > [data-k="${k}"], :scope > [data-x="${k}"]`);
       function apply(reply) {
         if (!reply) return;
         if (reply.pending) { pending = true; return; }
-        if (typeof reply.html === "string") { root.innerHTML = reply.html; dirty = null; before = null; }
+        if (typeof reply.html === "string") { root.innerHTML = reply.html; dirty.clear(); before = null; }
         for (const patch of reply.patches ?? []) {
           const box = root.querySelector(`[data-c="${patch.container}"]`);
           if (!box) continue;
@@ -172,7 +174,6 @@ enum EditorScript {
           holder.innerHTML = patch.html;
           const after = patch.after === null ? null : child(box, patch.after);
           box.insertBefore(holder.content, after ? after.nextSibling : box.firstChild);
-          if (dirty && !root.contains(dirty)) dirty = null;
         }
         for (const [k, marker] of Object.entries(reply.markers ?? {})) {
           const p = byKey(k);
@@ -187,12 +188,19 @@ enum EditorScript {
         if (reply.start) select(reply.start, reply.end);
       }
 
-      // 系统写过字的段落，光标离开以后换成标准的画法。
-      function tidyNow() { dirty = null; }
+      // 系统写过字的段落，光标离开、又停了一会儿以后，换成标准的画法。
+      let tidying = 0;
       function tidy() {
-        const p = dirty;
-        dirty = null;
-        if (p && root.contains(p)) host.postMessage({ type: "tidy", paragraph: key(p) }).then(reply => { if (!composing && !busy) apply(reply); }, () => {});
+        clearTimeout(tidying);
+        tidying = setTimeout(() => {
+          if (composing || busy || before) return tidy();
+          const here = paragraphOf(window.getSelection().focusNode);
+          for (const p of [...dirty]) {
+            if (p === here) continue;
+            dirty.delete(p);
+            if (root.contains(p)) host.postMessage({ type: "tidy", paragraph: key(p) }).then(reply => { if (!composing && !busy) apply(reply); }, () => {});
+          }
+        }, 800);
       }
 
       const remember = p => { if (!before || before.k !== key(p)) before = { k: key(p), text: read(p) }; };
@@ -206,7 +214,7 @@ enum EditorScript {
         if (after === null) { send({ type: "text", paragraph: k, before: "\u0000", after: "", offset: 0, spans: [] }); return; }
         const range = current();
         const offset = range && range.end[0] === k ? range.end[1] : after.length;
-        dirty = p;
+        dirty.add(p);
         const mine = ++sequence;
         host.postMessage({ type: "text", paragraph: k, before: text, after, offset, spans: spans(p) }).then(reply => {
           // 又打了新的字：以最后那次的回话为准。
@@ -231,6 +239,7 @@ enum EditorScript {
 
       root.addEventListener("beforeinput", event => {
         const type = event.inputType;
+        tap = null;
         if (type === "insertCompositionText" || type === "deleteCompositionText" || type === "insertFromComposition") return;
         if (!editable) { event.preventDefault(); return; }
         const collapsed = window.getSelection().isCollapsed;
@@ -257,7 +266,7 @@ enum EditorScript {
             const native = !busy && !hasAtom(range) && read(start.p).length > end.o - start.o && type !== "deleteByCut" && type !== "deleteByDrag";
             if (native) { remember(start.p); return; }
             event.preventDefault();
-            later(() => { tidyNow(); send({ type: "delete", start: [key(start.p), start.o], end: [key(end.p), end.o] }); });
+            later(() => { send({ type: "delete", start: [key(start.p), start.o], end: [key(end.p), end.o] }); });
             return;
           }
           event.preventDefault();
@@ -454,23 +463,60 @@ enum EditorScript {
         if (link && (event.metaKey || !editable)) { event.preventDefault(); host.postMessage({ type: "open", link: link.title }); }
       });
 
+      // iOS 点按以后，系统按词的边界放光标；在表格里它会越过格子，放到下一格的开头，或者表格前面那一段的末尾
+      // （iOS 27.2 模拟器，不改网页也这样）。按手指的位置自己算好该在哪，点完半秒内它放到了别的段落就放回来。
+      let tap = null;
+      const isWord = character => /[\p{L}\p{N}]/u.test(character) && !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(character);
+      function tapped(p, x, y) {
+        const found = document.caretRangeFromPoint(x, y);
+        const text = read(p);
+        if (!found || !p.contains(found.startContainer)) return x > p.getBoundingClientRect().left + p.getBoundingClientRect().width / 2 ? text.length : 0;
+        // 落在一个词中间的，挪到近的那一头，和系统平常的习惯一样。
+        const at = offsetIn(p, found.startContainer, found.startOffset);
+        let start = at, end = at;
+        while (start > 0 && isWord(text[start - 1])) start -= 1;
+        while (end < text.length && isWord(text[end])) end += 1;
+        return start === at || end === at ? at : at - start < end - at ? start : end;
+      }
+      root.addEventListener("touchstart", event => {
+        const touch = event.touches[0], p = paragraphOf(event.target);
+        tap = event.touches.length === 1 && p ? { p, x: touch.clientX, y: touch.clientY, at: performance.now(), until: 0, tries: 0 } : null;
+      }, { passive: true });
+      root.addEventListener("touchmove", event => {
+        const touch = event.touches[0];
+        if (tap && Math.hypot(touch.clientX - tap.x, touch.clientY - tap.y) > 8) tap = null;
+      }, { passive: true });
+      root.addEventListener("touchend", () => {
+        if (!tap || performance.now() - tap.at > 350) { tap = null; return; }
+        tap.until = performance.now() + 500;
+        tap.want = [key(tap.p), tapped(tap.p, tap.x, tap.y)];
+      }, { passive: true });
+      function keepTapped() {
+        const selection = window.getSelection();
+        if (!tap?.until || performance.now() > tap.until || tap.tries > 5 || !root.contains(tap.p) || !selection.rangeCount || !selection.isCollapsed) return;
+        if (paragraphOf(selection.anchorNode) === tap.p) return;
+        const point = pointAt(...tap.want);
+        tap.tries += 1;
+        if (point) selection.setBaseAndExtent(point[0], point[1], point[0], point[1]);
+      }
+
       let reported = "", scheduled = false;
-      document.addEventListener("selectionchange", () => {
+      function report() {
         if (scheduled || composing) return;
         scheduled = true;
         // 不用 requestAnimationFrame：窗口被挡住时它不来，工具栏和 AI 就不知道光标挪了。
         setTimeout(() => {
           scheduled = false;
-          if (composing || busy) return;
+          if (composing || busy) return;   // 换完、拼完会再来问一次
           const range = current();
           if (!range) return;
-          if (dirty && key(dirty) !== range.start[0]) tidy();
+          if (dirty.size) tidy();
           const text = JSON.stringify(range);
           if (text === reported) return;
-          reported = text;
-          if (!before) { pending = false; host.postMessage({ type: "select", ...range }); }
+          if (!before) { reported = text; pending = false; host.postMessage({ type: "select", ...range }); }
         }, 15);
-      });
+      }
+      document.addEventListener("selectionchange", () => { if (!composing) keepTapped(); report(); });
 
       function paint() {
         for (const name of ["read", "changed"]) {
@@ -487,7 +533,7 @@ enum EditorScript {
           root.innerHTML = html;
           editable = canEdit;
           root.contentEditable = canEdit ? "true" : "false";
-          before = null; dirty = null; pending = false; waiting.length = 0; busy = false;
+          before = null; dirty.clear(); pending = false; waiting.length = 0; busy = false;
           paint();
         },
         setEditable(on) { editable = on; root.contentEditable = on ? "true" : "false"; },
