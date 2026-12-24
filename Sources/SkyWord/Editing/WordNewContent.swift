@@ -1,33 +1,6 @@
 import Foundation
 import SkyOPC
 
-/// 要加进文档的内容：AI 写的、粘贴来的、新建的。只说是什么，长什么样照着文档里已有的来。
-public struct WordNewRun: Equatable, Sendable {
-    public var text: String
-    public var bold = false, italic = false, underline = false, strike = false, code = false
-    public var link: String?
-
-    public init(_ text: String, bold: Bool = false, italic: Bool = false, underline: Bool = false, strike: Bool = false, code: Bool = false, link: String? = nil) {
-        self.text = text
-        self.bold = bold
-        self.italic = italic
-        self.underline = underline
-        self.strike = strike
-        self.code = code
-        self.link = link
-    }
-}
-
-public enum WordNewBlock: Equatable, Sendable {
-    public enum Kind: Equatable, Sendable {
-        case body, quote, heading(Int), bullet(Int), numbered(Int)
-    }
-
-    case paragraph(Kind, [WordNewRun])
-    case table([[[WordNewRun]]], hasHeader: Bool)
-    case pageBreak
-}
-
 extension WordFile {
     /// 新内容抄谁的样子。中文合同、公文多半不用样式，字体字号缩进都直接写在每一段上，所以要抄现成的段落，光套样式名会很突兀。
     private struct Template {
@@ -37,20 +10,20 @@ extension WordFile {
 
     /// 加在某一块后面（`nil` 是文档末尾），返回新加的每一块。
     @discardableResult
-    public mutating func insertBlocks(_ blocks: [WordNewBlock], after anchor: Int?) throws -> [Int] {
-        if let lock { throw WordEditError.locked(lock) }
-        guard let body, let names = names(in: main) else { throw WordEditError.unsupportedPlace }
+    public mutating func insertBlocks(_ blocks: [RichBlock], after anchor: Int?) throws -> [Int] {
+        if let lock { throw EditError.locked(lock.message) }
+        guard let body, let names = names(in: main) else { throw EditError.unsupportedPlace }
         let last = body.elements.last { $0.isParagraph || $0.isTable || ($0.namespace == .word && ["sdt", "customXml"].contains($0.local)) }
         guard let anchor = anchor ?? last?.id else {
             let new = try elements(blocks, near: nil, in: main)
-            guard let place = place(of: body.id) else { throw WordEditError.unsupportedPlace }
+            guard let place = place(of: body.id) else { throw EditError.unsupportedPlace }
             replace(place, with: [.element(body.with(children: new.map { .element($0) } + body.children))])
             return new.map(\.id)
         }
-        guard let place = place(of: anchor) else { throw WordEditError.missingParagraph }
-        guard !place.path.contains(where: WordParagraph.isFixed) else { throw WordEditError.unsupportedPlace }
+        guard let place = place(of: anchor) else { throw EditError.missingParagraph }
+        guard !place.path.contains(where: WordParagraph.isFixed) else { throw EditError.unsupportedPlace }
         var new = try elements(blocks, near: place.element, in: place.part)
-        guard let place = self.place(of: anchor) else { throw WordEditError.missingParagraph }
+        guard let place = self.place(of: anchor) else { throw EditError.missingParagraph }
         // 表格后面得有一段，不然两张表粘在一起，或者单元格、正文以表格结尾。
         if new.last?.isTable == true, neighbourAfter(place)?.isParagraph != true { new.append(names.make("p")) }
         replace(place, with: [.element(place.element)] + new.map { .element($0) })
@@ -65,14 +38,14 @@ extension WordFile {
 
     /// 一段换成新的内容。段落的样式、编号都不变，只换字；`blocks` 有好几块的，多出来的加在后面。
     @discardableResult
-    public mutating func replaceParagraph(_ id: Int, with blocks: [WordNewBlock]) throws -> [Int] {
+    public mutating func replaceParagraph(_ id: Int, with blocks: [RichBlock]) throws -> [Int] {
         let (place, content) = try editable(id)
         guard case .paragraph(let kind, let runs)? = blocks.first, let names = names(in: place.part) else {
             let new = try insertBlocks(blocks, after: id)
             try deleteBlocks([id])
             return new
         }
-        guard !content.removesKept(0..<content.length), !Self.joinsNext(place.element) else { throw WordEditError.unsupportedPlace }
+        guard !content.removesKept(0..<content.length), !Self.joinsNext(place.element) else { throw EditError.unsupportedPlace }
         let look = Self.commonLook(content)
         var next = content
         next.delete(0..<content.length)
@@ -81,9 +54,9 @@ extension WordFile {
             let item = try inline(run, look: look, names: names, linked: isLinked)
             next.append([WordParagraph.Item(chain: [], node: .element(item), text: run.text, kind: .marker)])
         }
-        guard let place = self.place(of: id) else { throw WordEditError.missingParagraph }
+        guard let place = self.place(of: id) else { throw EditError.missingParagraph }
         replace(place, with: [.element(next.rebuilt())])
-        let all = WordSelection(start: WordPoint(paragraph: id, offset: 0), end: WordPoint(paragraph: id, offset: .max))
+        let all = RichSelection(start: RichPoint(paragraph: id, offset: 0), end: RichPoint(paragraph: id, offset: .max))
         switch kind {
         case .heading(let level) where styleSheet.headingLevel(content.properties) != level: try setStyle(all, headingStyle(level))
         case .bullet(let level) where listKind(content.properties) != .bullet: try setList(.bullet, in: all); try indent(all, by: level)
@@ -98,29 +71,29 @@ extension WordFile {
     public func joinsNext(_ paragraph: Int) -> Bool { place(of: paragraph).map { Self.joinsNext($0.element) } ?? false }
 
     /// 粘贴：接在光标处。只有一段普通文字的并进这一段，多段的把这一段拆开、夹在中间。
-    public mutating func insert(_ blocks: [WordNewBlock], in selection: WordSelection) throws -> WordPoint {
+    public mutating func insert(_ blocks: [RichBlock], in selection: RichSelection) throws -> RichPoint {
         if blocks.count == 1, case .paragraph(.body, let runs) = blocks[0] {
             var point = selection.isCollapsed ? selection.start : try delete(selection)
             for run in runs {
-                var changes: [WordTextChange] = []
+                var changes: [RichChange] = []
                 if run.bold { changes.append(.bold(true)) }
                 if run.italic { changes.append(.italic(true)) }
                 if run.underline { changes.append(.underline(true)) }
                 if run.strike { changes.append(.strike(true)) }
-                let end = try replaceText(in: WordSelection(at: point), with: run.text, changes: changes)
-                if let link = run.link { try setLink(link, in: WordSelection(start: point, end: end)) }
+                let end = try replaceText(in: RichSelection(at: point), with: run.text, changes: changes)
+                if let link = run.link { try setLink(link, in: RichSelection(start: point, end: end)) }
                 point = end
             }
             return point
         }
         let point = try delete(selection)
-        let tail = try insertBreak(in: WordSelection(at: point))
+        let tail = try insertBreak(in: RichSelection(at: point))
         // 光标在段首时 insertBreak 把空段落放在上面，原来那一段不动。
         let anchor: Int
         if tail.paragraph == point.paragraph {
-            guard let place = place(of: point.paragraph) else { throw WordEditError.missingParagraph }
+            guard let place = place(of: point.paragraph) else { throw EditError.missingParagraph }
             let elements = Array(place.parent.elements)
-            guard let index = elements.firstIndex(where: { $0 === place.element }), index > 0 else { throw WordEditError.unsupportedPlace }
+            guard let index = elements.firstIndex(where: { $0 === place.element }), index > 0 else { throw EditError.unsupportedPlace }
             anchor = elements[index - 1].id
         } else {
             anchor = point.paragraph
@@ -130,25 +103,25 @@ extension WordFile {
         if text(of: anchor)?.isEmpty == true { try deleteBlocks([anchor]) }
         guard let last = new.last(where: { place(of: $0)?.element.isParagraph == true }) else { return tail }
         if tail.paragraph != point.paragraph, text(of: tail.paragraph)?.isEmpty == true { try deleteBlocks([tail.paragraph]) }
-        return WordPoint(paragraph: last, offset: text(of: last)?.utf16.count ?? 0)
+        return RichPoint(paragraph: last, offset: text(of: last)?.utf16.count ?? 0)
     }
 
     /// 粘贴纯文字：一行一段，样式都跟着光标所在的那一段。
-    public mutating func insert(lines text: String, in selection: WordSelection) throws -> WordPoint {
-        let lines = WordParagraph.cleaned(text).split(separator: "\n", omittingEmptySubsequences: false)
-        guard lines.count <= 20_000 else { throw WordEditError.unsupportedPlace }
+    public mutating func insert(lines text: String, in selection: RichSelection) throws -> RichPoint {
+        let lines = RichText.cleaned(text).split(separator: "\n", omittingEmptySubsequences: false)
+        guard lines.count <= 20_000 else { throw EditError.unsupportedPlace }
         var point = selection
         for (index, line) in lines.enumerated() {
-            if index > 0 { point = WordSelection(at: try insertBreak(in: point)) }
-            point = WordSelection(at: try replaceText(in: point, with: String(line)))
+            if index > 0 { point = RichSelection(at: try insertBreak(in: point)) }
+            point = RichSelection(at: try replaceText(in: point, with: String(line)))
         }
         return point.start
     }
 
     // MARK: - 做出元素
 
-    private mutating func elements(_ blocks: [WordNewBlock], near reference: MarkupElement?, in part: String) throws -> [MarkupElement] {
-        guard let names = names(in: part), let root = trees[part]?.root else { throw WordEditError.unsupportedPlace }
+    private mutating func elements(_ blocks: [RichBlock], near reference: MarkupElement?, in part: String) throws -> [MarkupElement] {
+        guard let names = names(in: part), let root = draft.root(part) else { throw EditError.unsupportedPlace }
         let all = Self.paragraphs(in: root).map { WordParagraph($0, names: names) }
         let position = reference.flatMap { reference in
             let last = Self.paragraphs(in: reference).last ?? reference
@@ -163,7 +136,7 @@ extension WordFile {
                 }
         }
         let body = nearest.first(where: isBody).map { template($0, names: names, keepsLook: false) } ?? Template()
-        var lists: [WordListKind: String] = [:]
+        var lists: [RichList: String] = [:]
         // 插在一个列表项后面的同类项，接着它编号。
         if let reference, reference.isParagraph, let kind = listKind(reference.child("pPr")), let list = numbering(of: reference.child("pPr")) { lists[kind] = list.id }
 
@@ -191,7 +164,7 @@ extension WordFile {
                         own = Template(paragraph: names.make("pPr", [], [.element(names.value("pStyle", try headingStyle(level)))]))
                     }
                 case .bullet(let level), .numbered(let level):
-                    let wanted: WordListKind = if case .bullet = kind { .bullet } else { .numbered }
+                    let wanted: RichList = if case .bullet = kind { .bullet } else { .numbered }
                     // 换了一种列表就重新编号；中间隔着正文的也是两个列表。
                     let id = try lists[wanted] ?? newList(wanted)
                     lists = lists.filter { $0.key == wanted }
@@ -233,7 +206,7 @@ extension WordFile {
     }
 
     /// 一小段字做成 run；有链接的外面再套一层。
-    private mutating func inline(_ run: WordNewRun, look: MarkupElement?, names: WordNames, linked: Bool) throws -> MarkupElement {
+    private mutating func inline(_ run: RichRun, look: MarkupElement?, names: WordNames, linked: Bool) throws -> MarkupElement {
         var own = look ?? names.make("rPr")
         func set(_ name: String, _ value: String? = nil) { own = own.replacingProperty(name, with: names.value(name, value), order: WordOrder.run) }
         if run.bold { set("b"); set("bCs") }
@@ -243,7 +216,7 @@ extension WordFile {
         if run.code {
             own = own.replacingProperty("rFonts", with: names.make("rFonts", [("ascii", "Consolas"), ("hAnsi", "Consolas"), ("cs", "Consolas")]), order: WordOrder.run)
         }
-        let isLink = linked && run.link.map(Self.isWebLink) == true
+        let isLink = linked && run.link.map(RichText.isWebLink) == true
         if isLink { own = linkLook(own, names: names) }
         var content = WordParagraph(names.make("p"), names: names)
         content.insert(run.text, at: 0, look: { _ in own.children.isEmpty ? nil : own })
@@ -254,11 +227,6 @@ extension WordFile {
 
     // MARK: - 链接
 
-    static func isWebLink(_ link: String) -> Bool {
-        guard let parts = URLComponents(string: link), let scheme = parts.scheme?.lowercased() else { return false }
-        return scheme == "mailto" ? !parts.path.isEmpty : ["http", "https"].contains(scheme) && parts.host?.isEmpty == false
-    }
-
     private func linkLook(_ look: MarkupElement?, names: WordNames) -> MarkupElement {
         let own = look ?? names.make("rPr")
         if let style = styleSheet.style(named: "Hyperlink", type: "character")?.id { return own.replacingProperty("rStyle", with: names.value("rStyle", style), order: WordOrder.run) }
@@ -268,7 +236,7 @@ extension WordFile {
 
     /// `r:id` 的前缀直接声明在链接自己身上：有的文件根元素上没有声明。
     private mutating func hyperlink(_ link: String, names: WordNames) throws -> MarkupElement {
-        let id = try addRelationship(type: "hyperlink", target: link, external: true)
+        let id = try draft.connect(main, to: link, type: "hyperlink", external: true)
         let namespace = wordNamespace.hasPrefix("http://purl.oclc.org/") ? "http://purl.oclc.org/ooxml/officeDocument/relationships"
             : "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
         return MarkupElement(names.element + "hyperlink", .word, [MarkupAttribute("xmlns:r", namespace, namespace: .other), MarkupAttribute("r:id", id, namespace: .relationships),
@@ -276,11 +244,11 @@ extension WordFile {
     }
 
     /// 给选中的字加链接；`nil` 去掉。
-    public mutating func setLink(_ link: String?, in selection: WordSelection) throws {
-        guard selection.start.paragraph == selection.end.paragraph, !selection.isCollapsed else { throw WordEditError.unsupportedPlace }
+    public mutating func setLink(_ link: String?, in selection: RichSelection) throws {
+        guard selection.start.paragraph == selection.end.paragraph, !selection.isCollapsed else { throw EditError.unsupportedPlace }
         let (first, _) = try editable(selection.start.paragraph)
-        guard let names = names(in: first.part) else { throw WordEditError.unsupportedPlace }
-        if let link, first.part != main || !Self.isWebLink(link) { throw WordEditError.unsupportedPlace }
+        guard let names = names(in: first.part) else { throw EditError.unsupportedPlace }
+        if let link, first.part != main || !RichText.isWebLink(link) { throw EditError.unsupportedPlace }
         let container = try link.map { try hyperlink($0, names: names) }
         var (place, content) = try editable(selection.start.paragraph)
         let range = selection.start.offset..<selection.end.offset
@@ -301,7 +269,7 @@ extension WordFile {
     public mutating func headingStyle(_ level: Int) throws -> String {
         let level = min(9, max(1, level))
         if let known = styleSheet.style(named: "heading \(level)")?.id { return known }
-        guard let part = part(of: "styles"), let root = trees[part]?.root, let names = WordNames(root) else { throw WordEditError.unsupportedPlace }
+        guard let part = part(of: "styles"), let root = draft.root(part), let names = WordNames(root) else { throw EditError.unsupportedPlace }
         let id = styleSheet.styles["Heading\(level)"] == nil ? "Heading\(level)" : "SkyFolioHeading\(level)"
         let sizes = [32, 26, 24, 24, 22, 22, 21, 21, 21]
         var content = [names.node("name", [("val", "heading \(level)")])]
@@ -325,7 +293,7 @@ extension WordFile {
         return max(2_000, value("pgSz", "w", 11_906) - value("pgMar", "left", 1_440) - value("pgMar", "right", 1_440))
     }
 
-    private mutating func table(_ rows: [[[WordNewRun]]], hasHeader: Bool, look: MarkupElement?, names: WordNames, linked: Bool) throws -> MarkupElement {
+    private mutating func table(_ rows: [[[RichRun]]], hasHeader: Bool, look: MarkupElement?, names: WordNames, linked: Bool) throws -> MarkupElement {
         let columns = max(1, rows.map(\.count).max() ?? 1)
         let width = textWidth / columns
         let border = ["top", "left", "bottom", "right", "insideH", "insideV"].map {
@@ -360,10 +328,10 @@ extension WordFile {
     }
 
     /// 在光标所在的那一段后面加一张空表，光标进第一格。
-    public mutating func insertTable(rows: Int, columns: Int, at paragraph: Int) throws -> WordPoint {
+    public mutating func insertTable(rows: Int, columns: Int, at paragraph: Int) throws -> RichPoint {
         _ = try editable(paragraph)
         let new = try insertBlocks([.table(Array(repeating: Array(repeating: [], count: columns), count: rows), hasHeader: false)], after: paragraph)
-        guard let table = new.first.flatMap({ place(of: $0)?.element }), let cell = Self.paragraphs(in: table).first else { throw WordEditError.unsupportedPlace }
-        return WordPoint(paragraph: cell.id, offset: 0)
+        guard let table = new.first.flatMap({ place(of: $0)?.element }), let cell = Self.paragraphs(in: table).first else { throw EditError.unsupportedPlace }
+        return RichPoint(paragraph: cell.id, offset: 0)
     }
 }

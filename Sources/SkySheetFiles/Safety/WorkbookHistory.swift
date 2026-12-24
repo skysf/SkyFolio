@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import SkyDocs
 import SkyText
 import SkyZip
 
@@ -116,7 +117,7 @@ public struct WorkbookHistory: Sendable {
                 var number = existing.first.flatMap { Int($0.lastPathComponent.prefix(16)) } ?? 0
                 func append(_ id: UUID, _ title: String, _ round: UUID?, _ bytes: Data, _ name: String,
                             _ diskHash: String?, _ format: OriginalText.Format?) throws {
-                    let isPackage = [".xlsx", ".docx", ".docm", ".dotx"].contains { name.lowercased().hasSuffix($0) }
+                    let isPackage = [DocumentKind.xlsx, .word, .slides].contains { $0.extensions.contains((name as NSString).pathExtension.lowercased()) }
                     let ranges = isPackage ? try ZipArchive(data: bytes).storageRanges : [0..<bytes.count]
                     let hashes = try ranges.map { range in
                         let part = bytes.subdata(in: range)

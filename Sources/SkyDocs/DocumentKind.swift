@@ -6,6 +6,7 @@ public enum DocumentKind: String, CaseIterable, Sendable {
     case xlsx, csv
     case markdown = "md"
     case word = "docx"
+    case slides = "pptx"
     case pdf
 
     public init?(url: URL) {
@@ -21,6 +22,7 @@ public enum DocumentKind: String, CaseIterable, Sendable {
         case .csv: ["csv", "tsv"]
         case .markdown: ["md", "markdown"]
         case .word: ["docx", "dotx", "docm"]
+        case .slides: ["pptx", "potx", "pptm", "ppsx"]
         case .pdf: ["pdf"]
         }
     }
@@ -32,6 +34,8 @@ public enum DocumentKind: String, CaseIterable, Sendable {
         case .markdown: ["net.daringfireball.markdown"]
         case .word: ["org.openxmlformats.wordprocessingml.document", "org.openxmlformats.wordprocessingml.template",
                      "org.openxmlformats.wordprocessingml.document.macroenabled"]
+        case .slides: ["org.openxmlformats.presentationml.presentation", "org.openxmlformats.presentationml.template",
+                       "org.openxmlformats.presentationml.presentation.macroenabled", "org.openxmlformats.presentationml.slideshow"]
         case .pdf: ["com.adobe.pdf"]
         }
     }
@@ -42,6 +46,8 @@ public enum DocumentKind: String, CaseIterable, Sendable {
     }
 
     public var isWorkbook: Bool { self == .xlsx || self == .csv }
+    /// 能在网页编辑器里改、整个存成一个包的。
+    public var isOffice: Bool { self == .word || self == .slides }
 }
 
 public enum DocumentReadError: Error, LocalizedError {

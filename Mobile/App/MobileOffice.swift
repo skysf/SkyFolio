@@ -2,17 +2,17 @@ import Foundation
 import Observation
 import SkyDocs
 import SkyOfficeEditor
+import SkyRichText
 import SkySheetFiles
-import SkyWord
 import UIKit
 
-/// 打开着的 Word 文档：编辑在三端共用的 WordEditor 里，这里管文件：自动保存、别的设备改了、恢复副本、切到后台。
+/// 打开着的 Word 或 PPT：编辑在三端共用的 OfficeEditor 里，这里管文件：自动保存、别的设备改了、恢复副本、切到后台。
 /// 规矩和 MobileMarkdown 一样。
 @MainActor @Observable
-final class MobileWord {
+final class MobileOffice<File: OfficeFile> {
     let access: DocumentFileAccess
-    let editor: WordEditor
-    let saver: DocumentSaver<WordFile>
+    let editor: OfficeEditor<File>
+    let saver: DocumentSaver<File>
     /// 刚新建的空文档，直接能写。
     let startsEditing: Bool
     private(set) var problem: String?
@@ -28,17 +28,17 @@ final class MobileWord {
     @ObservationIgnored private var hasExternalNotification = false
     @ObservationIgnored private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
-    var session: WordEditSession { editor.session }
+    var session: EditSession<File> { editor.session }
     var saveProblem: String? { problem ?? saver.problem }
 
-    private init(access: DocumentFileAccess, file: WordFile, bytes: Data) {
+    private init(access: DocumentFileAccess, file: File, bytes: Data) {
         self.access = access
         presenter = DocumentFilePresenter(url: access.url)
-        editor = WordEditor(file, openLink: { Self.open($0) })
+        editor = OfficeEditor(file, openLink: { Self.open($0) })
         saver = DocumentSaver(url: access.url, content: file, bytes: bytes, presenter: presenter)
-        startsEditing = file.lock == nil && file.bodyParagraphs.allSatisfy { file.text(of: $0)?.isEmpty != false }
+        startsEditing = file.lockMessage == nil && file.isBlank
         let path = Self.recoveryPath(access.url)
-        recovery = recoveries.entries().first { $0.package != nil && ($0.originalPath == path || $0.originalPath == access.url.standardizedFileURL.path) }
+        recovery = recoveries.entries().first { $0.package.map(File.kind.extensions.contains) == true && ($0.originalPath == path || $0.originalPath == access.url.standardizedFileURL.path) }
         editor.session.onChange = { [weak self] title, isTyping in
             guard let self else { return }
             saver.submit(session.file, title: title, isTyping: isTyping)
@@ -55,16 +55,15 @@ final class MobileWord {
         UIApplication.shared.open(url)
     }
 
-    static func open(_ access: DocumentFileAccess) async throws -> MobileWord {
+    static func open(_ access: DocumentFileAccess) async throws -> MobileOffice {
         let (file, bytes) = try await read(access)
-        return MobileWord(access: access, file: file, bytes: bytes)
+        return MobileOffice(access: access, file: file, bytes: bytes)
     }
 
-    private static func read(_ access: DocumentFileAccess) async throws -> (WordFile, Data) {
+    private static func read(_ access: DocumentFileAccess) async throws -> (File, Data) {
         try await Task.detached(priority: .userInitiated) {
-            let bytes = try access.read { try DocumentBytes.read($0, limit: DocxReader.byteLimit) }
-            _ = try DocxReader.read(bytes)
-            return (try WordFile(bytes), bytes)
+            let bytes = try access.read { try DocumentBytes.read($0, limit: File.byteLimit) }
+            return (try File.opened(bytes).file, bytes)
         }.value
     }
 
@@ -82,14 +81,17 @@ final class MobileWord {
 
     /// 关掉、切到别的文件之前：最后敲的几个字也要存好。
     func finish() async -> Bool {
-        guard await editor.page.flush() else { return false }
+        guard await takeInput() else { return false }
         return await saver.finish()
     }
+
+    /// 等网页把敲过的字都交过来。没等到就还不能关：恢复副本里也没有那几个字。
+    func takeInput() async -> Bool { await editor.page.flush() }
 
     func saveInBackground() {
         guard saver.hasPendingEdits, backgroundTask == .invalid else { return }
         recoverIfNeeded()
-        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Word autosave") { [weak self] in
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Document autosave") { [weak self] in
             Task { @MainActor in self?.endBackgroundTask() }
         }
         Task {
@@ -106,7 +108,7 @@ final class MobileWord {
 
     func saveLocalCopy() async throws { copyURL = try await Self.saveCopy(session.file, name: access.url.lastPathComponent) }
 
-    private static func saveCopy(_ file: WordFile, name: String) async throws -> URL {
+    private static func saveCopy(_ file: File, name: String) async throws -> URL {
         let stem = (name as NSString).deletingPathExtension, pathExtension = (name as NSString).pathExtension
         return try await Task.detached {
             for number in 1...10_000 {
@@ -127,7 +129,7 @@ final class MobileWord {
     func versions() -> [WorkbookHistory.Version] { (try? saver.history.versions()) ?? [] }
 
     func restore(_ version: WorkbookHistory.Version) {
-        do { try session.replace(with: WordFile(saver.history.loadPackage(version)), title: String(localized: "Restore \(version.title)"), keepsUndo: true) }
+        do { try session.replace(with: File(saver.history.loadPackage(version)), title: String(localized: "Restore \(version.title)"), keepsUndo: true) }
         catch { problem = error.localizedDescription }
     }
 
@@ -143,7 +145,7 @@ final class MobileWord {
         guard saver.hasPendingEdits else { return }
         let kind = access.url.pathExtension.lowercased()
         let entry = RecoveryStore.Entry(id: recoveryID, originalPath: Self.recoveryPath(access.url), displayName: access.url.lastPathComponent,
-                                        savedAt: Date(), package: ["docx", "docm", "dotx"].contains(kind) ? kind : "docx")
+                                        savedAt: Date(), package: File.kind.extensions.contains(kind) ? kind : File.kind.extensions[0])
         try recoveries.save(session.file.encoded(), entry: entry)
     }
 
@@ -153,7 +155,7 @@ final class MobileWord {
 
     static func restoreRecovery(_ entry: RecoveryStore.Entry) async throws -> URL {
         let store = RecoveryStore()
-        let file = try WordFile(Data(contentsOf: store.dataURL(entry)))
+        let file = try File(Data(contentsOf: store.dataURL(entry)))
         // 只恢复成新文件，道理同 MobileMarkdown.restoreRecovery。
         let url = try await saveCopy(file, name: entry.displayName)
         store.remove(entry.id)

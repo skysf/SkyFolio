@@ -262,13 +262,13 @@ func workspaceUIChecks() async {
               "unregistered project ID does not create file in default local root")
         WorkspaceController.shared.errorMessage = nil
 
-        // list_workspace 明确区分不可由 open_file 打开的 PowerPoint 文件（openable: false）。
+        // list_workspace 说得清哪些能用 open_file 打开：PowerPoint 也能（2026-12-24 起）。
         try Data("fake pptx".utf8).write(to: project.url.appendingPathComponent("Deck.pptx"))
         let projectListing = await call(.listWorkspace, ["project": "Mortgage 2026"])
         let listedFiles = projectListing["files"]?.arrayValue ?? []
         let pptxEntry = listedFiles.first { $0["name"]?.stringValue == "Deck.pptx" }
         let mdEntry = listedFiles.first { $0["name"]?.stringValue == "Checklist.md" }
-        checkEqual(pptxEntry?["openable"]?.boolValue, false, "pptx marked openable: false in list_workspace")
+        checkEqual(pptxEntry?["openable"]?.boolValue, true, "pptx marked openable: true in list_workspace")
         checkEqual(mdEntry?["openable"]?.boolValue, true, "markdown marked openable: true in list_workspace")
 
         // 超过扫描深度上限时，list_workspace 搜索也必须报告 truncated = true。

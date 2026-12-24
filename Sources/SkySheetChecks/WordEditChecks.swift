@@ -241,7 +241,7 @@ func wordEditChecks() {
         checkEqual(doc.texts, ["bef", "", "", "", "b", "", "after"], "one end inside the table: only text is deleted")
         try doc.verify()
         doc = try fresh()
-        checkEqual(doc.backspace(1), WordPoint(paragraph: doc.ids[1], offset: 0), "backspace in the first cell does nothing")
+        checkEqual(doc.backspace(1), RichPoint(paragraph: doc.ids[1], offset: 0), "backspace in the first cell does nothing")
         checkEqual(doc.texts.count, 7)
         let cell = try doc.file.insertTable(rows: 2, columns: 3, at: doc.ids[6])
         doc.type("x", id: cell.paragraph, 0)
@@ -303,7 +303,7 @@ func wordEditChecks() {
             let before = doc.texts
             check((try? doc.file.delete(doc.selection(0, 0, 0, before[0].utf16.count))) == nil, "\(lock): not with everything around it")
             check((try? doc.file.replaceText(in: doc.selection(0, 1, 1, 2), with: "x")) == nil, "\(lock): nor across paragraphs")
-            check((try? doc.file.replaceParagraph(doc.ids[0], with: [.paragraph(.body, [WordNewRun("x")])])) == nil, "\(lock): nor by replacing the paragraph")
+            check((try? doc.file.replaceParagraph(doc.ids[0], with: [.paragraph(.body, [RichRun("x")])])) == nil, "\(lock): nor by replacing the paragraph")
             check((try? doc.file.deleteBlocks([doc.ids[0]])) == nil, "\(lock): nor with its paragraph")
             checkEqual(doc.texts, before, "nothing changed")
             if partly {
@@ -316,7 +316,7 @@ func wordEditChecks() {
         check((try? doc.file.delete(doc.selection(0, 1, 2, 1))) == nil, "a locked block inside the selection")
         checkEqual(doc.texts, ["up", "locked", "down"])
         doc = try WordDoc("<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"9\"/></w:tblGrid><w:tr><w:tc><w:tcPr/><w:p>\(control("sdtLocked", run("kept")))</w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr/><w:p/></w:tc></w:tr></w:tbl><w:p/>")
-        for change in [WordTableChange.deleteRow, .deleteColumn, .deleteTable] { check((try? doc.file.changeTable(at: doc.ids[0], change)) == nil, "\(change)") }
+        for change in [RichTableChange.deleteRow, .deleteColumn, .deleteTable] { check((try? doc.file.changeTable(at: doc.ids[0], change)) == nil, "\(change)") }
         checkEqual(doc.texts, ["kept", "", ""])
     }
 
@@ -326,7 +326,7 @@ func wordEditChecks() {
             <w:p><w:pPr><w:rPr><w:ins w:id="2" w:author="A" w:date="2026-01-01T00:00:00Z"/><w:i/></w:rPr></w:pPr></w:p>
             """)
         checkEqual(try doc.file.model().blocks.first?.text, "甲乙", "read as one paragraph")
-        check((try? doc.file.replaceParagraph(doc.ids[0], with: [.paragraph(.body, [WordNewRun("丙")])])) == nil, "so half of it is not replaced")
+        check((try? doc.file.replaceParagraph(doc.ids[0], with: [.paragraph(.body, [RichRun("丙")])])) == nil, "so half of it is not replaced")
         doc.type("x", 2, 0)
         check(doc.xml(2).hasSuffix("<w:r><w:rPr><w:i/></w:rPr><w:t>x</w:t></w:r></w:p>"), "text does not take over the mark's revision: \(doc.xml(2))")
         doc.enter(0, 0)
@@ -348,13 +348,21 @@ func wordEditChecks() {
             let page = WordPage(doc.file)
             check(page.size.width.isFinite && page.html().contains("<p "), "\(huge) is drawn somehow")
             var edited = doc
-            for change in [WordTableChange.addRow(above: true), .addColumn(before: true), .deleteColumn] { _ = try? edited.file.changeTable(at: edited.ids[1], change) }
+            for change in [RichTableChange.addRow(above: true), .addColumn(before: true), .deleteColumn] { _ = try? edited.file.changeTable(at: edited.ids[1], change) }
             _ = try? edited.file.insertTable(rows: 2, columns: 2, at: edited.ids[0])
         }
     }
 
+    group("word editing: what can't be saved isn't opened") {
+        // 编辑用的树装得下，存盘核对的读取器装不下：打开时就得说，不能改完了才发现存不了。
+        let runs = String(repeating: "<w:r><w:t>a</w:t></w:r>", count: 160_000)
+        let data = try wordPackage("<w:p>\(runs)</w:p>")
+        check((try? WordFile(data)) != nil && (try? DocxReader.read(data)) == nil, "the two readers disagree about this one")
+        check((try? WordFile.opened(data)) == nil, "so it isn't opened for editing")
+    }
+
     group("word editing: large pastes") {
-        let session = WordEditSession(try WordDoc("<w:p><w:r><w:t>selected</w:t></w:r></w:p>").file)
+        let session = EditSession(try WordDoc("<w:p><w:r><w:t>selected</w:t></w:r></w:p>").file)
         let paragraph = session.file.bodyParagraphs[0]
         @MainActor func paste(_ blocks: [[String: Any]]) { _ = session.handle(["type": "paste", "data": "x", "blocks": blocks, "start": [paragraph, 0], "end": [paragraph, 8]]) }
         func row(_ columns: Int) -> [[[String: Any]]] { (0..<columns).map { [["t": "c\($0)"]] } }
@@ -363,7 +371,7 @@ func wordEditChecks() {
                                (Array(repeating: ["kind": "body", "runs": [["t": "a"]]], count: 20_001), "too many paragraphs")] as [([[String: Any]], String)] {
             paste(blocks)
             checkEqual(session.revision, 0, "\(what): nothing is pasted")
-            checkEqual(session.problem, WordEditError.tooMuch.errorDescription, "\(what): and it says so")
+            checkEqual(session.problem, EditError.tooMuch.errorDescription, "\(what): and it says so")
             checkEqual(session.file.text(of: paragraph), "selected", "\(what): the selection stays")
         }
         let clock = ContinuousClock()
@@ -374,7 +382,7 @@ func wordEditChecks() {
     }
 
     group("word editing: going back over a restored version") {
-        let session = WordEditSession(try WordDoc("<w:p><w:r><w:t>now</w:t></w:r></w:p>").file)
+        let session = EditSession(try WordDoc("<w:p><w:r><w:t>now</w:t></w:r></w:p>").file)
         var updates: [[String: Any]] = []
         session.onUpdate = { updates.append($0) }
         session.replace(with: try WordDoc("<w:p><w:r><w:t>then</w:t></w:r></w:p>").file, title: "Restore", keepsUndo: true)
@@ -431,7 +439,7 @@ func wordEditChecks() {
             <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="44"/></w:rPr><w:t>合同</w:t></w:r></w:p>\
             <w:p><w:pPr><w:ind w:firstLineChars="200" w:firstLine="480"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>一、</w:t></w:r><w:r>\(body)<w:t>甲方应当按期付款。</w:t></w:r></w:p>
             """)
-        let new = try doc.file.insertBlocks(WordMarkdown.blocks("乙方**按时**交付。\n\n- 第一\n- 第二\n\n1. 甲\n2. 乙\n\n| 项目 | 金额 |\n|---|---|\n| 定金 | 100 |"), after: doc.ids[1])
+        let new = try doc.file.insertBlocks(RichMarkdown.blocks("乙方**按时**交付。\n\n- 第一\n- 第二\n\n1. 甲\n2. 乙\n\n| 项目 | 金额 |\n|---|---|\n| 定金 | 100 |"), after: doc.ids[1])
         checkEqual(new.count, 7, "one element per block, and a paragraph after the table")
         checkEqual(doc.shown.dropFirst(2), ["乙方按时交付。", "• 第一", "• 第二", "1. 甲", "2. 乙", "项目", "金额", "定金", "100", ""])
         check(doc.xml(2).contains("w:firstLineChars=\"200\"") && doc.xml(2).contains("SimSun"), "body text copies the paragraph before it: \(doc.xml(2))")
@@ -439,11 +447,11 @@ func wordEditChecks() {
         checkEqual(try doc.file.model().blocks.compactMap(\.table).first?.rows, [["项目", "金额"], ["定金", "100"]])
         try doc.verify()
         let first = doc.ids[1]
-        try doc.file.replaceParagraph(first, with: WordMarkdown.blocks("二、丙方*配合*。"))
+        try doc.file.replaceParagraph(first, with: RichMarkdown.blocks("二、丙方*配合*。"))
         checkEqual(doc.texts[1], "二、丙方配合。")
         check(doc.xml(1).contains("firstLineChars") && doc.xml(1).contains("SimSun") && !doc.xml(1).contains("<w:b/>"), "replacing keeps the paragraph's own look: \(doc.xml(1))")
         checkEqual(doc.ids[1], first, "and its identity")
-        try doc.file.insertBlocks([.paragraph(.heading(2), [WordNewRun("章节")])], after: nil)
+        try doc.file.insertBlocks([.paragraph(.heading(2), [RichRun("章节")])], after: nil)
         checkEqual(try doc.file.model().blocks.last?.level, 2, "a heading style is added when the document has none")
         try doc.verify()
 
@@ -451,13 +459,13 @@ func wordEditChecks() {
         checkEqual(try pasted.file.insert(lines: "1\r\n2\n3", in: pasted.selection(0, 1, 0, 1)).offset, 1)
         checkEqual(pasted.texts, ["a1", "2", "3b"], "pasted lines become paragraphs")
         check(pasted.xml(1).contains("right"), "in the same style")
-        _ = try pasted.file.insert(WordMarkdown.blocks("# H\n\nx"), in: pasted.selection(1, 0, 1, 1))
+        _ = try pasted.file.insert(RichMarkdown.blocks("# H\n\nx"), in: pasted.selection(1, 0, 1, 1))
         checkEqual(pasted.texts, ["a1", "H", "x", "3b"], "pasted blocks replace the selected line")
         try pasted.verify()
     }
 
     group("word editing: Markdown for new content") {
-        func plain(_ blocks: [WordNewBlock]) -> [String] {
+        func plain(_ blocks: [RichBlock]) -> [String] {
             blocks.map { block in
                 switch block {
                 case .paragraph(let kind, let runs):
@@ -470,15 +478,15 @@ func wordEditChecks() {
                 }
             }
         }
-        checkEqual(plain(WordMarkdown.blocks("# A **b**\nline one\nline two  \nthree\n\n> q\n\\newpage\n中文\n断行")),
+        checkEqual(plain(RichMarkdown.blocks("# A **b**\nline one\nline two  \nthree\n\n> q\n\\newpage\n中文\n断行")),
                    ["heading(1):A {b b}", "body:line one line two\nthree", "quote:q", "page", "body:中文断行"])
-        checkEqual(plain(WordMarkdown.blocks("a ***b*** *c **d** e* `x*y*` [l **k**](https://a.b/(c)) ~~s~~")),
-                   ["body:a {b *b}*{i  c }{bi d}{i  e} {c x*y*} {→https://a.b/(c) l }{b→https://a.b/(c) k} {s s}"].map { _ in plain(WordMarkdown.blocks("a ***b*** *c **d** e* `x*y*` [l **k**](https://a.b/(c)) ~~s~~"))[0] })
+        checkEqual(plain(RichMarkdown.blocks("a ***b*** *c **d** e* `x*y*` [l **k**](https://a.b/(c)) ~~s~~")),
+                   ["body:a {b *b}*{i  c }{bi d}{i  e} {c x*y*} {→https://a.b/(c) l }{b→https://a.b/(c) k} {s s}"].map { _ in plain(RichMarkdown.blocks("a ***b*** *c **d** e* `x*y*` [l **k**](https://a.b/(c)) ~~s~~"))[0] })
         for literal in ["2 * 3 * 4", "a_b_c", "**open", "[x](y)", "5% ~ 6%", "f(x)=`", "* ", "#no", "1.no", "a | b", "\\*x\\*"] {
-            let shown = plain(WordMarkdown.blocks(literal))
+            let shown = plain(RichMarkdown.blocks(literal))
             checkEqual(shown, ["body:" + literal.replacingOccurrences(of: "\\", with: "").trimmingCharacters(in: .whitespaces)], "stays as typed")
         }
-        checkEqual(plain(WordMarkdown.blocks("- a\n  - b\n10) c\n|x|y|\n|:-|-:|\n|1\\|2|\n")), ["bullet(0):a", "bullet(1):b", "numbered(0):c", "table true x|y/1|2|"])
+        checkEqual(plain(RichMarkdown.blocks("- a\n  - b\n10) c\n|x|y|\n|:-|-:|\n|1\\|2|\n")), ["bullet(0):a", "bullet(1):b", "numbered(0):c", "table true x|y/1|2|"])
     }
 
     group("word editing: documents that must not change") {
@@ -488,13 +496,13 @@ func wordEditChecks() {
         checkEqual(open.lock, nil, "a restriction that is not turned on")
         check(open.tracksChanges, "change tracking is noticed")
         var copy = protected
-        check((try? copy.insertBlocks([.pageBreak], after: nil)) == nil && (try? copy.replaceText(in: WordSelection(at: WordPoint(paragraph: copy.firstParagraph!, offset: 0)), with: "x")) == nil, "nothing gets through")
+        check((try? copy.insertBlocks([.pageBreak], after: nil)) == nil && (try? copy.replaceText(in: RichSelection(at: RichPoint(paragraph: copy.firstParagraph!, offset: 0)), with: "x")) == nil, "nothing gets through")
         checkEqual(try WordFile(wordPackage("<w:p/>", extra: ["_xmlsignatures/sig1.xml": "<a/>"])).lock, .signed)
         var fixed = try WordDoc("<w:sdt><w:sdtPr><w:lock w:val=\"sdtContentLocked\"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>locked</w:t></w:r></w:p></w:sdtContent></w:sdt><w:p/>")
         check((try? fixed.file.replaceText(in: fixed.selection(0, 0, 0, 0), with: "x")) == nil, "a locked content control")
         var bound = try WordDoc("<w:sdt><w:sdtPr><w:showingPlcHdr/><w:dataBinding w:xpath=\"/a\"/><w:text/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Title</w:t></w:r></w:p></w:sdtContent></w:sdt><w:p/>")
         bound.type("!", 0, 5)
-        let xml = String(decoding: bound.file.trees["word/document.xml"]!.data(), as: UTF8.self)
+        let xml = String(decoding: bound.file.draft.data("word/document.xml")!, as: UTF8.self)
         check(xml.contains("<w:sdtPr><w:text/></w:sdtPr>") && xml.contains("Title!"), "an edited field no longer follows the old value: \(xml)")
         try bound.verify()
     }
@@ -503,7 +511,7 @@ func wordEditChecks() {
         var file = try WordFile(BlankWordDocument.data())
         checkEqual(file.lock, nil)
         checkEqual(try file.model().blocks.count, 1, "one empty paragraph")
-        _ = try file.replaceText(in: WordSelection(at: WordPoint(paragraph: file.firstParagraph!, offset: 0)), with: "Hello")
+        _ = try file.replaceText(in: RichSelection(at: RichPoint(paragraph: file.firstParagraph!, offset: 0)), with: "Hello")
         checkEqual(try DocxReader.read(file.encoded()).blocks.map(\.text), ["Hello"])
         let written = try DocxReader.read(BlankWordDocument.data(markdown: "# Plan\n\nFirst **step**.\n\n- a\n- b\n\n| x | y |\n|---|---|\n| 1 | 2 |"))
         checkEqual(written.blocks.map(\.markdown).prefix(4), ["# Plan", "First **step**.", "• a", "• b"])
@@ -534,7 +542,7 @@ func wordEditChecks() {
         var doc = WordDoc(file: file!)
         let ids = doc.ids
         let typing = try clock.measure {
-            for step in 0..<50 { _ = try doc.file.replaceText(in: WordSelection(at: WordPoint(paragraph: ids[4_000], offset: step)), with: "x") }
+            for step in 0..<50 { _ = try doc.file.replaceText(in: RichSelection(at: RichPoint(paragraph: ids[4_000], offset: step)), with: "x") }
         }
         let drawing = clock.measure { _ = WordPage(doc.file).html() }
         let saving = try clock.measure { _ = try doc.file.encoded() }
@@ -581,9 +589,9 @@ struct WordDoc {
 
     func xml(_ index: Int) -> String { xml(id: ids[index]) }
     func xml(id: Int) -> String { file.place(of: id)!.element.xml }
-    func selection(_ a: Int, _ from: Int, _ b: Int, _ to: Int) -> WordSelection {
+    func selection(_ a: Int, _ from: Int, _ b: Int, _ to: Int) -> RichSelection {
         let ids = ids
-        return WordSelection(start: WordPoint(paragraph: ids[a], offset: from), end: WordPoint(paragraph: ids[b], offset: to))
+        return RichSelection(start: RichPoint(paragraph: ids[a], offset: from), end: RichPoint(paragraph: ids[b], offset: to))
     }
 
     @MainActor mutating func type(_ text: String, _ index: Int, _ from: Int, _ to: Int? = nil) {
@@ -591,14 +599,14 @@ struct WordDoc {
         attempt { try $0.replaceText(in: range, with: text) }
     }
     @MainActor mutating func type(_ text: String, id: Int, _ offset: Int) {
-        attempt { try $0.replaceText(in: WordSelection(at: WordPoint(paragraph: id, offset: offset)), with: text) }
+        attempt { try $0.replaceText(in: RichSelection(at: RichPoint(paragraph: id, offset: offset)), with: text) }
     }
     @MainActor mutating func delete(_ a: Int, _ from: Int, _ b: Int, _ to: Int) { let range = selection(a, from, b, to); attempt { try $0.delete(range) } }
     @MainActor mutating func enter(_ index: Int, _ offset: Int) { let point = selection(index, offset, index, offset); attempt { try $0.insertBreak(in: point) } }
-    @MainActor mutating func format(_ a: Int, _ from: Int, _ b: Int, _ to: Int, _ change: WordTextChange) { let range = selection(a, from, b, to); attempt { try $0.format(range, change) } }
-    @MainActor mutating func backspace(_ index: Int) -> WordPoint {
+    @MainActor mutating func format(_ a: Int, _ from: Int, _ b: Int, _ to: Int, _ change: RichChange) { let range = selection(a, from, b, to); attempt { try $0.format(range, change) } }
+    @MainActor mutating func backspace(_ index: Int) -> RichPoint {
         let id = ids[index]
-        do { return try file.deleteBackward(at: id) } catch { fail("backspace: \(error)"); return WordPoint(paragraph: id, offset: -1) }
+        do { return try file.deleteBackward(at: id) } catch { fail("backspace: \(error)"); return RichPoint(paragraph: id, offset: -1) }
     }
 
     @MainActor private mutating func attempt<T>(_ edit: (inout WordFile) throws -> T) {
@@ -708,7 +716,7 @@ private func randomEdits(_ doc: inout WordDoc, count: Int, random: inout WordEdi
                     try doc.file.replaceText(in: selection, with: word)
                 }
             case 4:
-                let point = try doc.file.insertBreak(in: WordSelection(at: selection.start))
+                let point = try doc.file.insertBreak(in: RichSelection(at: selection.start))
                 checkEqual(doc.texts.joined(), texts.joined(), label())
                 check(doc.ids.contains(point.paragraph), label())
             case 5:
@@ -718,11 +726,11 @@ private func randomEdits(_ doc: inout WordDoc, count: Int, random: inout WordEdi
                 _ = try doc.file.deleteForward(at: ids[first])
                 checkEqual(doc.texts.joined(), texts.joined(), label())
             case 7:
-                let change: [WordTextChange] = [.bold(true), .bold(false), .italic(true), .underline(true), .color("00AA00"), .size(18), .plain, .highlight("yellow"), .font("Arial"), .strike(true)]
+                let change: [RichChange] = [.bold(true), .bold(false), .italic(true), .underline(true), .color("00AA00"), .size(18), .plain, .highlight("yellow"), .font("Arial"), .strike(true)]
                 try doc.file.format(selection, change.randomElement(using: &random)!)
                 checkEqual(doc.texts, texts, label())
             case 8:
-                try doc.file.setList([WordListKind.bullet, .numbered, nil].randomElement(using: &random)!, in: selection)
+                try doc.file.setList([RichList.bullet, .numbered, nil].randomElement(using: &random)!, in: selection)
                 checkEqual(doc.texts, texts, label())
             case 9:
                 if Bool.random(using: &random) { try doc.file.align(selection, ["left", "center", "right", "both"].randomElement(using: &random)!) }
@@ -730,15 +738,15 @@ private func randomEdits(_ doc: inout WordDoc, count: Int, random: inout WordEdi
                 checkEqual(doc.texts, texts, label())
             case 10:
                 if doc.file.isInTable(ids[first]) {
-                    let changes: [WordTableChange] = [.addRow(above: true), .addRow(above: false), .addColumn(before: true), .addColumn(before: false), .deleteRow, .deleteColumn]
+                    let changes: [RichTableChange] = [.addRow(above: true), .addRow(above: false), .addColumn(before: true), .addColumn(before: false), .deleteRow, .deleteColumn]
                     _ = try doc.file.changeTable(at: ids[first], changes.randomElement(using: &random)!)
                 } else if ids.count < 60 {
-                    _ = try doc.file.insertBlocks(WordMarkdown.blocks("p\n\n- q\n\n|a|b|\n|-|-|\n|1|2|"), after: ids[first])
+                    _ = try doc.file.insertBlocks(RichMarkdown.blocks("p\n\n- q\n\n|a|b|\n|-|-|\n|1|2|"), after: ids[first])
                 }
             default:
                 if ids.count > 4 { try doc.file.deleteBlocks([ids[first]]) }
             }
-        } catch let error as WordEditError where error == .unsupportedPlace {
+        } catch let error as EditError where error == .unsupportedPlace {
             doc = before
         } catch {
             fail("\(label()): \(error)")

@@ -31,6 +31,7 @@ final class WordAnnotations {
         case .endnotes: "e"
         case .comments: "c"
         case .revisions: "r"
+        case .notes: "n"
         }
         counts[kind, default: 0] += 1
         let id = "\(prefix)\(counts[kind, default: 0])"
@@ -51,7 +52,7 @@ final class WordAnnotations {
             case .footnotes: "footnote"
             case .endnotes: "endnote"
             case .comments: "comment"
-            case .revisions: ""
+            case .revisions, .notes: ""
             }
             for entry in node.wordChildren(type) {
                 if let id = entry["id"] {

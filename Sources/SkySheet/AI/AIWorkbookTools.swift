@@ -111,7 +111,7 @@ enum AIWorkbookTools {
         }
         guard FileManager.default.fileExists(atPath: url.path) else { throw AIToolError("There is no file at \(url.path).") }
         guard DocumentKind(url: url) != nil || url.pathExtension.lowercased() == "txt" else {
-            throw AIToolError("SkyFolio opens .xlsx, .csv, .tsv, .md, .markdown, Word Open XML (.docx, .dotx, .docm) and .pdf files.")
+            throw AIToolError("SkyFolio opens .xlsx, .csv, .tsv, .md, .markdown, .pdf, Word (.docx, .dotx, .docm) and PowerPoint (.pptx, .potx, .pptm, .ppsx) files.")
         }
         let (opened, _) = try await WorkspaceWindowController.shared.performNonInteractive {
             try await NSDocumentController.shared.openDocument(withContentsOf: url, display: true)

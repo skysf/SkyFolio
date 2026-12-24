@@ -11,7 +11,7 @@ public enum BlankWordDocument {
         guard let markdown, !markdown.isEmpty else { return blank }
         var file = try WordFile(blank)
         let first = file.firstParagraph
-        _ = try file.insertBlocks(WordMarkdown.blocks(markdown), after: first)
+        _ = try file.insertBlocks(RichMarkdown.blocks(markdown), after: first)
         if let first, file.text(of: first)?.isEmpty == true { try file.deleteBlocks([first]) }
         return try file.encoded()
     }

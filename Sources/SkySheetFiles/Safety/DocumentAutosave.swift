@@ -1,5 +1,6 @@
 import Foundation
 import SkyDocs
+import SkySlides
 import SkyText
 import SkyWord
 
@@ -23,15 +24,17 @@ extension OriginalText: AutosaveContent {
     }
 }
 
-extension WordFile: AutosaveContent {
-    public static var byteLimit: Int { DocxReader.byteLimit }
+/// Word、PPT 都是一个包：写之前自己核对过（`encoded`），历史里存整个包。
+extension AutosaveContent where Self: EditableFile {
     public func verify(_ readBack: Data, encoded: Data) throws {
-        guard readBack == encoded else { throw WordEditError.verificationFailed }
+        guard readBack == encoded else { throw EditError.verificationFailed }
     }
-    public func record(in history: WorkbookHistory, id: UUID, title: String, aiRound: UUID?, encoded: Data, opened: WordFile?, fileName: String) throws {
+    public func record(in history: WorkbookHistory, id: UUID, title: String, aiRound: UUID?, encoded: Data, opened: Self?, fileName: String) throws {
         try history.recordPackage(id: id, title: title, aiRound: aiRound, bytes: encoded, opened: opened?.encoded(), fileName: fileName)
     }
 }
+extension WordFile: AutosaveContent {}
+extension SlideFile: AutosaveContent {}
 
 public typealias TextAutosave = DocumentAutosave<OriginalText>
 

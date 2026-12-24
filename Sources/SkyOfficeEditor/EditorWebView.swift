@@ -85,6 +85,7 @@ public final class EditorPage: NSObject, WKNavigationDelegate, WKScriptMessageHa
     public let view: EditorWebView
     private let images: EditorImages
     private let shell: String
+    private let script: String
     private let content: () -> (html: String, isEditable: Bool)
     private let handle: ([String: Any]) -> [String: Any]
     private var navigation: WKNavigation?
@@ -93,9 +94,10 @@ public final class EditorPage: NSObject, WKNavigationDelegate, WKScriptMessageHa
     private var waiting: [() -> Void] = []
     public private(set) var isReady = false
 
-    init(shell: String, image: @escaping (_ relationship: String, _ part: String) -> Data?, content: @escaping () -> (html: String, isEditable: Bool),
+    init(shell: String, script: String, image: @escaping (_ relationship: String, _ part: String) -> Data?, content: @escaping () -> (html: String, isEditable: Bool),
          handle: @escaping ([String: Any]) -> [String: Any]) {
         self.shell = shell
+        self.script = script
         self.content = content
         self.handle = handle
         images = EditorImages(image)
@@ -122,7 +124,7 @@ public final class EditorPage: NSObject, WKNavigationDelegate, WKScriptMessageHa
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard navigation === self.navigation else { return }
-        view.evaluateJavaScript(EditorScript.source, in: nil, in: .defaultClient) { [weak self] _ in
+        view.evaluateJavaScript(script, in: nil, in: .defaultClient) { [weak self] _ in
             guard let self else { return }
             isReady = true
             reload()

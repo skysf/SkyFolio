@@ -101,13 +101,18 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skyfolio-mcp ─�
    Word 也能改（2026-12-24 起），规矩和 Markdown 一样：`expect` 对的是 `read_document` 给的写法或指纹，一处对不上整批不做；
    一次调用一步撤销，用户中间改过的不许整轮撤。给 AI 看的是 Markdown 写法（列表带编号），`replace_text` 的 `find` 认的是不带记号的原文。
    `show` 指到某一段时换到编辑那一页，系统预览里指不到。限制编辑、有数字签名的，`editable` 是 false，`edit_document` 说明原因。
+   PPT 也用这套工具（2026-12-24 起），和 Word 一套规矩。每一页是一级标题 `s2`，`section="s2"` 读一页；`include` 多了 `notes`（备注）和
+   `layout`（这几页上每个形状在哪，磅，左上角是原点）。改字、表格的操作和 Word 一样；`append` 和加在一页后面的 `insert_after` 是加新的几页，
+   一级、二级标题各开一页。另有 `move_slide`、`duplicate_slide`、`hide_slide`、`set_notes`、`add_text_box`、`place`；
+   `delete` 认页、形状、图片和表格的编号；删一整页的 `expect` 只认 `s2` 那一块的指纹，它管着这一页上所有的东西，标题对上了不算。
+   一次调用里的几处改动，Word 和 PPT 都先按读到的样子换成元素编号，再排先后（先改字，再加，再换，最后删）；两处碰到一起整批不做。
    PDF 只读，用同一套工具，不加新的。每页是一个二级标题 `Page N`（N 是文件里的第几页，不是印在页脚的页码），`read_document` 按页读，
    `show` 翻到那一页。没有文字层的页（扫描件、只有图或空白）写进 `unreadable_types`，正文里那一页也有一个 `unsupported` 块，
    不许让 AI 当成空白页；`find_in_document` 搜不到这些页。写在页面上的字（FreeText）和填了值的表单字段跟着那一页的正文，
    便签和划线批注走 `include=["comments"]`，锚在那一页的标题上。用户加的标注导出之前只存在本机草稿里，工具读不到，也改不了 PDF。
    草稿没存成时，`get_status` 的 `unsaved_changes` 是 true，`save_error` 是界面上那一句原因。文字没读好时 `text_ready` 是 false：
    `text_error` 为空是还在读，有值是没读出来的原因，下次读取会再试。等文字的时候 PDF 被关掉，请求马上报错，不重新读，也不给已关掉的内容。
-   `show` 遇到用户正在别的标签里打字时不切走（表格、Markdown、Word、PDF 都一样），这时 `shown` 是 null，`message` 说明原因，
+   `show` 遇到用户正在别的标签里打字时不切走（表格、Markdown、Word、PPT、PDF 都一样），这时 `shown` 是 null，`message` 说明原因，
    不许说已经显示（`AIWorkbookTools.bringForward`）。外部改动使文档重新载入后，工具会提示调用方重新读取块编号。
    `edit_document` 只在 Mac 上编辑已打开的 Markdown。每项操作带原文或 `read_document` 返回的指纹，
    批次全部验证通过才提交一步撤销，正文和改动标记分开。AI 的 `undo document=…` 不会撤掉用户后续编辑；

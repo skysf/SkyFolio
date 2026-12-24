@@ -3,7 +3,7 @@ import SkyDocs
 import SkyFolioTheme
 import SwiftUI
 
-/// 新建空白文件弹窗（`.xlsx` / `.docx` / `.md`），项目内新建默认落当前项目，全局新建可自由选 iCloud 或本机。
+/// 新建空白文件弹窗（`.xlsx` / `.docx` / `.pptx` / `.md`），项目内新建默认落当前项目，全局新建可自由选 iCloud 或本机。
 struct NewFileSheet: View {
     @Environment(\.dismiss) private var dismiss
     private var controller: WorkspaceController { WorkspaceController.shared }
@@ -26,10 +26,11 @@ struct NewFileSheet: View {
             HStack(spacing: 10) {
                 kindCard(.xlsx, subtitle: String(localized: "Excel workbook with formulas & AI sheets"))
                 kindCard(.word, subtitle: String(localized: "Word document with styles, lists & tables"))
+                kindCard(.slides, subtitle: String(localized: "PowerPoint presentation with layouts & notes"))
                 kindCard(.markdown, subtitle: String(localized: "Markdown note with live preview"))
             }
 
-            Text(String(localized: "Open existing PDFs to add text and images. Slides (.pptx) support is planned."))
+            Text(String(localized: "Open existing PDFs to add text and images."))
                 .font(.caption)
                 .foregroundStyle(FolioTheme.secondaryInk.color)
 
@@ -70,7 +71,7 @@ struct NewFileSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 520)
+        .frame(width: 660)
         .background(FolioTheme.paper.color)
     }
 
@@ -141,7 +142,7 @@ struct AddProjectSheet: View {
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(FolioTheme.ink.color)
 
-            Text(String(localized: "Each project is a real folder containing your spreadsheets, Markdown, Word and PDF files."))
+            Text(String(localized: "Each project is a real folder containing your spreadsheets, Word, PowerPoint, Markdown and PDF files."))
                 .font(.caption)
                 .foregroundStyle(FolioTheme.secondaryInk.color)
 

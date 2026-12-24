@@ -1,55 +1,16 @@
 import Foundation
 import SkyOPC
 
-/// 文档里的一个位置：哪一段、这一段里第几个字（UTF-16，图片和脚注号各算一个字）。
-public struct WordPoint: Hashable, Sendable {
-    public var paragraph: Int
-    public var offset: Int
-
-    public init(paragraph: Int, offset: Int) {
-        self.paragraph = paragraph
-        self.offset = offset
-    }
-}
-
-/// 选中的一段，`start` 在前。没选东西时两头一样，就是光标。
-public struct WordSelection: Equatable, Sendable {
-    public var start: WordPoint
-    public var end: WordPoint
-
-    public init(start: WordPoint, end: WordPoint) {
-        self.start = start
-        self.end = end
-    }
-
-    public init(at point: WordPoint) { self.init(start: point, end: point) }
-
-    public var isCollapsed: Bool { start == end }
-}
-
-/// 对字做的一种格式改动。
-public enum WordTextChange: Equatable, Sendable {
-    case bold(Bool), italic(Bool), underline(Bool), strike(Bool), superscript(Bool), subscripted(Bool)
-    /// 六位十六进制；nil 是自动。
-    case color(String?)
-    /// Word 的突出显示只有固定的十几种颜色，用它的名字（yellow……）；nil 是去掉。
-    case highlight(String?)
-    case size(Double)
-    case font(String)
-    /// 清除格式，回到样式定的样子。
-    case plain
-}
-
 extension WordFile {
     // MARK: - 找
 
-    func names(in part: String) -> WordNames? { trees[part].flatMap { WordNames($0.root) } }
+    func names(in part: String) -> WordNames? { draft.root(part).flatMap(WordNames.init) }
 
     /// 能改的一段，连同它在哪。
     func editable(_ id: Int) throws -> (place: Place, content: WordParagraph) {
-        if let lock { throw WordEditError.locked(lock) }
-        guard let place = place(of: id), place.element.isParagraph, let names = names(in: place.part) else { throw WordEditError.missingParagraph }
-        guard !place.path.contains(where: WordParagraph.isFixed) else { throw WordEditError.unsupportedPlace }
+        if let lock { throw EditError.locked(lock.message) }
+        guard let place = place(of: id), place.element.isParagraph, let names = names(in: place.part) else { throw EditError.missingParagraph }
+        guard !place.path.contains(where: WordParagraph.isFixed) else { throw EditError.unsupportedPlace }
         return (place, WordParagraph(place.element, names: names))
     }
 
@@ -66,13 +27,13 @@ extension WordFile {
     }
 
     /// 选中的部分落在每一段里的哪几个字。
-    func spans(of selection: WordSelection) throws -> [(paragraph: MarkupElement, range: Range<Int>, part: String)] {
-        guard let place = place(of: selection.start.paragraph), let root = trees[place.part]?.root, let names = names(in: place.part) else {
-            throw WordEditError.missingParagraph
+    func spans(of selection: RichSelection) throws -> [(paragraph: MarkupElement, range: Range<Int>, part: String)] {
+        guard let place = place(of: selection.start.paragraph), let root = draft.root(place.part), let names = names(in: place.part) else {
+            throw EditError.missingParagraph
         }
         let all = selection.start.paragraph == selection.end.paragraph ? [place.element] : Self.paragraphs(in: root)
         guard let first = all.firstIndex(where: { $0.id == selection.start.paragraph }),
-              let last = all.firstIndex(where: { $0.id == selection.end.paragraph }), first <= last else { throw WordEditError.missingParagraph }
+              let last = all.firstIndex(where: { $0.id == selection.end.paragraph }), first <= last else { throw EditError.missingParagraph }
         return all[first...last].enumerated().map { index, paragraph in
             let length = WordParagraph(paragraph, names: names).length
             let lower = index == 0 ? min(selection.start.offset, length) : 0
@@ -83,12 +44,12 @@ extension WordFile {
 
     /// 整个拿掉之前：里面有不许删的内容控件就整步不做。
     static func requireRemovable(_ element: MarkupElement) throws {
-        if WordParagraph.isKept(element) { throw WordEditError.unsupportedPlace }
+        if WordParagraph.isKept(element) { throw EditError.unsupportedPlace }
         for child in element.elements { try requireRemovable(child) }
     }
 
     private static func requireRemovable(_ content: WordParagraph, _ range: Range<Int>) throws {
-        if content.removesKept(range) { throw WordEditError.unsupportedPlace }
+        if content.removesKept(range) { throw EditError.unsupportedPlace }
     }
 
     private static func endsSection(_ paragraph: MarkupElement) -> Bool { paragraph.child("pPr")?.child("sectPr") != nil }
@@ -104,9 +65,9 @@ extension WordFile {
 
     /// 选中的换成 `text`；没选就是在光标处插入。返回新的光标位置。
     @discardableResult
-    public mutating func replaceText(in selection: WordSelection, with text: String, changes: [WordTextChange] = []) throws -> WordPoint {
+    public mutating func replaceText(in selection: RichSelection, with text: String, changes: [RichChange] = []) throws -> RichPoint {
         guard selection.start.paragraph == selection.end.paragraph else {
-            return try replaceText(in: WordSelection(at: delete(selection)), with: text, changes: changes)
+            return try replaceText(in: RichSelection(at: delete(selection)), with: text, changes: changes)
         }
         var (place, content) = try editable(selection.start.paragraph)
         let look = changes.isEmpty ? nil : look(changes, in: place)
@@ -124,7 +85,7 @@ extension WordFile {
             caret = content.insert(text, at: start, look: look)
         }
         replace(place, with: [.element(content.rebuilt())])
-        return WordPoint(paragraph: selection.start.paragraph, offset: caret)
+        return RichPoint(paragraph: selection.start.paragraph, offset: caret)
     }
 
     private static func firstCharacterLength(of text: String, at offset: Int) -> Int {
@@ -136,7 +97,7 @@ extension WordFile {
 
     /// 删掉选中的，返回光标该在哪。
     @discardableResult
-    public mutating func delete(_ selection: WordSelection) throws -> WordPoint {
+    public mutating func delete(_ selection: RichSelection) throws -> RichPoint {
         guard !selection.isCollapsed else { return selection.start }
         var (place, first) = try editable(selection.start.paragraph)
         if selection.start.paragraph == selection.end.paragraph {
@@ -146,11 +107,11 @@ extension WordFile {
             return selection.start
         }
         for (paragraph, range, part) in try spans(of: selection) {
-            guard let names = names(in: part) else { throw WordEditError.unsupportedPlace }
+            guard let names = names(in: part) else { throw EditError.unsupportedPlace }
             try Self.requireRemovable(WordParagraph(paragraph, names: names), range)
         }
         let (endPlace, last) = try editable(selection.end.paragraph)
-        guard place.part == endPlace.part, let names = names(in: place.part) else { throw WordEditError.unsupportedPlace }
+        guard place.part == endPlace.part, let names = names(in: place.part) else { throw EditError.unsupportedPlace }
         let children = place.parent.children
         let from = children.firstIndex { $0.element?.id == selection.start.paragraph }
         let to = children.firstIndex { $0.element?.id == selection.end.paragraph }
@@ -179,11 +140,11 @@ extension WordFile {
     }
 
     /// 在一段的开头按退格。列表项先变回普通段落，再按一次才接到上一段后面，和 Word 一样。
-    public mutating func deleteBackward(at paragraph: Int) throws -> WordPoint {
+    public mutating func deleteBackward(at paragraph: Int) throws -> RichPoint {
         let (place, content) = try editable(paragraph)
-        let start = WordPoint(paragraph: paragraph, offset: 0)
+        let start = RichPoint(paragraph: paragraph, offset: 0)
         if numbering(of: content.properties) != nil {
-            try setList(nil, in: WordSelection(at: start))
+            try setList(nil, in: RichSelection(at: start))
             return start
         }
         guard let previous = neighbour(of: place, step: -1) else { return start }
@@ -192,13 +153,13 @@ extension WordFile {
         guard previous.isTable, content.isBlank, !Self.endsSection(place.element), neighbour(of: place, step: 1)?.isParagraph == true,
               let cell = Self.paragraphs(in: previous).last, let names = names(in: place.part) else { return start }
         replace(place, with: [])
-        return WordPoint(paragraph: cell.id, offset: WordParagraph(cell, names: names).length)
+        return RichPoint(paragraph: cell.id, offset: WordParagraph(cell, names: names).length)
     }
 
     /// 在一段的末尾按向前删除：下一段接上来。
-    public mutating func deleteForward(at paragraph: Int) throws -> WordPoint {
+    public mutating func deleteForward(at paragraph: Int) throws -> RichPoint {
         let (place, content) = try editable(paragraph)
-        let end = WordPoint(paragraph: paragraph, offset: content.length)
+        let end = RichPoint(paragraph: paragraph, offset: content.length)
         guard let next = neighbour(of: place, step: 1), next.isParagraph else { return end }
         return try join(paragraph, next.id) ?? end
     }
@@ -229,7 +190,7 @@ extension WordFile {
     }
 
     /// 两段接成一段。返回接上的地方；中间是分节符就不接，返回 nil。
-    private mutating func join(_ first: Int, _ second: Int) throws -> WordPoint? {
+    private mutating func join(_ first: Int, _ second: Int) throws -> RichPoint? {
         var (place, head) = try editable(first)
         let (_, tail) = try editable(second)
         guard !Self.endsSection(place.element), let names = names(in: place.part) else { return nil }
@@ -255,15 +216,15 @@ extension WordFile {
         }
         replace(Place(part: place.part, path: place.path.dropLast()), with: [.element(place.parent.with(children:
             Array(children[..<from]) + [.element(merged)] + Array(children[(to + 1)...])))])
-        return WordPoint(paragraph: merged.id, offset: offset)
+        return RichPoint(paragraph: merged.id, offset: offset)
     }
 
     /// 整块删掉（AI 删几段、界面删一张表）。每一层至少留一段：空的单元格、空的正文 Word 打不开。
     public mutating func deleteBlocks(_ ids: [Int]) throws {
-        if let lock { throw WordEditError.locked(lock) }
+        if let lock { throw EditError.locked(lock.message) }
         for id in ids {
-            guard let place = place(of: id), let names = names(in: place.part) else { throw WordEditError.missingParagraph }
-            guard !place.path.contains(where: WordParagraph.isFixed) else { throw WordEditError.unsupportedPlace }
+            guard let place = place(of: id), let names = names(in: place.part) else { throw EditError.missingParagraph }
+            guard !place.path.contains(where: WordParagraph.isFixed) else { throw EditError.unsupportedPlace }
             let element = place.element
             try Self.requireRemovable(element)
             let orphans = WordParagraph.orphans(in: Self.markers(in: .element(element), names: names))
@@ -287,13 +248,13 @@ extension WordFile {
 
     /// 拆成两段，返回新的光标位置。
     @discardableResult
-    public mutating func insertBreak(in selection: WordSelection) throws -> WordPoint {
+    public mutating func insertBreak(in selection: RichSelection) throws -> RichPoint {
         let point = try delete(selection)
         let (place, content) = try editable(point.paragraph)
-        guard let names = names(in: place.part) else { throw WordEditError.unsupportedPlace }
+        guard let names = names(in: place.part) else { throw EditError.unsupportedPlace }
         let own = content.properties
         if content.isBlank, numbering(of: own) != nil {
-            try setList(nil, in: WordSelection(at: point))   // 空的列表项上按回车：列表到这里为止
+            try setList(nil, in: RichSelection(at: point))   // 空的列表项上按回车：列表到这里为止
             return point
         }
         // 原来那个段落标记归后一半，标记上的修订（谁插入、谁删的）也跟着它，新的标记上不能再来一份。
@@ -315,12 +276,12 @@ extension WordFile {
         }
         let new = tail.rebuiltAsNew(properties: properties(following, carryingSectionOf: own, names: names))
         replace(place, with: [.element(head.rebuilt(properties: .some(plain))), .element(new)])
-        return WordPoint(paragraph: new.id, offset: 0)
+        return RichPoint(paragraph: new.id, offset: 0)
     }
 
     // MARK: - 字的格式
 
-    public mutating func format(_ selection: WordSelection, _ change: WordTextChange) throws {
+    public mutating func format(_ selection: RichSelection, _ change: RichChange) throws {
         let spans = try spans(of: selection)
         for (index, span) in spans.enumerated() {
             var (place, content) = try editable(span.paragraph.id)
@@ -338,14 +299,14 @@ extension WordFile {
     }
 
     /// 把几种改动合成一个「旧格式 → 新格式」。
-    func look(_ changes: [WordTextChange], in place: Place) -> ((MarkupElement?) -> MarkupElement?)? {
+    func look(_ changes: [RichChange], in place: Place) -> ((MarkupElement?) -> MarkupElement?)? {
         guard let names = names(in: place.part) else { return nil }
         let base = styleSheet.base(paragraphStyle: place.element.child("pPr")?.child("pStyle")?["val"])
         let sheet = styleSheet
         return { look in changes.reduce(look) { Self.apply($1, to: $0, base: base, sheet: sheet, names: names) } }
     }
 
-    private static func apply(_ change: WordTextChange, to look: MarkupElement?, base: WordTextLook, sheet: WordStyleSheet, names: WordNames) -> MarkupElement? {
+    private static func apply(_ change: RichChange, to look: MarkupElement?, base: WordTextLook, sheet: WordStyleSheet, names: WordNames) -> MarkupElement? {
         var result = look ?? names.make("rPr")
         func set(_ name: String, _ new: MarkupElement?) { result = result.replacingProperty(name, with: new, order: WordOrder.run) }
         /// 样式本来就是这样的，不用再写一遍；样式相反的，明写出来。
@@ -389,7 +350,7 @@ extension WordFile {
     // MARK: - 段落的格式
 
     /// 逐段换段落属性。
-    mutating func changeProperties(in selection: WordSelection, _ change: (MarkupElement, WordNames) throws -> MarkupElement) throws {
+    mutating func changeProperties(in selection: RichSelection, _ change: (MarkupElement, WordNames) throws -> MarkupElement) throws {
         for (paragraph, _, _) in try spans(of: selection) {
             let (place, content) = try editable(paragraph.id)
             guard let names = names(in: place.part) else { continue }
@@ -399,7 +360,7 @@ extension WordFile {
     }
 
     /// left、center、right、both（两端对齐）。
-    public mutating func align(_ selection: WordSelection, _ alignment: String) throws {
+    public mutating func align(_ selection: RichSelection, _ alignment: String) throws {
         let sheet = styleSheet
         try changeProperties(in: selection) { own, names in
             let bare = own.replacingProperty("jc", with: nil, order: WordOrder.paragraph)
@@ -420,7 +381,7 @@ extension WordFile {
     }
 
     /// 整体往右（负的往左）挪几级。列表项换级别，别的段落每级半英寸。
-    public mutating func indent(_ selection: WordSelection, by steps: Int) throws {
+    public mutating func indent(_ selection: RichSelection, by steps: Int) throws {
         let sheet = styleSheet
         let before = self
         try changeProperties(in: selection) { own, names in
@@ -437,7 +398,7 @@ extension WordFile {
     }
 
     /// 换段落样式。`nil` 是正文。字上直接写着的字号、粗细、颜色、字体一起清掉，不然标题看起来还是原来的样子；斜体、下划线、链接留着。
-    public mutating func setStyle(_ selection: WordSelection, _ style: String?) throws {
+    public mutating func setStyle(_ selection: RichSelection, _ style: String?) throws {
         for (paragraph, _, _) in try spans(of: selection) {
             var (place, content) = try editable(paragraph.id)
             guard let names = names(in: place.part) else { continue }

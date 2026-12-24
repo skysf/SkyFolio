@@ -435,13 +435,13 @@ enum AIWorkspaceTools {
         let affectedWorkbooks = affected.compactMap { $0 as? WorkbookDocument }
         let affectedMarkdown = affected.compactMap { $0 as? MarkdownDocument }
         let affectedPDFs = affected.compactMap { $0 as? SkyPDFDocument }
-        let affectedWord = affected.compactMap { $0 as? WordDocument }
+        let affectedOffice = affected.compactMap { $0 as? OfficeDocument }
         // 在最后一次安全检查之前即暂停受影响工作簿的新编辑，防止后台文件协调等待期间产生未保存输入并在回收后丢失；
         // 只要检查或回收失败，立即恢复可编辑状态和 FilePresenter。
         for doc in affectedWorkbooks { doc.session?.isEditingLocked = true }
         for doc in affectedMarkdown { doc.lockEditing(true) }
         for doc in affectedPDFs { doc.session?.isLocked = true }
-        for doc in affectedWord { doc.editor?.setLocked(true) }
+        for doc in affectedOffice { doc.content?.setLocked(true) }
 
         let targetStore = store
         let timeoutBudget = requestTimeoutSeconds
@@ -490,7 +490,7 @@ enum AIWorkspaceTools {
             for doc in affectedWorkbooks { doc.session?.isEditingLocked = false }
             for doc in affectedMarkdown { doc.lockEditing(false) }
             for doc in affectedPDFs { doc.session?.isLocked = false }
-            for doc in affectedWord { doc.editor?.setLocked(false) }
+            for doc in affectedOffice { doc.content?.setLocked(false) }
             throw error
         }
 
@@ -649,7 +649,7 @@ enum AIWorkspaceTools {
             } else if let markdown = document as? MarkdownDocument, markdown.editor?.textView.hasMarkedText() == true {
                 throw AIToolError("Refused: Finish the Markdown input before deleting this file.")
             } else if let office = document as? OfficeDocument {
-                guard !office.isComposing else { throw AIToolError("Refused: Finish the Word input before deleting this file.") }
+                guard !office.isComposing else { throw AIToolError("Refused: Finish typing in this document before deleting it.") }
                 if flushPendingAutosave { office.saving?.flush() }
                 guard !office.isDocumentEdited || (!flushPendingAutosave && office.saving?.problem == nil) else {
                     throw AIToolError("Refused: \"\(office.fileURL?.lastPathComponent ?? "document")\" has unsaved changes that have not been written to disk. Save or close it in SkyFolio before deleting.")
@@ -698,11 +698,12 @@ enum AIWorkspaceTools {
         case "xlsx": .xlsx
         case "md", "markdown": .markdown
         case "docx": .word
+        case "pptx": .slides
         default: nil
         }
         if let explicit {
             guard let chosen = CreatableFileKind(rawValue: explicit.lowercased()) else {
-                throw AIToolError("kind must be \"xlsx\", \"docx\" or \"md\".")
+                throw AIToolError("kind must be \"xlsx\", \"docx\", \"pptx\" or \"md\".")
             }
             if let inferred, inferred != chosen {
                 throw AIToolError("File name \"\(name)\" does not match kind \"\(explicit)\".")
@@ -710,7 +711,7 @@ enum AIWorkspaceTools {
             return chosen
         }
         if let inferred { return inferred }
-        throw AIToolError("Specify a .xlsx, .docx or .md extension in name, or pass kind (\"xlsx\", \"docx\" or \"md\").")
+        throw AIToolError("Specify a .xlsx, .docx, .pptx or .md extension in name, or pass kind (\"xlsx\", \"docx\", \"pptx\" or \"md\").")
     }
 
     private nonisolated static func fileJSON(_ entry: WorkspaceFileEntry) -> JSONValue {
@@ -721,11 +722,8 @@ enum AIWorkspaceTools {
             "folder": .string(entry.folderLabel),
             "storage": .string(entry.storage.rawValue),
             "pinned": .bool(entry.pinned),
-            "openable": .bool(!entry.isPlannedFormat),
+            "openable": .bool(entry.documentKind != nil),
         ]
-        if entry.isPlannedFormat {
-            obj["note"] = .string("Opens only in a system app; not supported by open_file.")
-        }
         if let date = entry.modifiedAt { obj["modified"] = .string(date.ISO8601Format()) }
         if let size = entry.fileSize { obj["size"] = .number(Double(size)) }
         return .object(obj)

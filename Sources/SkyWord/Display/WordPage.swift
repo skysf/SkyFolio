@@ -5,7 +5,7 @@ import SkyOPC
 /// 图片、脚注号这些整体算一个字的是 `data-a`。界面上看到的字和 `WordParagraph.text` 一一对应，光标位置才换算得过来。
 ///
 /// 只照着大意画：不分页，浮动的图放在文字中间，文本框、图表、公式画成一个框。要看一模一样的版面，切到系统预览。
-public struct WordPage {
+public struct WordPage: EditablePage {
     let file: WordFile
     let sheet: WordStyleSheet
     private let markers: [Int: String]
@@ -25,7 +25,7 @@ public struct WordPage {
         var markers: [Int: String] = [:]
         var numbering = WordNumbering(file.root(of: "numbering").map(WordElement.init))
         for story in file.stories {
-            guard let root = file.trees[story.part]?.root else { continue }
+            guard let root = file.draft.root(story.part) else { continue }
             for paragraph in WordFile.paragraphs(in: root) {
                 if let list = file.numbering(of: paragraph.child("pPr")),
                    let marker = numbering.marker(WordStyles.Properties(numbering: list.id, depth: list.level)), !marker.text.isEmpty {
@@ -42,7 +42,7 @@ public struct WordPage {
         self.notes = notes
         var own: [Int: Int] = [:]
         for story in file.stories where story.kind == .footnotes || story.kind == .endnotes {
-            for note in file.trees[story.part]?.root.elements ?? [] {
+            for note in file.draft.root(story.part)?.elements ?? [] {
                 guard let number = notes[(story.kind == .footnotes ? "f" : "e") + (note["id"] ?? "")] else { continue }
                 for paragraph in WordFile.paragraphs(in: note) { own[paragraph.id] = number }
             }
@@ -74,7 +74,7 @@ public struct WordPage {
         for part in shown.headers { html += story(part, tag: "header") }
         html += story(file.main, tag: "main")
         for kind in [WordFile.Story.Kind.footnotes, .endnotes] {
-            guard let part = file.stories.first(where: { $0.kind == kind })?.part, let root = file.trees[part]?.root else { continue }
+            guard let part = file.stories.first(where: { $0.kind == kind })?.part, let root = file.draft.root(part) else { continue }
             let prefix = kind == .footnotes ? "f" : "e"
             // 0 和 1 号是分隔线，不是脚注；正文里没人提到的也不画。
             let items = root.elements.filter { $0["id"].map { notes[prefix + $0] != nil } == true }
@@ -88,7 +88,7 @@ public struct WordPage {
     }
 
     private func story(_ part: String, tag: String) -> String {
-        guard let root = file.trees[part]?.root, let container = part == file.main ? root.child("body") : root else { return "" }
+        guard let root = file.draft.root(part), let container = part == file.main ? root.child("body") : root else { return "" }
         return "<\(tag) data-c=\"\(container.id)\">" + blocks(in: container, part: part) + "</\(tag)>"
     }
 
@@ -99,8 +99,8 @@ public struct WordPage {
             let isFirstDifferent = section?.child("titlePg").map { WordElement.onOff($0["val"] ?? "1") } ?? false
             return (isFirstDifferent ? ["first", "default"] : ["default"]).compactMap { type in
                 section?.elements.first { $0.local == name && ($0["type"] ?? "default") == type }?.attribute("id", .relationships)
-            }.compactMap { id in file.currentRelationships.first { $0.id == id }?.target }.filter { part in
-                guard let root = file.trees[part]?.root, let names = file.names(in: part) else { return false }
+            }.compactMap { id in file.draft.relationships(of: file.main).first { $0.id == id }?.target }.filter { part in
+                guard let root = file.draft.root(part), let names = file.names(in: part) else { return false }
                 return WordFile.paragraphs(in: root).contains { !WordParagraph($0, names: names).isBlank }
             }
         }
@@ -127,7 +127,7 @@ public struct WordPage {
         if element.isParagraph { return paragraph(element, part: part, table: table) }
         if element.isTable { return self.table(element, part: part) }
         let label = element.namespace == .math ? Self.plainText(element) : String(localized: "Embedded document")
-        return "<div class=\"box\" data-x=\"\(element.id)\" contenteditable=\"false\">\(Self.escaped(label))</div>"
+        return "<div class=\"box\" data-x=\"\(element.id)\" contenteditable=\"false\">\(PageText.escaped(label))</div>"
     }
 
     public func marker(of paragraph: Int) -> String? { markers[paragraph] }
@@ -148,11 +148,11 @@ public struct WordPage {
         css += Self.css(base, over: nil)
         var attributes = "data-k=\"\(element.id)\""
         if let marker = markers[element.id] {
-            attributes += " data-m=\"\(Self.escaped(marker))\""
+            attributes += " data-m=\"\(PageText.escaped(marker))\""
             // 编号的格式：编号表里写的加上段落标记的。
             let level = file.numbering(of: properties).flatMap { file.listLevel($0.id, $0.level) }
             let own = sheet.look(mark, run: level?.child("rPr").map(Self.withoutSymbolFont))
-            css += "--hang:\(Self.points(max(0, -look.firstLine)));--mark:\(own.bold ? 700 : 400) ;--mark-color:\(own.color.map { "#" + $0 } ?? "inherit");--mark-size:\(Self.points(own.size));"
+            css += "--hang:\(PageText.points(max(0, -look.firstLine)));--mark:\(own.bold ? 700 : 400) ;--mark-color:\(own.color.map { "#" + $0 } ?? "inherit");--mark-size:\(PageText.points(own.size));"
         }
         if let level = sheet.headingLevel(properties) { attributes += " role=\"heading\" aria-level=\"\(level)\"" }
         if properties?.child("sectPr") != nil { attributes += " class=\"section\"" }
@@ -162,8 +162,8 @@ public struct WordPage {
         var open: (css: String, link: String?, text: String)?
         func close() {
             guard let run = open else { return }
-            let link = run.link.map { " class=\"link\" title=\"\(Self.escaped($0))\"" } ?? ""
-            html += "<span data-r\(link)\(run.css.isEmpty ? "" : " style=\"\(run.css)\"")>\(Self.escaped(run.text))</span>"
+            let link = run.link.map { " class=\"link\" title=\"\(PageText.escaped($0))\"" } ?? ""
+            html += "<span data-r\(link)\(run.css.isEmpty ? "" : " style=\"\(run.css)\"")>\(PageText.escaped(run.text))</span>"
             open = nil
         }
         for item in content.items where item.length > 0 {
@@ -193,7 +193,7 @@ public struct WordPage {
     private static func withoutSymbolFont(_ look: MarkupElement) -> MarkupElement { look.replacingProperty("rFonts", with: nil, order: WordOrder.run) }
 
     private func destination(_ link: MarkupElement, part: String) -> String {
-        if let id = link.attribute("id", .relationships), let target = file.relationships(of: part).first(where: { $0.id == id })?.target { return target }
+        if let id = link.attribute("id", .relationships), let target = file.draft.relationships(of: part).first(where: { $0.id == id })?.target { return target }
         return "#" + (link["anchor"] ?? "")
     }
 
@@ -214,12 +214,12 @@ public struct WordPage {
             let code = element["char"].flatMap { UInt32($0, radix: 16) } ?? 0
             let known: [UInt32: String] = [0xF0B7: "•", 0xF0A7: "▪", 0xF0FC: "✓", 0xF0FB: "✗", 0xF0FE: "☑", 0xF0A8: "◻", 0xF06F: "☐", 0xF0D8: "➢", 0xF0E0: "→"]
             let symbol = known[code] ?? ((0xF000...0xF0FF).contains(code) ? "□" : Unicode.Scalar(code).map(String.init) ?? "□")
-            return wrap(Self.escaped(symbol), "", Self.css(look, over: nil))
-        case (.math, _): return wrap(Self.escaped(Self.plainText(element)), "box math")
+            return wrap(PageText.escaped(symbol), "", Self.css(look, over: nil))
+        case (.math, _): return wrap(PageText.escaped(Self.plainText(element)), "box math")
         case (.word, "ruby"):
             let base = element.child("rubyBase").map(Self.plainText) ?? "", above = element.child("rt").map(Self.plainText) ?? ""
-            return wrap("<ruby>\(Self.escaped(base))<rt>\(Self.escaped(above))</rt></ruby>", "", Self.css(look, over: nil))
-        case (.word, "sdt"): return wrap(Self.escaped(Self.plainText(element)), "box fixed")
+            return wrap("<ruby>\(PageText.escaped(base))<rt>\(PageText.escaped(above))</rt></ruby>", "", Self.css(look, over: nil))
+        case (.word, "sdt"): return wrap(PageText.escaped(Self.plainText(element)), "box fixed")
         default: return drawing(element, part: part, wrap: { wrap($0, $1, $2) })
         }
     }
@@ -231,7 +231,7 @@ public struct WordPage {
         let boxes = all.filter { $0.namespace == .word && $0.local == "txbxContent" }
         if !boxes.isEmpty {
             let text = boxes.flatMap(WordFile.shownParagraphs).map { Self.plainText($0) }.filter { !$0.isEmpty }.joined(separator: "\n")
-            return wrap(text.isEmpty ? Self.escaped(String(localized: "Drawing")) : Self.escaped(text), "box frame", "")
+            return wrap(text.isEmpty ? PageText.escaped(String(localized: "Drawing")) : PageText.escaped(text), "box frame", "")
         }
         let properties = all.first { $0.local == "docPr" }
         let description = properties?["descr"] ?? properties?["title"] ?? properties?["name"] ?? ""
@@ -240,14 +240,13 @@ public struct WordPage {
         guard let picture else {
             let kind = all.contains { $0.namespace == .chart } ? String(localized: "Chart") : all.contains { $0.namespace == .diagram } ? String(localized: "SmartArt")
                 : element.local == "object" ? String(localized: "Embedded object") : String(localized: "Drawing")
-            return wrap(Self.escaped(description.isEmpty ? kind : "\(kind): \(description)"), "box", "")
+            return wrap(PageText.escaped(description.isEmpty ? kind : "\(kind): \(description)"), "box", "")
         }
         let extent = all.first { $0.namespace == .wordDrawing && $0.local == "extent" }
         func size(_ name: String) -> Double? { extent?[name].flatMap(Double.init).map { $0 / 12_700 } }
         var style = ""
-        if let width = size("cx"), let height = size("cy"), width > 0, height > 0 { style = "width:\(Self.points(width));aspect-ratio:\(width)/\(height);" }
-        let part = Data(part.utf8).map { String(format: "%02x", $0) }.joined()
-        let image = "<img src=\"skyfolio-part://part/\(part)/\(Self.escaped(picture))\" alt=\"\(Self.escaped(description))\" draggable=\"false\" style=\"\(style)\">"
+        if let width = size("cx"), let height = size("cy"), width > 0, height > 0 { style = "width:\(PageText.points(width));aspect-ratio:\(width)/\(height);" }
+        let image = "<img src=\"\(PageText.imageSource(picture, part: part))\" alt=\"\(PageText.escaped(description))\" draggable=\"false\" style=\"\(style)\">"
         // 靠边、文字绕着走的图，放在那一边。
         let anchor = all.first { $0.namespace == .wordDrawing && $0.local == "anchor" }
         let wraps = anchor?.elements.contains { ["wrapSquare", "wrapTight", "wrapThrough"].contains($0.local) } == true
@@ -256,7 +255,7 @@ public struct WordPage {
     }
 
     private func declaredPrefixes(_ part: String) -> [String: OfficeNamespace] {
-        file.trees[part].map { WordElement.declared($0.root, over: [:]) } ?? [:]
+        file.draft.root(part).map { WordElement.declared($0, over: [:]) } ?? [:]
     }
 
     private static func descendants(of element: MarkupElement) -> [MarkupElement] { element.elements.flatMap { [$0] + descendants(of: $0) } }
@@ -306,7 +305,7 @@ public struct WordPage {
         var body = ""
         for (index, row) in rows.enumerated() {
             let height = row.child("trPr")?.child("trHeight")?["val"].flatMap(Double.init).map { $0 / 20 }
-            body += "<tr data-k=\"\(row.id)\"\(height.map { " style=\"height:\(Self.points($0))\"" } ?? "")>"
+            body += "<tr data-k=\"\(row.id)\"\(height.map { " style=\"height:\(PageText.points($0))\"" } ?? "")>"
             if let gap = placed[index].first?.start, gap > 0 { body += "<td class=\"gap\" colspan=\"\(gap)\" contenteditable=\"false\"></td>" }
             for (cell, start, span) in placed[index] {
                 if isContinuation(cell), index > 0, placed[index - 1].contains(where: { $0.start == start && $0.span == span }) { continue }
@@ -339,12 +338,12 @@ public struct WordPage {
                     css += "border-\(edge):\(Self.css(border));"
                 }
                 let fill = own?.child("shd")?["fill"] ?? conditions.reversed().lazy.compactMap { $0.child("tcPr")?.child("shd")?["fill"] }.first
-                if let fill, fill != "auto" { css += "background:#\(Self.escaped(fill));" }
+                if let fill, fill != "auto" { css += "background:#\(PageText.escaped(fill));" }
                 func margin(_ edge: String, _ logical: String, _ fallback: Double) -> Double {
                     let value = own?.child("tcMar").flatMap { $0.child(edge) ?? $0.child(logical) } ?? margins.flatMap { $0.child(edge) ?? $0.child(logical) }
                     return value?["w"].flatMap(Double.init).map { $0 / 20 } ?? fallback
                 }
-                css += "padding:\(Self.points(margin("top", "top", 0))) \(Self.points(margin("right", "end", 5.4))) \(Self.points(margin("bottom", "bottom", 0))) \(Self.points(margin("left", "start", 5.4)));"
+                css += "padding:\(PageText.points(margin("top", "top", 0))) \(PageText.points(margin("right", "end", 5.4))) \(PageText.points(margin("bottom", "bottom", 0))) \(PageText.points(margin("left", "start", 5.4)));"
                 if let align = own?.child("vAlign")?["val"] { css += "vertical-align:\(align == "center" ? "middle" : align == "bottom" ? "bottom" : "top");" }
                 body += "<td data-c=\"\(cell.id)\"\(span > 1 ? " colspan=\"\(span)\"" : "")\(rowSpan > 1 ? " rowspan=\"\(rowSpan)\"" : "") style=\"\(css)\">"
                     + blocks(in: cell, part: part, table: conditions) + "</td>"
@@ -355,7 +354,7 @@ public struct WordPage {
         let columns = total > 0 ? "<colgroup>" + grid.map { "<col style=\"width:\(String(format: "%.3f", $0 / total * 100))%\">" }.joined() + "</colgroup>" : ""
         let align = inherited("jc")?["val"]
         let side = align == "center" ? "margin-inline:auto;" : align == "right" || align == "end" ? "margin-inline-start:auto;" : ""
-        let style = (total > 0 ? "width:\(Self.points(total));table-layout:fixed;" : "") + side
+        let style = (total > 0 ? "width:\(PageText.points(total));table-layout:fixed;" : "") + side
         return "<div class=\"table\" data-k=\"\(element.id)\"><table style=\"\(style)\">\(columns)<tbody>\(body)</tbody></table></div>"
     }
 
@@ -370,12 +369,6 @@ public struct WordPage {
 
     // MARK: - CSS
 
-    private static func points(_ value: Double) -> String {
-        // 坏文件里什么数都有：转成整数之前先夹住，不然直接崩。
-        let rounded = value.isFinite ? (min(100_000, max(-100_000, value)) * 100).rounded() / 100 : 0
-        return rounded == rounded.rounded() ? "\(Int(rounded))pt" : "\(rounded)pt"
-    }
-
     private static func css(_ border: WordBorder?) -> String {
         guard let border, !border.isNone else { return "0" }
         let style = switch border.style {
@@ -384,24 +377,24 @@ public struct WordPage {
         case let name where name.lowercased().contains("dash"): "dashed"
         default: "solid"
         }
-        return "\(points(style == "double" ? max(2.25, border.width) : border.width)) \(style) #\(escaped(border.color ?? "000000"))"
+        return "\(PageText.points(style == "double" ? max(2.25, border.width) : border.width)) \(style) #\(PageText.escaped(border.color ?? "000000"))"
     }
 
     private static func css(_ look: WordParagraphLook, base: WordTextLook, gridLine: Double?) -> String {
-        var css = "margin:\(points(look.before)) \(points(look.right)) \(points(look.after)) \(points(look.left));"
+        var css = "margin:\(PageText.points(look.before)) \(PageText.points(look.right)) \(PageText.points(look.after)) \(PageText.points(look.left));"
         if let characters = look.firstLineCharacters { css += "text-indent:\(characters)em;" }
-        else if look.firstLine != 0 { css += "text-indent:\(points(look.firstLine));" }
+        else if look.firstLine != 0 { css += "text-indent:\(PageText.points(look.firstLine));" }
         switch look.align {
         case "center": css += "text-align:center;"
         case "right", "end": css += "text-align:end;"
         case "both", "distribute", "lowKashida", "mediumKashida", "highKashida": css += "text-align:justify;"
         default: break
         }
-        if let exact = look.exactLine { css += "line-height:\(points(exact));" }
-        else if let least = look.atLeastLine { css += "line-height:max(1.25em,\(points(least)));" }
-        else if let gridLine, base.size * 1.3 <= gridLine { css += "line-height:\(points(gridLine * look.lines));" }
+        if let exact = look.exactLine { css += "line-height:\(PageText.points(exact));" }
+        else if let least = look.atLeastLine { css += "line-height:max(1.25em,\(PageText.points(least)));" }
+        else if let gridLine, base.size * 1.3 <= gridLine { css += "line-height:\(PageText.points(gridLine * look.lines));" }
         else { css += "line-height:\((look.lines * 1.25 * 100).rounded() / 100);" }
-        if let shade = look.shade { css += "background:#\(escaped(shade));" }
+        if let shade = look.shade { css += "background:#\(PageText.escaped(shade));" }
         for (edge, border) in look.borders.sorted(by: { $0.key < $1.key }) where ["top", "left", "bottom", "right"].contains(edge) { css += "border-\(edge):\(Self.css(border));" }
         return css
     }
@@ -410,71 +403,22 @@ public struct WordPage {
     private static func css(_ look: WordTextLook, over base: WordTextLook?) -> String {
         var css = ""
         let plain = base ?? WordTextLook()
-        if base == nil || look.latin != plain.latin || look.eastAsian != plain.eastAsian { css += "font-family:\(fontFamily(look));" }
+        if base == nil || look.latin != plain.latin || look.eastAsian != plain.eastAsian { css += "font-family:\(PageFonts.family([look.latin, look.eastAsian].compactMap { $0 }));" }
         let isRaised = look.vertical == "superscript" || look.vertical == "subscript"
-        if base == nil || look.size != plain.size || isRaised { css += "font-size:\(points(isRaised ? look.size * 0.65 : look.size));" }
+        if base == nil || look.size != plain.size || isRaised { css += "font-size:\(PageText.points(isRaised ? look.size * 0.65 : look.size));" }
         if look.bold != plain.bold { css += "font-weight:\(look.bold ? 700 : 400);" }
         if look.italic != plain.italic { css += "font-style:\(look.italic ? "italic" : "normal");" }
-        if look.color != plain.color { css += "color:\(look.color.map { "#" + escaped($0) } ?? "#000");" }
+        if look.color != plain.color { css += "color:\(look.color.map { "#" + PageText.escaped($0) } ?? "#000");" }
         if isRaised { css += "vertical-align:\(look.vertical == "superscript" ? "super" : "sub");line-height:0;" }
         var lines: [String] = []
         if look.underline != nil { lines.append("underline" + (look.underline == "double" ? " double" : look.underline == "wave" ? " wavy" : look.underline?.hasPrefix("dot") == true ? " dotted" : "")) }
         if look.strike { lines.append("line-through") }
         if !lines.isEmpty { css += "text-decoration:\(lines.joined(separator: " "));" }
-        if let background = look.highlight.flatMap({ highlights[$0] }) ?? look.shade.map({ "#" + escaped($0) }) { css += "background:\(background);" }
+        if let background = look.highlight.flatMap({ RichText.highlights[$0] }) ?? look.shade.map({ "#" + PageText.escaped($0) }) { css += "background:\(background);" }
         if look.caps != plain.caps { css += "text-transform:\(look.caps ? "uppercase" : "none");" }
         if look.smallCaps != plain.smallCaps { css += "font-variant-caps:\(look.smallCaps ? "small-caps" : "normal");" }
-        if look.letterSpacing != plain.letterSpacing { css += "letter-spacing:\(points(look.letterSpacing));" }
+        if look.letterSpacing != plain.letterSpacing { css += "letter-spacing:\(PageText.points(look.letterSpacing));" }
         return css
-    }
-
-    /// Word 的突出显示颜色名 → 网页的颜色。
-    public static let highlights: [String: String] = [
-        "yellow": "#ffff00", "green": "#00ff00", "cyan": "#00ffff", "magenta": "#ff00ff", "blue": "#0000ff", "red": "#ff0000",
-        "darkBlue": "#000080", "darkCyan": "#008080", "darkGreen": "#008000", "darkMagenta": "#800080", "darkRed": "#800000",
-        "darkYellow": "#808000", "darkGray": "#808080", "lightGray": "#c0c0c0", "black": "#000000", "white": "#ffffff",
-    ]
-
-    /// 装了 Office 的机器上直接有原字体；没有的换成系统里样子最近的。先写西文字体，中文字它没有，自然落到后面的中文字体。
-    private static func fontFamily(_ look: WordTextLook) -> String {
-        var names: [String] = []
-        for font in [look.latin, look.eastAsian].compactMap({ $0 }) {
-            names.append(font)
-            names += substitutes[font.lowercased().replacingOccurrences(of: " ", with: "")] ?? []
-        }
-        var seen: Set<String> = []
-        let quoted = names.filter { seen.insert($0).inserted }.map { "'" + escaped($0.replacingOccurrences(of: "'", with: "")) + "'" }
-        return (quoted + ["-apple-system", "'PingFang SC'", "sans-serif"]).joined(separator: ",")
-    }
-
-    private static let substitutes: [String: [String]] = [
-        "calibri": ["Carlito", "Helvetica Neue"], "aptos": ["Helvetica Neue"], "cambria": ["Caladea", "Georgia"], "segoeui": ["Helvetica Neue"],
-        "consolas": ["Menlo"], "symbol": ["Symbol"], "tahoma": ["Tahoma", "Helvetica Neue"],
-        "宋体": ["SimSun", "Songti SC", "STSong"], "simsun": ["Songti SC", "STSong"], "nsimsun": ["Songti SC"], "新宋体": ["Songti SC"],
-        "黑体": ["SimHei", "Heiti SC", "STHeiti"], "simhei": ["Heiti SC", "STHeiti"], "微软雅黑": ["Microsoft YaHei", "PingFang SC"], "microsoftyahei": ["PingFang SC"],
-        "等线": ["DengXian", "PingFang SC"], "dengxian": ["PingFang SC"], "等线light": ["DengXian Light", "PingFang SC"], "dengxianlight": ["PingFang SC"],
-        "楷体": ["KaiTi", "Kaiti SC", "STKaiti"], "kaiti": ["Kaiti SC", "STKaiti"], "楷体_gb2312": ["Kaiti SC", "STKaiti"], "kaiti_gb2312": ["Kaiti SC", "STKaiti"],
-        "仿宋": ["FangSong", "STFangsong"], "fangsong": ["STFangsong"], "仿宋_gb2312": ["STFangsong"], "fangsong_gb2312": ["STFangsong"],
-        "方正小标宋简体": ["Songti SC"], "華康明體": ["Songti TC"], "新細明體": ["PMingLiU", "Songti TC"], "pmingliu": ["Songti TC"], "microsoftjhenghei": ["PingFang TC"], "微軟正黑體": ["PingFang TC"],
-        "msmincho": ["Hiragino Mincho ProN"], "ｍｓ明朝": ["Hiragino Mincho ProN"], "游明朝": ["YuMincho", "Hiragino Mincho ProN"],
-        "msgothic": ["Hiragino Sans"], "ｍｓゴシック": ["Hiragino Sans"], "游ゴシック": ["YuGothic", "Hiragino Sans"], "malgungothic": ["Apple SD Gothic Neo"], "맑은고딕": ["Apple SD Gothic Neo"],
-    ]
-
-    static func escaped(_ text: String) -> String {
-        var result = ""
-        for scalar in text.unicodeScalars {
-            switch scalar {
-            case "&": result += "&amp;"
-            case "<": result += "&lt;"
-            case ">": result += "&gt;"
-            case "\"": result += "&quot;"
-            case "'": result += "&#39;"
-            // 界面拿 U+FEFF 当看不见的垫脚字，正文里真有的换成意思一样的另一个。
-            case "\u{FEFF}": result += "\u{2060}"
-            default: result.unicodeScalars.append(scalar)
-            }
-        }
-        return result
     }
 }
 

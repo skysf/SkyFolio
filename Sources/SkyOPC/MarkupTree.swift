@@ -174,6 +174,37 @@ public final class MarkupElement: Sendable {
                    source: source, whole: whole, opening: opening)
     }
 
+    /// 连里面的每一个都换身份：复制一整页、一个形状。
+    public func copied() -> MarkupElement {
+        let children = children.map { node in node.element.map { MarkupNode.element($0.copied()) } ?? node }
+        return MarkupElement(id: nil, name: name, local: local, namespace: namespace, attributes: attributes, children: children,
+                             source: source, whole: whole, opening: opening)
+    }
+
+    /// 文件里写的整数，夹在说得过去的范围里：坏文件里有接近整数上限的，一加就崩。
+    public func integer(_ name: String, _ range: ClosedRange<Int> = -1_000_000...1_000_000) -> Int? {
+        self[name].flatMap(Int.init).map { min(range.upperBound, max(range.lowerBound, $0)) }
+    }
+
+    /// 换掉、加上或者去掉一个属性子元素（`new` 是 nil 就去掉）。Office 要求它们按固定的先后排：放错了位置，
+    /// 有的它不认，有的整份文件都打不开。`order` 里没有的（新版的扩展）留在后面。`space` 是子元素的命名空间，不给就和自己一样。
+    public func replacingProperty(_ name: String, with new: MarkupElement?, order: [String], in space: OfficeNamespace? = nil) -> MarkupElement {
+        let space = space ?? namespace
+        var children = children
+        if let index = children.firstIndex(where: { $0.element.map { $0.local == name && $0.namespace == space } == true }) {
+            if let new { children[index] = .element(new) } else { children.remove(at: index) }
+            return with(children: children)
+        }
+        guard let new else { return self }
+        let rank = order.firstIndex(of: name) ?? order.count
+        let position = children.firstIndex { node in
+            guard let element = node.element else { return false }
+            return (element.namespace == space ? order.firstIndex(of: element.local) ?? order.count : order.count) > rank
+        }
+        children.insert(.element(new), at: position ?? children.count)
+        return with(children: children)
+    }
+
     /// 把里面编号是 `id` 的那个换成 `nodes`（空的就是删掉）。没找到返回 nil。
     /// `descend` 挡住不用进去找的：找一段话不必翻遍每个字的格式。
     public func replacing(_ id: Int, with nodes: [MarkupNode], descend: (MarkupElement) -> Bool = { _ in true }) -> MarkupElement? {

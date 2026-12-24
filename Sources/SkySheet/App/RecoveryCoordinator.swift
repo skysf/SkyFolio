@@ -1,5 +1,6 @@
 import AppKit
 import os
+import SkyDocs
 import SkySheetCore
 import SkySheetFiles
 import SkyText
@@ -106,7 +107,7 @@ final class RecoveryCoordinator {
             document.recoveringRevision = revision
             let source = document.fileURL ?? document.recoveredFrom
             let entry = RecoveryStore.Entry(id: document.recoveryID, originalPath: source?.path, displayName: document.displayName, savedAt: Date(),
-                                            package: source.map { $0.pathExtension.lowercased() }.flatMap { ["docx", "docm", "dotx"].contains($0) ? $0 : nil } ?? "docx")
+                                            package: source.map { $0.pathExtension.lowercased() }.flatMap { document.kind.extensions.contains($0) ? $0 : nil } ?? document.kind.extensions[0])
             let store = self.store
             let finished = self.finished
             queue.async {
@@ -209,8 +210,8 @@ final class RecoveryCoordinator {
                 document.showWindows()
                 return
             }
-            if entry.package != nil {
-                let document = WordDocument()
+            if let package = entry.package {
+                let document = DocumentKind.slides.extensions.contains(package) ? SlideDocument() : WordDocument()
                 try document.adoptRecovery(Data(contentsOf: store.dataURL(entry)), entry: entry)
                 NSDocumentController.shared.addDocument(document)
                 document.makeWindowControllers()

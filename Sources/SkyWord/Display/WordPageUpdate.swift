@@ -1,35 +1,14 @@
 import SkyOPC
 
-/// 改完以后页面上要换掉哪几块。两份文档共用没动过的元素，比是不是同一个对象就知道哪里变了：
-/// 打字、撤销、AI 改稿走的都是这一条路。
-public struct WordPageUpdate: Sendable {
-    public struct Patch: Equatable, Sendable {
-        /// 哪一层里（`data-c`）。
-        public let container: Int
-        /// 接在哪一块（`data-k`）后面，nil 是最前面。
-        public let after: Int?
-        public let remove: [Int]
-        public let html: String
-    }
-
-    public var patches: [Patch] = []
-    /// 编号变了的段落；空字符串是不再有编号。
-    public var markers: [Int: String] = [:]
-    /// 改得牵一发动全身（脚注重新编号）：整页重画。
-    public var redrawsAll = false
-
-    public var isEmpty: Bool { patches.isEmpty && markers.isEmpty && !redrawsAll }
-}
-
 extension WordPage {
-    public func update(from old: WordPage) -> WordPageUpdate {
-        var update = WordPageUpdate()
+    public func update(from old: WordPage) -> PageUpdate {
+        var update = PageUpdate()
         guard notes == old.notes, file.stories == old.file.stories else {
             update.redrawsAll = true
             return update
         }
         for story in file.stories {
-            guard let before = old.file.trees[story.part]?.root, let after = file.trees[story.part]?.root, before !== after else { continue }
+            guard let before = old.file.draft.root(story.part), let after = file.draft.root(story.part), before !== after else { continue }
             // 不是从那一版改出来的（恢复了历史版本、重新载入）：元素全是新编号，页面上一块也对不上。
             guard before.id == after.id else {
                 update.redrawsAll = true
@@ -53,7 +32,7 @@ extension WordPage {
 
     private func isShown(_ paragraph: Int) -> Bool { file.place(of: paragraph) != nil }
 
-    private func compare(_ old: MarkupElement, _ new: MarkupElement, part: String, into update: inout WordPageUpdate) {
+    private func compare(_ old: MarkupElement, _ new: MarkupElement, part: String, into update: inout PageUpdate) {
         let before = Self.shownBlocks(in: old), after = Self.shownBlocks(in: new)
         func patch(_ removed: ArraySlice<MarkupElement>, _ added: ArraySlice<MarkupElement>, at index: Int) {
             update.patches.append(.init(container: new.id, after: index > 0 ? after[index - 1].id : nil, remove: removed.map(\.id),
@@ -71,8 +50,34 @@ extension WordPage {
         patch(before[first..<(before.count - last)], after[first..<(after.count - last)], at: first)
     }
 
-    /// 一段画出来时每个 `data-r` 里有几个字。界面自己先把字打上去了，拿它和这个对一下，对不上（字落进了不该进的那段格式里）才重画。
-    func spanLengths(of paragraph: Int) -> [Int] {
+    public func redraw(_ paragraph: Int) -> PageUpdate {
+        // 段落在表格里时，页面上整张表是一块。
+        guard let place = file.place(of: paragraph), let index = place.path.firstIndex(where: { $0.isTable || $0.isParagraph }), index > 0 else { return .everything }
+        let shown = place.path[index]
+        guard let container = place.path[..<index].last(where: { ["body", "hdr", "ftr", "footnote", "endnote", "tc"].contains($0.local) }) else { return .everything }
+        let blocks = Self.shownBlocks(in: container)
+        let position = blocks.firstIndex { $0.id == shown.id } ?? 0
+        var update = PageUpdate()
+        update.patches = [.init(container: container.id, after: position > 0 ? blocks[position - 1].id : nil, remove: [shown.id], html: block(shown, part: place.part))]
+        return update
+    }
+
+    public func tidied(_ paragraph: Int) -> String? {
+        guard let place = file.place(of: paragraph) else { return nil }
+        let root = place.path.first { $0.local == "body" } ?? place.path[0]
+        return root.id == place.parent.id ? block(place.element, part: place.part) : nil
+    }
+
+    /// 图片画在它所在的那一段里。
+    public func shownBlock(of element: Int) -> Int? {
+        if let place = file.place(of: element) { return place.path.first { $0.isTable || $0.isParagraph }?.id }
+        for story in file.stories {
+            if let path = file.draft.root(story.part)?.path(to: element) { return path.first { $0.isTable || $0.isParagraph }?.id }
+        }
+        return nil
+    }
+
+    public func spanLengths(of paragraph: Int) -> [Int] {
         guard let place = file.place(of: paragraph), let names = file.names(in: place.part) else { return [] }
         let content = WordParagraph(place.element, names: names)
         let base = sheet.base(paragraphStyle: content.properties?.child("pStyle")?["val"])

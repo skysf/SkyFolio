@@ -1,10 +1,6 @@
 import Foundation
 import SkyOPC
 
-public enum WordTableChange: Equatable, Sendable {
-    case addRow(above: Bool), addColumn(before: Bool), deleteRow, deleteColumn, deleteTable
-}
-
 /// 加减行列。合并过的格子跟着变宽变窄，不拆开；算不清网格的不规则表格不动它。
 extension WordFile {
     private struct Cell {
@@ -44,10 +40,10 @@ extension WordFile {
         var result: [Cell] = []
         for element in row.elements where element.namespace == .word {
             // 整格套在内容控件里的，挪不准位置。
-            if element.local == "sdt" || element.local == "customXml" { throw WordEditError.unsupportedPlace }
+            if element.local == "sdt" || element.local == "customXml" { throw EditError.unsupportedPlace }
             guard element.local == "tc" else { continue }
             let span = element.child("tcPr")?.child("gridSpan")?.integer("val", 1...257) ?? 1
-            guard span <= 256 else { throw WordEditError.unsupportedPlace }
+            guard span <= 256 else { throw EditError.unsupportedPlace }
             result.append(Cell(element: element, start: column, span: span))
             column += span
         }
@@ -55,12 +51,12 @@ extension WordFile {
     }
 
     @discardableResult
-    public mutating func changeTable(at paragraph: Int, _ change: WordTableChange) throws -> WordPoint? {
+    public mutating func changeTable(at paragraph: Int, _ change: RichTableChange) throws -> RichPoint? {
         _ = try editable(paragraph)
-        guard let (part, path, row, cell) = tableCell(at: paragraph), let table = path.last, let names = names(in: part) else { throw WordEditError.unsupportedPlace }
+        guard let (part, path, row, cell) = tableCell(at: paragraph), let table = path.last, let names = names(in: part) else { throw EditError.unsupportedPlace }
         if change != .deleteTable {
             // 有的行套在内容控件里、有的行是修订里删掉还没定的：数不准有几行，行列都不动。
-            guard Self.shownRows(of: table).count == Self.rows(of: table).count else { throw WordEditError.unsupportedPlace }
+            guard Self.shownRows(of: table).count == Self.rows(of: table).count else { throw EditError.unsupportedPlace }
         }
         switch change {
         case .deleteTable: try Self.requireRemovable(table)
@@ -74,28 +70,28 @@ extension WordFile {
         case .addRow(let above): new = try Self.addingRow(to: table, beside: row, above: above, names: names)
         case .deleteRow: new = try Self.removingRow(row, from: table, names: names)
         case .addColumn(let before):
-            guard let place = try Self.cells(of: row).first(where: { $0.element === cell }) else { throw WordEditError.unsupportedPlace }
+            guard let place = try Self.cells(of: row).first(where: { $0.element === cell }) else { throw EditError.unsupportedPlace }
             new = try Self.addingColumn(to: table, at: before ? place.start : place.end, like: before ? place.start : place.end - 1, names: names)
         case .deleteColumn:
-            guard let place = try Self.cells(of: row).first(where: { $0.element === cell }) else { throw WordEditError.unsupportedPlace }
+            guard let place = try Self.cells(of: row).first(where: { $0.element === cell }) else { throw EditError.unsupportedPlace }
             new = try Self.removingColumns(place.start..<place.end, from: table, names: names)
         }
         guard let new else {
             let next = nextParagraph(after: table, in: part)
             try deleteBlocks([table.id])
-            return next.flatMap { place(of: $0) != nil ? WordPoint(paragraph: $0, offset: 0) : nil }
+            return next.flatMap { place(of: $0) != nil ? RichPoint(paragraph: $0, offset: 0) : nil }
         }
         replace(Place(part: part, path: path), with: [.element(new)])
         // 新加的行（列）里挨着的那一格；删掉的，光标去还在的那一格。
         let paragraphs = Self.paragraphs(in: new)
         if case .addRow = change, let added = Self.rows(of: new).first(where: { candidate in !Self.rows(of: table).contains { $0.id == candidate.id } }),
-           let first = Self.paragraphs(in: added).first { return WordPoint(paragraph: first.id, offset: 0) }
-        if place(of: paragraph) != nil { return WordPoint(paragraph: paragraph, offset: 0) }
-        return paragraphs.first.map { WordPoint(paragraph: $0.id, offset: 0) }
+           let first = Self.paragraphs(in: added).first { return RichPoint(paragraph: first.id, offset: 0) }
+        if place(of: paragraph) != nil { return RichPoint(paragraph: paragraph, offset: 0) }
+        return paragraphs.first.map { RichPoint(paragraph: $0.id, offset: 0) }
     }
 
     private func nextParagraph(after table: MarkupElement, in part: String) -> Int? {
-        guard let root = trees[part]?.root else { return nil }
+        guard let root = draft.root(part) else { return nil }
         let inside = Set(Self.paragraphs(in: table).map(\.id))
         let all = Self.paragraphs(in: root).map(\.id)
         guard let last = all.lastIndex(where: inside.contains) else { return nil }
@@ -121,7 +117,7 @@ extension WordFile {
 
     private static func addingRow(to table: MarkupElement, beside row: MarkupElement, above: Bool, names: WordNames) throws -> MarkupElement {
         let rows = rows(of: table)
-        guard let index = rows.firstIndex(where: { $0 === row }) else { throw WordEditError.unsupportedPlace }
+        guard let index = rows.firstIndex(where: { $0 === row }) else { throw EditError.unsupportedPlace }
         let below = !above && index + 1 < rows.count ? try cells(of: rows[index + 1]) : []
         let new = try cells(of: row).map { cell -> MarkupNode in
             // 正好插在一个竖着合并的格子中间：新的一格也是它的一部分，不然合并就断成两截了。
@@ -136,7 +132,7 @@ extension WordFile {
         let kept = (row.child("trPr")?.children ?? []).filter { !["tblHeader", "ins", "del", "trPrChange", "cnfStyle"].contains($0.element?.local ?? "") }
         let added = names.make("tr", [], (kept.isEmpty ? [] : [names.node("trPr", [], kept)]) + new)
         var children = table.children
-        guard let position = children.firstIndex(where: { $0.element === row }) else { throw WordEditError.unsupportedPlace }
+        guard let position = children.firstIndex(where: { $0.element === row }) else { throw EditError.unsupportedPlace }
         children.insert(.element(added), at: above ? position : position + 1)
         return table.with(children: children)
     }
@@ -145,7 +141,7 @@ extension WordFile {
     private static func removingRow(_ row: MarkupElement, from table: MarkupElement, names: WordNames) throws -> MarkupElement? {
         let rows = rows(of: table)
         guard rows.count > 1 else { return nil }
-        guard let index = rows.firstIndex(where: { $0 === row }) else { throw WordEditError.unsupportedPlace }
+        guard let index = rows.firstIndex(where: { $0 === row }) else { throw EditError.unsupportedPlace }
         var children = table.children
         if index + 1 < rows.count {
             // 竖着合并的格子从这一行开始：内容和「开头」的身份交给下一行，不能跟着这一行丢了。
@@ -209,7 +205,7 @@ extension WordFile {
         let old = grid(of: table)
         let rows = rows(of: table)
         guard old.count < 63, try rows.allSatisfy({ try (cells(of: $0).last?.end ?? 0) + gap($0, "gridAfter") <= old.count }), old.indices.contains(like) else {
-            throw WordEditError.unsupportedPlace
+            throw EditError.unsupportedPlace
         }
         var changed: [MarkupElement: MarkupElement?] = [:]
         for row in rows {
@@ -223,7 +219,7 @@ extension WordFile {
             } else if let neighbour = cells.first(where: { $0.end == column }) ?? cells.first(where: { $0.start == column }) {
                 let new = emptyCell(like: neighbour.element, dropping: ["vMerge", "gridSpan"], names: names)
                 var children = row.children
-                guard let index = children.firstIndex(where: { $0.element === neighbour.element }) else { throw WordEditError.unsupportedPlace }
+                guard let index = children.firstIndex(where: { $0.element === neighbour.element }) else { throw EditError.unsupportedPlace }
                 children.insert(.element(new), at: neighbour.end == column ? index + 1 : index)
                 changed[row] = row.with(children: children)
             } else {
@@ -239,7 +235,7 @@ extension WordFile {
 
     private static func removingColumns(_ columns: Range<Int>, from table: MarkupElement, names: WordNames) throws -> MarkupElement? {
         var grid = grid(of: table)
-        guard columns.upperBound <= grid.count else { throw WordEditError.unsupportedPlace }
+        guard columns.upperBound <= grid.count else { throw EditError.unsupportedPlace }
         guard columns.count < grid.count else { return nil }
         var changed: [MarkupElement: MarkupElement?] = [:]
         for row in rows(of: table) {

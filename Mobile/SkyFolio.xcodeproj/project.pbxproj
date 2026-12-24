@@ -22,8 +22,8 @@
 		DB01D0A3BCDE4410BC793003 /* MobileMarkdownEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB01D0A3BCDE4410BC793004 /* MobileMarkdownEditor.swift */; };
 		DB01D0A3BCDE4410BC793005 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = DB01D0A3BCDE4410BC793006 /* PrivacyInfo.xcprivacy */; };
 		DB01D0A3BCDE4410BC793007 /* MobilePDF.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB01D0A3BCDE4410BC793008 /* MobilePDF.swift */; };
-		8C9B169708CEAAE29396759F /* MobileWord.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BB6DA85221697A8766B9E58 /* MobileWord.swift */; };
-		632D931642C7508BFFFC8AD7 /* MobileWordEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C95EC3389DD5C5A9C9B6372 /* MobileWordEditor.swift */; };
+		8C9B169708CEAAE29396759F /* MobileOffice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BB6DA85221697A8766B9E58 /* MobileOffice.swift */; };
+		632D931642C7508BFFFC8AD7 /* MobileOfficeEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C95EC3389DD5C5A9C9B6372 /* MobileOfficeEditor.swift */; };
 		DB01D0A3BCDE4410BC793009 /* MobilePDFEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB01D0A3BCDE4410BC79300A /* MobilePDFEditor.swift */; };
 		DB01D0A3BCDE4410BC79300B /* PDFUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB01D0A3BCDE4410BC79300C /* PDFUITests.swift */; };
 		DB01D0A3BCDE4410BC79300D /* MobilePDFExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB01D0A3BCDE4410BC79300E /* MobilePDFExport.swift */; };
@@ -55,8 +55,8 @@
 		DB01D0A3BCDE4410BC793004 /* MobileMarkdownEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobileMarkdownEditor.swift; sourceTree = "<group>"; };
 		DB01D0A3BCDE4410BC793006 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		DB01D0A3BCDE4410BC793008 /* MobilePDF.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobilePDF.swift; sourceTree = "<group>"; };
-		8BB6DA85221697A8766B9E58 /* MobileWord.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobileWord.swift; sourceTree = "<group>"; };
-		5C95EC3389DD5C5A9C9B6372 /* MobileWordEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobileWordEditor.swift; sourceTree = "<group>"; };
+		8BB6DA85221697A8766B9E58 /* MobileOffice.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobileOffice.swift; sourceTree = "<group>"; };
+		5C95EC3389DD5C5A9C9B6372 /* MobileOfficeEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobileOfficeEditor.swift; sourceTree = "<group>"; };
 		DB01D0A3BCDE4410BC79300A /* MobilePDFEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobilePDFEditor.swift; sourceTree = "<group>"; };
 		DB01D0A3BCDE4410BC79300C /* PDFUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PDFUITests.swift; sourceTree = "<group>"; };
 		DB01D0A3BCDE4410BC79300E /* MobilePDFExport.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobilePDFExport.swift; sourceTree = "<group>"; };
@@ -103,8 +103,8 @@
 				467257EBFE18E995EE4D29EA /* MobileWorkbook.swift */,
 				DB01D0A3BCDE4410BC793004 /* MobileMarkdownEditor.swift */,
 				DB01D0A3BCDE4410BC793002 /* MobileMarkdown.swift */,
-				8BB6DA85221697A8766B9E58 /* MobileWord.swift */,
-				5C95EC3389DD5C5A9C9B6372 /* MobileWordEditor.swift */,
+				8BB6DA85221697A8766B9E58 /* MobileOffice.swift */,
+				5C95EC3389DD5C5A9C9B6372 /* MobileOfficeEditor.swift */,
 				DB01D0A3BCDE4410BC79300A /* MobilePDFEditor.swift */,
 				DB01D0A3BCDE4410BC79300E /* MobilePDFExport.swift */,
 				DB01D0A3BCDE4410BC793101 /* MobileAbout.swift */,
@@ -259,8 +259,8 @@
 				6B446893A127B36D5D705E4D /* MobileWorkbook.swift in Sources */,
 				DB01D0A3BCDE4410BC793003 /* MobileMarkdownEditor.swift in Sources */,
 				DB01D0A3BCDE4410BC793001 /* MobileMarkdown.swift in Sources */,
-				8C9B169708CEAAE29396759F /* MobileWord.swift in Sources */,
-				632D931642C7508BFFFC8AD7 /* MobileWordEditor.swift in Sources */,
+				8C9B169708CEAAE29396759F /* MobileOffice.swift in Sources */,
+				632D931642C7508BFFFC8AD7 /* MobileOfficeEditor.swift in Sources */,
 				DB01D0A3BCDE4410BC793009 /* MobilePDFEditor.swift in Sources */,
 				DB01D0A3BCDE4410BC79300D /* MobilePDFExport.swift in Sources */,
 				DB01D0A3BCDE4410BC793100 /* MobileAbout.swift in Sources */,

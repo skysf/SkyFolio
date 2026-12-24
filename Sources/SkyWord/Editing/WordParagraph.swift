@@ -281,7 +281,7 @@ struct WordParagraph {
     /// 在 `offset` 插入文字，接着左边的格式写；`look` 是额外要改的格式（先按了 ⌘B 再打字）。返回插入后的位置。
     @discardableResult
     mutating func insert(_ string: String, at offset: Int, look: ((MarkupElement?) -> MarkupElement?)? = nil) -> Int {
-        let string = Self.cleaned(string)
+        let string = RichText.cleaned(string)
         let offset = cut(at: offset)
         guard !string.isEmpty else { return offset }
         var (index, chain) = home(at: offset)
@@ -309,22 +309,6 @@ struct WordParagraph {
         }
         index = min(index, items.count)
         items.insert(Item(chain: chain, node: .element(element), text: Self.object, kind: .object), at: index)
-    }
-
-    /// 文件里不能有的控制字符去掉，各种换行统一成 \n。
-    static func cleaned(_ string: String) -> String {
-        var result = String.UnicodeScalarView()
-        var previous: Unicode.Scalar?
-        for scalar in string.unicodeScalars {
-            defer { previous = scalar }
-            switch scalar {
-            case "\n" where previous == "\r": continue
-            case "\r", "\u{2028}", "\u{2029}", "\u{B}", "\u{C}", "\u{85}": result.append("\n")
-            case "\u{FFFC}", "\u{FEFF}": continue
-            default: if MarkupEscaping.allows(scalar) { result.append(scalar) }
-            }
-        }
-        return String(result)
     }
 
     /// 换行和制表符单独成一格：它们在文件里是自己的元素。

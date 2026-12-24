@@ -11,9 +11,9 @@ import Foundation
 
 public enum MCPInstructions {
     public static let text = """
-    SkyFolio opens spreadsheets, Word, Markdown and PDF on the user's Mac. Start with get_status or open_file. \
+    SkyFolio opens spreadsheets, Word, PowerPoint, Markdown and PDF on the user's Mac. Start with get_status or open_file. \
     Use describe_sheet, then read_range, query or evaluate. Put results in a new AI sheet with add_sheet and \
-    write_cells. For documents, use describe_document and read_document. Use edit_document for Word and Markdown, \
+    write_cells. For documents, use describe_document and read_document. Use edit_document for Word, PowerPoint and Markdown, \
     and show to point the user to results. Use list_functions or check_formulas to check formula support.
 
     Rules:

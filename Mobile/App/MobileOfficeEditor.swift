@@ -3,16 +3,17 @@ import QuickLook
 import SkyDocs
 import SkyFolioTheme
 import SkyOfficeEditor
+import SkyRichText
 import SkySheetFiles
-import SkyWord
+import SkySlides
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Word 的移动端宿主：页面和工具栏在三端共用的 WordEditorView，这里管预览和编辑的切换、选图片、关闭、版本历史和要用户决定的事。
-struct MobileWordEditor: View {
+/// Word、PPT 的移动端宿主：页面和工具栏在三端共用的 OfficeEditorView，这里管预览和编辑的切换、选图片、关闭、版本历史和要用户决定的事。
+struct MobileOfficeEditor<File: OfficeFile>: View {
     private enum Mode { case preview, edit }
 
-    let document: MobileWord
+    let document: MobileOffice<File>
     let open: (URL) -> Void
     let close: () -> Void
     @Environment(\.scenePhase) private var scenePhase
@@ -28,7 +29,7 @@ struct MobileWordEditor: View {
     @State private var versions: [WorkbookHistory.Version] = []
     @State private var failure: String?
 
-    init(document: MobileWord, open: @escaping (URL) -> Void, close: @escaping () -> Void) {
+    init(document: MobileOffice<File>, open: @escaping (URL) -> Void, close: @escaping () -> Void) {
         self.document = document
         self.open = open
         self.close = close
@@ -37,23 +38,23 @@ struct MobileWordEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker(String(localized: "Word View"), selection: $mode) {
+            Picker(String(localized: "Document View"), selection: $mode) {
                 Text(String(localized: "Preview")).tag(Mode.preview)
                 Text(String(localized: "Edit")).tag(Mode.edit)
             }
             .pickerStyle(.segmented)
             .padding(8)
-            .accessibilityIdentifier("word-mode")
+            .accessibilityIdentifier("\(File.tag)-mode")
             notices
             ZStack {
                 // 编辑器一直留着：来回切换不丢光标和滚动位置。
-                WordEditorView(editor: document.editor, chooseImage: { choosingImage = true })
+                OfficeEditorView(editor: document.editor, chooseImage: { choosingImage = true })
                     .opacity(mode == .edit ? 1 : 0)
                     .allowsHitTesting(mode == .edit)
                     .accessibilityHidden(mode != .edit)
                 if mode == .preview {
                     // 存过一次就重新读一次文件。
-                    WordSystemPreview(access: document.access).id(document.savedCount).accessibilityIdentifier("word-preview")
+                    OfficeSystemPreview(access: document.access).id(document.savedCount).accessibilityIdentifier("\(File.tag)-preview")
                 }
             }
         }
@@ -107,7 +108,7 @@ struct MobileWordEditor: View {
             photo = nil
             Task { insert((try? await item.loadTransferable(type: Data.self)).flatMap(EditorPicture.prepared)) }
         }
-        .alert(String(localized: "Word"), isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+        .alert(File.kind == .slides ? String(localized: "PowerPoint") : String(localized: "Word"), isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button(String(localized: "OK")) {}
         } message: { Text(failure ?? "") }
         .confirmationDialog(String(localized: "Another app changed this file"), isPresented: $showConflict, titleVisibility: .visible) {
@@ -124,7 +125,7 @@ struct MobileWordEditor: View {
             }
             Button(String(localized: "Cancel"), role: .cancel) {}
         }
-        .confirmationDialog(String(localized: "Restore Unsaved Word Changes?"), isPresented: $showRecovery, titleVisibility: .visible) {
+        .confirmationDialog(String(localized: "Restore Unsaved Changes?"), isPresented: $showRecovery, titleVisibility: .visible) {
             Button(String(localized: "Restore a Copy")) {
                 Task {
                     do { if let copy = try await document.openRecoveryCopy() { open(copy) } } catch { failure = error.localizedDescription }
@@ -177,8 +178,8 @@ struct MobileWordEditor: View {
     }
 
     private func insert(_ data: Data?) {
-        guard let data else { failure = WordEditError.unsupportedImage.localizedDescription; return }
-        document.session.edit(String(localized: "Insert Picture")) { WordSelection(at: try $0.insertImage(data, description: "", in: $1)) }
+        guard let data else { failure = EditError.unsupportedImage.localizedDescription; return }
+        document.editor.insertPicture(data)
     }
 
     private func saveCopy() {
@@ -189,12 +190,18 @@ struct MobileWordEditor: View {
 
     private func requestClose() {
         hideKeyboard()
-        Task { if await document.finish() { close() } else { showClose = true } }
+        Task {
+            guard await document.takeInput() else {
+                failure = String(localized: "Your last edit is still being processed. Wait a moment, then close the document again.")
+                return
+            }
+            if await document.finish() { close() } else { showClose = true }
+        }
     }
 }
 
-/// 系统的文档预览：版面最接近 Word，只能看。
-struct WordSystemPreview: UIViewControllerRepresentable {
+/// 系统的文档预览：版面最接近 Word、PowerPoint，只能看。
+struct OfficeSystemPreview: UIViewControllerRepresentable {
     let access: DocumentFileAccess
 
     func makeCoordinator() -> Coordinator { Coordinator(access: access) }

@@ -1,7 +1,9 @@
 import AppKit
 import SkyDocs
+import SkyDocumentPreview
 import SkyOfficeEditor
 import SkySheetFiles
+import SkySlides
 import SkyWord
 import UniformTypeIdentifiers
 
@@ -20,44 +22,111 @@ protocol OfficeSaving: AnyObject {
 
 extension DocumentSaver: OfficeSaving {}
 
-/// 能改、自动保存、存成一个包的文档（Word）在 Mac 上共用的一半：保存、另存、冲突、版本历史、外面改动、崩溃恢复。
-/// 规矩和 Markdown、表格一样（设计第十节）；内容怎么读、怎么换由子类说。
+/// Word 和 PPT。两种文件的规矩完全一样，差别都在 `OfficeContent` 里；分成两个类只因为系统按类找文件类型。
+@objc(WordDocument)
+final class WordDocument: OfficeDocument {
+    override class var file: any OfficeFile.Type { WordFile.self }
+}
+
+@objc(SlideDocument)
+final class SlideDocument: OfficeDocument {
+    override class var file: any OfficeFile.Type { SlideFile.self }
+}
+
+/// 能改、自动保存、存成一个包的文档在 Mac 上的样子：打开、保存、另存、冲突、版本历史、外面改动、崩溃恢复。
+/// 规矩和 Markdown、表格一样（设计第十节）；内容的事都在 `content` 里。
 class OfficeDocument: ReadOnlyDocument {
+    nonisolated class var file: any OfficeFile.Type { WordFile.self }
+
     var recoveryID = UUID()
     var recoveredFrom: URL?
     var recoveredRevision: Int?
     var recoveringRevision: Int?
     private var presentingConflict = false
+    private(set) var tab: OfficeTabModel?
+    var content: (any AnyOfficeContent)? { tab?.content }
+    var saving: (any OfficeSaving)? { content?.saving }
 
-    // MARK: - 子类要给的
-
-    var saving: (any OfficeSaving)? { nil }
+    override var kind: DocumentKind { Self.file.kind }
     /// 每改一次加一。
-    var revision: Int { 0 }
-    /// 还在往里打的字先交过来。没等到就返回 false：这时关掉会丢字。
-    func takeInput() -> Bool { true }
-    /// 上次没等到。当作还没存：退出时系统只问标着没存的文档。
+    var revision: Int { content?.revision ?? 0 }
+    var isComposing: Bool { content?.isComposing ?? false }
+    /// 现在的内容写成文件的字节，后台调。
+    var encoder: (@Sendable () throws -> Data)? {
+        if let content { return content.encode }
+        guard let file = snapshot?.office else { return nil }
+        return { @Sendable in try file.encoded() }
+    }
+
+    nonisolated override func load(_ url: URL) throws -> Snapshot {
+        let type = Self.file
+        return try Self.snapshot(of: DocumentBytes.read(url, limit: type.byteLimit))
+    }
+
+    nonisolated private static func snapshot(of bytes: Data) throws -> Snapshot {
+        func open<File: OfficeFile>(_ type: File.Type) throws -> Snapshot {
+            let (file, model) = try type.opened(bytes)
+            return Snapshot(bytes: bytes, model: model, markdown: nil, office: file)
+        }
+        return try open(Self.file)
+    }
+
+    override func makeWindowControllers() {
+        guard let tab = makeTab() else { return }
+        if let fileURL { startSaving(at: fileURL) }
+        host(OfficeViewController(tab: tab))
+    }
+
+    /// 建编辑器。整窗截图也走这里，只是不接自动保存。
+    func makeTab() -> OfficeTabModel? {
+        guard tab == nil, let file = snapshot?.office else { return tab }
+        func make(_ file: some OfficeFile) -> any AnyOfficeContent { OfficeContent(file, openLink: { Self.open($0) }) }
+        let content = make(file)
+        content.document = self
+        let tab = OfficeTabModel(document: self, content: content)
+        // 恢复出来的、刚新建的，直接能写。
+        if fileURL == nil || content.isBlank { tab.mode = .edit }
+        self.tab = tab
+        undoManager = content.page.view.undoManager
+        return tab
+    }
+
+    private static func open(_ link: String) {
+        guard let url = URL(string: link), ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// 从这个位置开始自动保存。
+    func startSaving(at url: URL) {
+        let isOwn = url == fileURL && saving == nil
+        content?.startSaving(at: url, bytes: (isOwn ? snapshot?.bytes : nil) ?? (try? Data(contentsOf: url)) ?? Data())
+        saveStateChanged()
+    }
+
+    func saveStateChanged() {
+        tab?.saveProblem = saving?.problem
+        if saving?.hasPendingEdits == false {
+            RecoveryCoordinator.shared.forget(self)
+            tab?.previewIsStale = true
+        }
+        WorkspaceWindowController.shared.refreshTab(for: self)
+    }
+
+    /// 上次没等到网页里最后敲的字。当作还没存：退出时系统只问标着没存的文档。
     private var missesInput = false
+
+    /// 输入法里还没定的字先定下来，再等网页把敲过的都交过来。没等到就返回 false：这时关掉会丢字。
     @discardableResult
-    final func commitInput() -> Bool {
-        missesInput = !takeInput()
+    func commitInput() -> Bool {
+        guard let content else { return true }
+        if content.isComposing { (content.page.view as Any as? NSTextInputClient)?.unmarkText() }
+        missesInput = !content.page.settle()
         return !missesInput
     }
-    /// 正在用输入法拼字。
-    var isComposing: Bool { false }
-    /// 现在的内容写成文件的字节，后台调。
-    var encoder: (@Sendable () throws -> Data)? { nil }
-    /// 存成一份新文件，返回写了什么。
-    func writeNew(to url: URL) throws {}
-    /// 从这个位置开始自动保存。
-    func startSaving(at url: URL) {}
-    /// 换成历史里的一版。
-    func restore(_ bytes: Data, title: String) throws {}
-    func saveStateChanged() { WorkspaceWindowController.shared.refreshTab(for: self) }
 
     // MARK: - NSDocument
 
-    nonisolated override class var writableTypes: [String] { DocumentKind.word.contentTypes }
+    nonisolated override class var writableTypes: [String] { file.kind.contentTypes }
     override class var autosavesInPlace: Bool { false }
     override var isDocumentEdited: Bool { missesInput || saving?.hasPendingEdits ?? (fileURL == nil && encoder != nil) }
     override var reloadBaseline: Data? { saving?.savedBytes ?? snapshot?.bytes }
@@ -126,6 +195,12 @@ class OfficeDocument: ReadOnlyDocument {
         } catch { completionHandler(error) }
     }
 
+    private func writeNew(to url: URL) throws {
+        if let content { return try content.writeNew(to: url) }
+        guard let encoder else { throw CocoaError(.fileWriteUnknown) }
+        try NewFile.write(encoder(), to: url)
+    }
+
     private func chooseNewFile(completion: @escaping (Bool) -> Void) {
         guard let window = windowForSheet else { return completion(false) }
         let type = fileType ?? Self.writableTypes[0]
@@ -192,7 +267,59 @@ class OfficeDocument: ReadOnlyDocument {
         try MainActor.assumeIsolated { try reloadDiscardingEdits() }
     }
 
-    override func didRelocate(to url: URL) { saving?.move(to: url) }
+    override func didReload(_ snapshot: Snapshot, from url: URL) {
+        guard let file = snapshot.office else { return }
+        tab?.banner = nil
+        content?.reload(file, bytes: snapshot.bytes, at: url)
+        saveStateChanged()
+        tab?.previewIsStale = true
+        RecoveryCoordinator.shared.forget(self)
+        WorkspaceWindowController.shared.refreshTab(for: self)
+    }
+
+    override func didRelocate(to url: URL) {
+        saving?.move(to: url)
+        tab?.previewIsStale = true
+    }
+
+    /// 从恢复副本读出来的，变成「（Recovered）」的未命名文档。
+    func adoptRecovery(_ bytes: Data, entry: RecoveryStore.Entry) throws {
+        snapshot = try Self.snapshot(of: bytes)
+        recoveredFrom = entry.originalPath.map { URL(fileURLWithPath: $0) }
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(entry.displayName)
+        displayName = (entry.displayName as NSString).deletingPathExtension + String(localized: " (Recovered)")
+        recoveryID = entry.id
+        fileType = kind.contentType(for: entry.package ?? "") ?? kind.contentTypes[0]
+    }
+
+    // MARK: - AI
+
+    override func paintReadBlocks() { content?.markRead(readBlocks) }
+
+    /// 跳到 AI 说的那一块。系统预览里指不到某一段，换到编辑那一页。
+    func show(_ block: String) {
+        if content?.show(block) == true { tab?.mode = .edit }
+    }
+
+    /// 用户正看着哪里、选中了什么。系统预览问不出来。
+    func position() async -> MarkdownPreview.Position? { tab?.mode == .edit ? await content?.position() : nil }
+
+    func undoAIFromBanner() {
+        do { try content?.undoRound() } catch { tab?.canUndoRound = false }
+    }
+
+    // MARK: - 插图
+
+    func chooseImage() {
+        guard let window = windowForSheet, let content else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.beginSheetModal(for: window) { answer in
+            guard answer == .OK, let url = panel.url else { return }
+            guard let data = EditorPicture.data(contentsOf: url) else { self.presentError(EditError.unsupportedImage); return }
+            content.insertPicture(data)
+        }
+    }
 
     // MARK: - 关闭
 
@@ -239,7 +366,7 @@ class OfficeDocument: ReadOnlyDocument {
             alert.beginSheetModal(for: window) { [weak self] response in
                 let index = choices.indexOfSelectedItem
                 guard let self, response == .alertFirstButtonReturn, versions.indices.contains(index) else { return }
-                do { try restore(history.loadPackage(versions[index]), title: String(localized: "Restore \(versions[index].title)")) }
+                do { try content?.restore(history.loadPackage(versions[index]), title: String(localized: "Restore \(versions[index].title)")) }
                 catch { presentError(error) }
             }
         } catch { presentError(error) }
