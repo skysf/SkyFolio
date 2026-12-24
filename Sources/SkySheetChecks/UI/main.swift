@@ -11,7 +11,7 @@ application.appearance = NSAppearance(named: .aqua)
 ScreenGate.install()
 // 和正式 App 一样在任何文档之前建好，让子类成为 shared（NSDocument 的 init 会先建出一个普通的）。ui-29 用它。
 _ = WorkbookDocumentController()
-let suites = ["editing", "copy-limit", "theme", "format", "appearance", "locale", "drawing", "ai", "reader", "pdf", "workspace"]
+let suites = ["editing", "copy-limit", "theme", "format", "appearance", "locale", "drawing", "ai", "reader", "word", "pdf", "workspace"]
 let requested = CommandLine.arguments.dropFirst().first
 let selected = requested.map { [$0] } ?? suites
 Task { @MainActor in
@@ -29,7 +29,7 @@ Task { @MainActor in
         case "ai": lockedFormulaRoundChecks(); aiSessionChecks(); lockedFormulaAIChecks(); saveCopyReplaceChecks()
             await formulaSupportUIChecks()
         case "reader": await readerChecks(); await markdownEditorChecks(); await markdownMCPChecks()
-        case "word": await wordEditorChecks()
+        case "word": await wordEditorChecks(); await wordAIChecks()
         case "pdf": await pdfEditorChecks(); await pdfDocumentChecks(); await pdfAIChecks()
         case "workspace": await workspaceUIChecks(); await workspaceSnapshotChecks()
         case "drawing":

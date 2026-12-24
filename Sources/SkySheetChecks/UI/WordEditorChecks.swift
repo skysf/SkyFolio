@@ -399,7 +399,7 @@ func wordEditorChecks() async {
 
 /// 在 Word 里设了「限制编辑」的样子。
 @MainActor
-private func protectedSample(_ data: Data) throws -> Data {
+func protectedSample(_ data: Data) throws -> Data {
     let zip = try ZipArchive(data: data)
     var writer = ZipWriter()
     for entry in zip.entries {
