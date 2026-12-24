@@ -39,6 +39,8 @@ if CommandLine.arguments.contains("--workspace") {
     mcpChecks()
     claudeDesktopConfigChecks()
     workBuddyConfigChecks()
+    thirdPartyNoticeChecks()
+    boundedLineReaderChecks()
     finishChecks()
 }
 
@@ -119,6 +121,8 @@ mcpChecks()
 claudeCodeConfigChecks()
 claudeDesktopConfigChecks()
 workBuddyConfigChecks()
+thirdPartyNoticeChecks()
+boundedLineReaderChecks()
 goldenLoanChecks()
 sharedWorkbookChecks()
 displayChecks()

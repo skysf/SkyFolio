@@ -317,6 +317,14 @@ struct AIConnectionsSheet: View {
                 .font(.system(size: 12))
                 .foregroundStyle(FolioTheme.secondaryInk.color)
 
+            // 截图模式的调试版不在 App 包里，本来就没有小程序：这句话不该出现在商店截图上。
+            if let reason = AIHelper.unavailableReason, AIClientDirectory.snapshotClients == nil {
+                Text(verbatim: reason)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if let copiedKind = directory.lastCopiedKind, let prompt = directory.lastCopiedPrompt {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {

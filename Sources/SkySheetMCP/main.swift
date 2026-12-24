@@ -48,10 +48,14 @@ func process(_ message: JSONValue, waitForTools: Bool) -> JSONValue? {
     }
 }
 
-while let line = readLine(strippingNewline: true) {
-    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { continue }
-    guard let data = trimmed.data(using: .utf8), let message = try? JSONValue.decode(data) else {
+var input = BoundedLineReader(descriptor: STDIN_FILENO)
+while let next = input.next() {
+    guard case .line(let data) = next else {
+        send(MCPServerCore.error(id: .null, code: -32600, message: "Message is too large"))
+        continue
+    }
+    guard !data.allSatisfy({ $0 == 0x20 || (0x09...0x0D).contains($0) }) else { continue }
+    guard let message = try? JSONValue.decode(data) else {
         send(MCPServerCore.error(id: .null, code: -32700, message: "Parse error"))
         continue
     }

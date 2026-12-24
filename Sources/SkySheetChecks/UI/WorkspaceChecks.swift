@@ -516,6 +516,25 @@ func workspaceUIChecks() async {
                   "\(wbKind.rawValue) setup prompt guides user to Trust without delegating Trust click to agent")
         }
 
+        // 直接从安装包或系统的临时位置里跑：不给连接，说明原因。装在别的可写位置（外置硬盘、主目录）照常能连。
+        check(AIHelper.isTemporary(URL(fileURLWithPath: "/private/var/folders/x/T/AppTranslocation/AB-12/d/SkyFolio.app")),
+              "a translocated copy is temporary")
+        check(!AIHelper.isTemporary(FileManager.default.temporaryDirectory.appendingPathComponent("SkyFolio.app")),
+              "a writable location is not")
+        check(!AIHelper.isTemporary(URL(fileURLWithPath: "/Applications")), "nor is /Applications")
+        check(AIHelper.unavailableReason(temporary: true, hasHelper: false)?.contains("Applications folder") == true,
+              "says to move the app first")
+        check(AIHelper.unavailableReason(temporary: false, hasHelper: false)?.contains("no AI helper") == true, "says there is no helper")
+        checkEqual(AIHelper.unavailableReason(temporary: false, hasHelper: true), nil, "nothing to say when it can connect")
+        // 断开以后配置里还有 skyfolio 才算失败；本来就没有时 claude 也报非零，不算。
+        let stillThere = Data(#"{"mcpServers":{"skyfolio":{"command":"/x/skyfolio-mcp"}}}"#.utf8)
+        check(ClaudeCodeSetup.disconnectFailure(exit: 1, configAfter: stillThere)?.contains("exited with 1") == true,
+              "a failed disconnect is reported")
+        checkEqual(ClaudeCodeSetup.disconnectFailure(exit: 1, configAfter: Data("{}".utf8)), nil, "nothing left: disconnected")
+        // 关于窗口带着第三方许可的全文。
+        let credits = AppDelegate.credits.string
+        for notice in ThirdPartyNotice.all { check(credits.contains(notice.license), "About shows \(notice.name)'s license") }
+
         // 独立 Gemini CLI 与 Antigravity 保持各自署名；WorkBuddy CLI 握手上报服务名 "skyfolio" 时不污染 Other AI，
         // 且无法归属时写入切回中性 "AI" 而不继承上一位客户端的署名和模型。
         checkEqual(AIAuthorship.brand(ofClient: "gemini-cli"), "Gemini", "standalone Gemini CLI keeps Gemini brand")

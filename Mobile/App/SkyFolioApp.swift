@@ -52,11 +52,13 @@ private struct MobileFolderKey: Equatable {
 private enum MobileActiveSheet: Identifiable {
     case newFile
     case newProject
+    case about
 
     var id: Int {
         switch self {
         case .newFile: 1
         case .newProject: 2
+        case .about: 3
         }
     }
 }
@@ -215,6 +217,8 @@ struct DocumentLibrary: View {
                         pendingFolderPicker = true
                     }
                 )
+            case .about:
+                MobileAbout()
             }
         }
         .onAppear {
@@ -440,6 +444,10 @@ struct DocumentLibrary: View {
         .background(FolioTheme.paper.color)
         .navigationTitle(String(localized: "SkyFolio"))
         .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(String(localized: "About SkyFolio"), systemImage: "info.circle") { activeSheet = .about }
+                    .accessibilityIdentifier("about")
+            }
             ToolbarItem(placement: .primaryAction) {
                 if !markdownRecoveries.isEmpty {
                     Button(String(localized: "Recovered Markdown"), systemImage: "clock.arrow.circlepath") { showMarkdownRecoveries = true }

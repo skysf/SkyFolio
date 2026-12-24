@@ -41,10 +41,11 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if AIHelper.url == nil {
-                    Text("This copy of SkyFolio has no AI helper inside, so AI apps cannot connect to it.")
+                if let reason = AIHelper.unavailableReason {
+                    Text(verbatim: reason)
                         .font(.caption)
                         .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     LabeledContent("Claude Code") {
                         HStack(spacing: 8) {
