@@ -51,6 +51,15 @@ if CommandLine.arguments.contains("--workspace") {
     finishChecks()
 }
 
+// 拿一整个文件夹的 .pptx 试着打开、乱改、存出来，另外用别的程序检查。
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--try-slides" {
+    trySlides(in: URL(fileURLWithPath: CommandLine.arguments[2]))
+    finishChecks()
+}
+if CommandLine.arguments.contains("--slide-editing") {
+    slideChecks()
+    finishChecks()
+}
 if CommandLine.arguments.contains("--word-editing") {
     wordChecks()
     wordEditChecks()

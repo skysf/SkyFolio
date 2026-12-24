@@ -354,7 +354,7 @@ func wordEditChecks() {
     }
 
     group("word editing: large pastes") {
-        let session = WordEditSession(try WordDoc("<w:p><w:r><w:t>selected</w:t></w:r></w:p>").file)
+        let session = EditSession(try WordDoc("<w:p><w:r><w:t>selected</w:t></w:r></w:p>").file)
         let paragraph = session.file.bodyParagraphs[0]
         @MainActor func paste(_ blocks: [[String: Any]]) { _ = session.handle(["type": "paste", "data": "x", "blocks": blocks, "start": [paragraph, 0], "end": [paragraph, 8]]) }
         func row(_ columns: Int) -> [[[String: Any]]] { (0..<columns).map { [["t": "c\($0)"]] } }
@@ -374,7 +374,7 @@ func wordEditChecks() {
     }
 
     group("word editing: going back over a restored version") {
-        let session = WordEditSession(try WordDoc("<w:p><w:r><w:t>now</w:t></w:r></w:p>").file)
+        let session = EditSession(try WordDoc("<w:p><w:r><w:t>now</w:t></w:r></w:p>").file)
         var updates: [[String: Any]] = []
         session.onUpdate = { updates.append($0) }
         session.replace(with: try WordDoc("<w:p><w:r><w:t>then</w:t></w:r></w:p>").file, title: "Restore", keepsUndo: true)

@@ -132,7 +132,8 @@ extension WordFile {
             guard draft.root(part) != nil else { throw EditError.unsupportedPlace }
             return part
         }
-        let part = draft.newPartName(folder + "numbering", "xml")
+        let usual = folder + "numbering.xml"
+        let part = draft.has(usual) ? draft.newPartName(folder + "numbering", "xml") : usual
         let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
             + "<w:numbering xmlns:w=\"\(wordNamespace)\"/>"
         draft.add(try MarkupTree(Data(xml.utf8)), as: part)

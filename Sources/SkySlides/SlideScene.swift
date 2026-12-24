@@ -66,7 +66,7 @@ struct SlideScene {
         }
         layout = linked(part, "slideLayout")
         // 备注页直接连母版，没有版式。
-        master = layout.flatMap { linked($0.part, "slideMaster") } ?? linked(part, "notesMaster")
+        master = layout.flatMap { linked($0.part, "slideMaster") } ?? linked(part, "slideMaster") ?? linked(part, "notesMaster")
         func override(_ root: MarkupElement?) -> MarkupElement? { root?.find("clrMapOvr")?.elements.first { $0.local == "overrideClrMapping" } }
         let themeRoot = (master.flatMap { file.linked($0.part, "theme") } ?? file.linked(file.main, "theme")).flatMap { file.draft.root($0) }
         theme = SlideTheme(theme: themeRoot, map: master?.root.find("clrMap"), override: override(root) ?? override(layout?.root))

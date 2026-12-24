@@ -13,6 +13,8 @@ public struct PackageDraft: Sendable {
 
     public let package: OPCPackage
     private var trees: [String: MarkupTree] = [:]
+    /// 打开时的样子：和现在的共用没动过的元素，不多占地方。
+    private var originals: [String: MarkupElement] = [:]
     private var changed: Set<String> = []
     private var binaries: [String: Data] = [:]
     /// 新部件按加入的先后写，每次写出来都一样。
@@ -31,7 +33,9 @@ public struct PackageDraft: Sendable {
     /// 读进来（只读一次）。打开时把要用的部件都读好，后面取就不用再碰压缩包。
     public mutating func load(_ part: String, maxBytes: Int = 16 * 1024 * 1024) throws {
         guard trees[part] == nil else { return }
-        trees[part] = try MarkupTree(package.data(part, maxBytes: maxBytes))
+        let tree = try MarkupTree(package.data(part, maxBytes: maxBytes))
+        trees[part] = tree
+        originals[part] = tree.root
     }
 
     public func root(_ part: String) -> MarkupElement? { trees[part]?.root }
@@ -166,11 +170,34 @@ public struct PackageDraft: Sendable {
         return seen
     }
 
+    /// 正文里提到的关系编号（`r:id`、`r:embed`……，老式绘图是 `o:relid`）。
+    private static func references(in element: MarkupElement, into ids: inout Set<String>) {
+        for attribute in element.attributes where attribute.namespace == .relationships || attribute.local == "relid" { ids.insert(attribute.value) }
+        for child in element.elements { references(in: child, into: &ids) }
+    }
+
+    /// 正文里不再提到的关系拿掉：删了一张图、一个链接，图和网址不能还留在文件里。原来就没人提到的不动；
+    /// 自己加的里只看图片和链接，别的（版式、备注页）本来就不写在正文里。
+    private mutating func dropUnusedRelationships() throws {
+        for part in changed where !part.hasSuffix(".rels") {
+            let known = relationships(of: part)
+            guard !known.isEmpty, let root = root(part) else { continue }
+            var now: Set<String> = [], before: Set<String> = []
+            Self.references(in: root, into: &now)
+            if let original = originals[part] { Self.references(in: original, into: &before) }
+            let old = Set(((try? package.relationships(of: part)) ?? []).map(\.id))
+            for link in known where !now.contains(link.id) {
+                if before.contains(link.id) || (!old.contains(link.id) && (link.hasType("image") || link.hasType("hyperlink"))) { try disconnect(part, link.id) }
+            }
+        }
+    }
+
     public func encoded() throws -> Data {
         guard !isUntouched else { return package.zip.data }
         var draft = self
+        try draft.dropUnusedRelationships()
         // 删掉一页、一张图，它的内容不能还留在文件里：原来连得上、现在谁也不连的部件一起拿掉。原来就没人连的不动。
-        let before = reachable { (try? package.relationships(of: $0)) ?? [] }, after = reachable { relationships(of: $0) }
+        let before = reachable { (try? package.relationships(of: $0)) ?? [] }, after = reachable { draft.relationships(of: $0) }
         let orphans = before.subtracting(after).filter { package.has($0) }
         var removed = Set(orphans)
         for part in orphans where package.has(OPCPackage.relationshipsPart(for: part)) { removed.insert(OPCPackage.relationshipsPart(for: part)) }

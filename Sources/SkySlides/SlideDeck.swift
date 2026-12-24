@@ -106,6 +106,7 @@ extension SlideFile {
         }
         let part = try addPart(Self.slideRoot(shapes, like: root, names: names), named: folder + "slides/slide", type: Self.slideType)
         _ = try draft.connect(part, to: layout, type: "slideLayout")
+        recent = part
         return try register(part, after: slide)
     }
 

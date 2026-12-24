@@ -8,7 +8,8 @@ public enum BlankPresentation {
     public static func data(markdown: String = "") throws -> Data {
         var file = try SlideFile(package())
         let blocks = RichMarkdown.blocks(markdown)
-        if blocks.isEmpty { try file.addSlide(after: nil, layout: file.layouts.first?.part) } else { try file.addSlides(blocks, after: nil) }
+        try file.addSlides(blocks, after: nil)
+        if file.slides.isEmpty { try file.addSlide(after: nil, layout: file.layouts.first?.part) }
         return try file.encoded()
     }
 

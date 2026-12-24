@@ -50,7 +50,7 @@ public struct SlideFile: Sendable {
     /// 页的宽高（磅）。
     public let size: (width: Double, height: Double)
     /// 上一次改的是哪个部件：接着改多半还是它，先从它找起。
-    private var recent: String?
+    var recent: String?
 
     public init(_ data: Data) throws {
         guard data.count <= Self.byteLimit else { throw DocumentReadError.tooLarge }
@@ -153,11 +153,15 @@ public struct SlideFile: Sendable {
     }
 
     func place(of id: Int) -> Place? {
-        var parts = slides.map(\.part)
-        if let recent, let index = parts.firstIndex(of: recent) { parts.swapAt(0, index) }
-        for part in parts.flatMap({ [$0, notes(of: $0)].compactMap { $0 } }) {
-            if let path = draft.root(part)?.path(to: id, descend: { !Self.isParagraph($0) }), path.count > 1 { return Place(part: part, path: path) }
+        func search(_ part: String) -> Place? {
+            guard let path = draft.root(part)?.path(to: id, descend: { !Self.isParagraph($0) }), path.count > 1 else { return nil }
+            return Place(part: part, path: path)
         }
+        // 接着改多半还在同一页。
+        if let recent, let found = search(recent) { return found }
+        let parts = slides.map(\.part)
+        for part in parts where part != recent { if let found = search(part) { return found } }
+        for part in parts { if let notes = notes(of: part), notes != recent, let found = search(notes) { return found } }
         return nil
     }
 

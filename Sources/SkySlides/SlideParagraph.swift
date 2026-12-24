@@ -108,8 +108,11 @@ struct SlideParagraph {
 
     mutating func delete(_ range: Range<Int>) {
         guard !range.isEmpty else { return }
+        // 只删到半个字（表情符号是两截）的，整个删掉。
+        let units = Array(text.utf16)
+        func isInside(_ offset: Int) -> Bool { units.indices.contains(offset) && UTF16.isTrailSurrogate(units[offset]) }
         let lower = cut(at: range.lowerBound).index
-        let upper = cut(at: range.upperBound).index
+        let upper = cut(at: isInside(range.upperBound) ? range.upperBound + 1 : range.upperBound).index
         guard lower < upper else { return }
         // 删光了，段落标记接着用原来的格式，再打字不会变样。
         if lower == 0, upper == items.count, let look = items.first(where: { $0.look != nil })?.look { end = renamed(look, "endParaRPr") }

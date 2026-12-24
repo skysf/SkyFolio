@@ -69,20 +69,21 @@ extension SlideFile {
     /// 动画里提到这些形状的那几步一起拿掉；一组空了，组也不留；全空了，整段都不要。
     private static func timing(_ element: MarkupElement, without gone: Set<String>) -> MarkupElement? {
         func mentions(_ element: MarkupElement) -> Bool { element.family.contains { $0.local == "spTgt" && gone.contains($0["spid"] ?? "") } }
-        let kept = element.rewritten { element in
-            guard element.namespace == .presentation else { return element }
-            switch element.local {
-            case "set", "anim", "animClr", "animEffect", "animMotion", "animRot", "animScale", "cmd", "audio", "video": return mentions(element) ? nil : element
-            case "bldP", "bldDgm", "bldOleChart", "bldGraphic": return gone.contains(element["spid"] ?? "") ? nil : element
-            case "childTnLst", "bldLst": return element.elements.isEmpty ? nil : element
-            // 里面的动作没了，或者靠点那个形状触发的：这一步也没了。
-            case "cTn": return element.find("childTnLst") == nil || element.find("stCondLst").map(mentions) == true ? nil : element
-            case "par", "seq", "excl": return element.find("cTn") == nil ? nil : element
-            case "tnLst": return element.elements.isEmpty ? nil : element
-            default: return element
-            }
+        guard element.namespace == .presentation else { return element }
+        switch element.local {
+        // 最里面的一个个动作，和「这个形状有动画」的登记。
+        case "set", "anim", "animClr", "animEffect", "animMotion", "animRot", "animScale", "cmd", "audio", "video": return mentions(element) ? nil : element
+        case "bldP", "bldDgm", "bldOleChart", "bldGraphic": return gone.contains(element["spid"] ?? "") ? nil : element
+        // 靠点那个形状触发的一整步。
+        case "cTn" where element.find("stCondLst").map(mentions) == true: return nil
+        case "timing", "tnLst", "par", "seq", "excl", "cTn", "childTnLst", "subTnLst", "bldLst":
+            // 里面原来有东西、现在空了的，这一层也没了。
+            let kept = element.with(children: element.children.compactMap { node in node.element.map { timing($0, without: gone).map { .element($0) } } ?? node })
+            let needs = ["timing": "tnLst", "par": "cTn", "seq": "cTn", "excl": "cTn", "cTn": "childTnLst"][element.local]
+            if let needs { return element.find(needs) != nil && kept.find(needs) == nil ? nil : kept }
+            return kept.elements.isEmpty ? nil : kept
+        default: return element
         }
-        return kept.flatMap { $0.find("tnLst") == nil ? nil : $0 }
     }
 
     // MARK: - 加
