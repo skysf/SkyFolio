@@ -47,7 +47,7 @@
   不带参数就是全部 Mac 自检，重，默认交给 CI。
   移动端失败的用例会在同一台模拟器上自动再跑一次，重跑才过的在 PR 上标黄色警告。模拟器的「文件」服务自己交不出所选文件时
   （系统日志里 FP -1005），选文件那条只记警告、不判失败；怎么认定写在 `scripts/check-ios.sh`。
-  后台 UI 自检用 `nice -n 10 scripts/check-ui.sh [editing|copy-limit|theme|format|appearance|locale|drawing|ai|reader|pdf|workspace]`，不给套件就全跑。
+  后台 UI 自检用 `nice -n 10 scripts/check-ui.sh [editing|copy-limit|theme|format|appearance|locale|drawing|ai|reader|word|pdf|workspace]`，不给套件就全跑。
   在 `Sources/SkySheetChecks/UI/` 加断言，再到唯一套件入口 `UI/main.swift` 注册；SPM 换入口编译同一份 App 源文件，
   不启动文档恢复或 MCP、不接系统剪贴板。
 - 公式支持情况查询：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --formula-support`，覆盖函数目录、兼容性诊断、共享公式和 MCP 协议；App 的分派、查询和跳转随 `nice -n 10 scripts/check-ui.sh ai` 检查。
@@ -55,6 +55,11 @@
   `xlsx/tests/calc_tests` 下载到临时目录，跑 `nice -n 10 .build/debug/SkySheetChecks --compare-excel <目录>`，它列出每一条和 Excel
   不一样的（分几个子目录同时跑，一分钟内完）。剩下的差异是哪几类，见 `docs/plans/2026-12-24-excel-formulas.md`「对照」。
 - Markdown 编辑：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --markdown-writing`，核对字节往返、保存、恢复和 MCP 清单。Mac 编辑器和 MCP 分派用 `nice -n 10 scripts/check-ui.sh reader`。
+- Word 编辑：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --word-editing`，覆盖无损往返、每种编辑、几千次随机乱改（改完存盘、
+  读回来核对）和 8,000 段长文档的速度。网页编辑器和 AI 改 Word 用 `nice -n 10 scripts/check-ui.sh word`：字由系统的文字输入接口打进
+  从不上屏的窗口，和用户打字走同一条路，也有拼音输入。改了 `SkyOfficeEditor/EditorScript.swift` 必须跑它。
+- 界面自检卡住时：5 分钟没有一项做完，它会打印卡在哪一组、各线程停在哪，然后失败退出（`Harness.swift` 的 `startWatchdog`）。
+  2026-12-24 有一轮 CI 就卡了 45 分钟才超时，本机连跑 6 遍没重现，原因还没找到；再出现时看这份输出。
 - 文档预览：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --readers`，覆盖 Markdown、Word、
   MCP、共用 OPC/XML 影响的工作簿读写。Mac 离屏预览和实际 MCP 分派用 `nice -n 10 scripts/check-ui.sh reader`。
 - PDF：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --pdf`，覆盖导出（旋转、裁剪框、图片方向、链接、表单、目录、只导出部分页、数字签名）、
@@ -87,8 +92,8 @@
     不建真工作区窗口（它读写窗口位置的 UserDefaults，拍完核对没建过）；AI 卡片不读别的 App 的配置；不启动 MCP 桥。
     2026-12-17 用 `CFFIXED_USER_HOME` 指到空目录跑过，主目录下一个文件都没写。
   - 网页画在别的进程里，`cacheDisplay` 拍到的是空白：Markdown 预览等网页加载、排完版，用 `WKWebView.takeSnapshot`
-    拿到它自己画的图，盖到整窗位图的同一位置。Word 在 App 里是 Quick Look（QLPreviewView），同样拍不到：
-    截图时用 `qlmanage -p -o` 让 Quick Look 把文件转成它自己显示用的 HTML，放进同样大小的网页里再拍，
+    拿到它自己画的图，盖到整窗位图的同一位置。Word 的 Preview 那一页是 Quick Look（QLPreviewView），同样拍不到
+    （要拍编辑那一页加 `--word-mode edit`）：截图时用 `qlmanage -p -o` 让 Quick Look 把文件转成它自己显示用的 HTML，放进同样大小的网页里再拍，
     所以页边、居中和真窗口可能略有出入。不含标题栏（离屏窗口不是前台窗口，红绿灯只会画成灰色），要窗框的话设计时自己加。
   - 后台自检 `nice -n 10 scripts/check-ui.sh workspace` 会离屏拍一张分屏，核对预览里真有字、输入文件不变、状态都在临时目录。
 - 商店截图（作者 2026-12-17 定的风格：SkyFolio 配色的背景、深蓝大标题、一行说明、带阴影的窗口，窗口里是 App 真实的画面）：

@@ -96,7 +96,24 @@ final class RecoveryCoordinator {
                 finished.withLock { $0.append((entry.id, revision, saved)) }
             }
         }
-
+        for case let document as OfficeDocument in NSDocumentController.shared.documents {
+            guard document.isDocumentEdited, let encode = document.encoder else {
+                if document.recoveredRevision != nil || document.recoveringRevision != nil { forget(document) }
+                continue
+            }
+            let revision = document.revision
+            guard document.recoveredRevision != revision, document.recoveringRevision != revision else { continue }
+            document.recoveringRevision = revision
+            let source = document.fileURL ?? document.recoveredFrom
+            let entry = RecoveryStore.Entry(id: document.recoveryID, originalPath: source?.path, displayName: document.displayName, savedAt: Date(),
+                                            package: source.map { $0.pathExtension.lowercased() }.flatMap { ["docx", "docm", "dotx"].contains($0) ? $0 : nil } ?? "docx")
+            let store = self.store
+            let finished = self.finished
+            queue.async {
+                let saved = (try? encode()).map { (try? store.save($0, entry: entry)) != nil } ?? false
+                finished.withLock { $0.append((entry.id, revision, saved)) }
+            }
+        }
     }
 
     /// 后台写完的结果记到文档上：写成的那一版才算写好；没写成的放开，下一轮再写。文档已经存了、关了（forget 过）
@@ -109,12 +126,17 @@ final class RecoveryCoordinator {
         guard !results.isEmpty else { return }
         let documents = NSDocumentController.shared.documents.compactMap { $0 as? WorkbookDocument }
         let textDocuments = NSDocumentController.shared.documents.compactMap { $0 as? MarkdownDocument }
+        let officeDocuments = NSDocumentController.shared.documents.compactMap { $0 as? OfficeDocument }
         for result in results {
             if let document = documents.first(where: { $0.recoveryID == result.id }),
                document.recoveringRevision == result.revision {
                 document.recoveringRevision = nil
                 if result.saved { document.recoveredRevision = result.revision }
             } else if let document = textDocuments.first(where: { $0.recoveryID == result.id }),
+                      document.recoveringRevision == result.revision {
+                document.recoveringRevision = nil
+                if result.saved { document.recoveredRevision = result.revision }
+            } else if let document = officeDocuments.first(where: { $0.recoveryID == result.id }),
                       document.recoveringRevision == result.revision {
                 document.recoveringRevision = nil
                 if result.saved { document.recoveredRevision = result.revision }
@@ -135,6 +157,12 @@ final class RecoveryCoordinator {
         forget(id: document.recoveryID)
     }
 
+    func forget(_ document: OfficeDocument) {
+        document.recoveredRevision = nil
+        document.recoveringRevision = nil
+        forget(id: document.recoveryID)
+    }
+
     private func forget(id: UUID) {
         let store = self.store
         queue.async { store.remove(id) }
@@ -148,7 +176,7 @@ final class RecoveryCoordinator {
 
     func offerRestore() {
         let open = Set(NSDocumentController.shared.documents.compactMap {
-            ($0 as? WorkbookDocument)?.recoveryID ?? ($0 as? MarkdownDocument)?.recoveryID
+            ($0 as? WorkbookDocument)?.recoveryID ?? ($0 as? MarkdownDocument)?.recoveryID ?? ($0 as? OfficeDocument)?.recoveryID
         })
         let entries = store.entries().filter { leftAtLaunch.contains($0.id) && !open.contains($0.id) }
         leftAtLaunch = []
@@ -176,6 +204,14 @@ final class RecoveryCoordinator {
                 let document = MarkdownDocument()
                 let original = try OriginalText(Data(contentsOf: store.dataURL(entry)), format: format)
                 try document.adoptRecovery(original, entry: entry)
+                NSDocumentController.shared.addDocument(document)
+                document.makeWindowControllers()
+                document.showWindows()
+                return
+            }
+            if entry.package != nil {
+                let document = WordDocument()
+                try document.adoptRecovery(Data(contentsOf: store.dataURL(entry)), entry: entry)
                 NSDocumentController.shared.addDocument(document)
                 document.makeWindowControllers()
                 document.showWindows()

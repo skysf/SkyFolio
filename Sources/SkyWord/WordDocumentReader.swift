@@ -23,7 +23,8 @@ final class WordDocumentReader {
         }
     }
 
-    private let package: WordPackage
+    private let package: any WordParts
+    private let names: WordBlockNames?
     private let relationships: [Relationship]
     private let styles: WordStyles
     private var numbering: WordNumbering
@@ -33,8 +34,9 @@ final class WordDocumentReader {
     var unreadable: Set<String> = []
     private var outstandingParagraph: (slot: Int, text: Text, level: Int?)?
 
-    init(package: WordPackage, main: String) throws {
+    init(package: any WordParts, main: String, names: WordBlockNames? = nil) throws {
         self.package = package
+        self.names = names
         let links = try package.relationships(of: main)
         relationships = links
         func read(_ type: String) throws -> WordElement? {
@@ -62,7 +64,7 @@ final class WordDocumentReader {
             guard stories.insert(relationship.target).inserted else { continue }
             let root = try package.read(relationship.target)
             let story = Story(relationships: try package.relationships(of: relationship.target))
-            let slot = builder.reserve(type)
+            let slot = reserve(type, for: root)
             let text = try cellText(root, block: builder.id(at: slot), story: story)
             builder.fill(slot, text: text)
         }
@@ -75,7 +77,7 @@ final class WordDocumentReader {
             try checkTime()
             if WordNamespaces.math.contains(node.namespace) {
                 flushParagraph()
-                let slot = builder.reserve(.unsupported)
+                let slot = reserve(.unsupported, for: node)
                 builder.fill(slot, text: unsupported("Word equation"))
             }
             guard node.isWord else { continue }
@@ -84,7 +86,7 @@ final class WordDocumentReader {
                 try paragraph(node, story: story)
             case "tbl":
                 flushParagraph()
-                let slot = builder.reserve(.table)
+                let slot = reserve(.table, for: node)
                 let table = try table(node, block: builder.id(at: slot), story: story)
                 let text = table.rows.map { $0.joined(separator: " | ") }.joined(separator: "\n")
                 builder.fill(slot, text: text, markdown: tableMarkdown(table), table: table)
@@ -109,13 +111,19 @@ final class WordDocumentReader {
                 commentsInsideRemoved(node, block: lastBlockID, story: story)
             case "altChunk":
                 flushParagraph()
-                let slot = builder.reserve(.unsupported)
+                let slot = reserve(.unsupported, for: node)
                 builder.fill(slot, text: unsupported("embedded external or alternate content"))
             case "commentRangeStart", "commentRangeEnd":
                 applyCommentMarkup(node, block: nil, story: story)
             default: break
             }
         }
+    }
+
+    /// 占一个块。正在改的文档里，同一段话前后几次读出来是同一个编号（WordBlockNames）。
+    func reserve(_ kind: DocumentBlock.Kind, for node: WordElement) -> Int {
+        guard let names, let source = node.source else { return builder.reserve(kind) }
+        return builder.reserve(kind, id: names.name(of: source, kind: kind))
     }
 
     private var lastBlockID: String? {
@@ -126,7 +134,7 @@ final class WordDocumentReader {
         let properties = paragraphProperties(node)
         let level = properties.outline.flatMap { (0...8).contains($0) ? $0 + 1 : nil }
         let prior = outstandingParagraph
-        let slot = prior?.slot ?? builder.reserve(level == nil ? .paragraph : .heading)
+        let slot = prior?.slot ?? reserve(level == nil ? .paragraph : .heading, for: node)
         let paragraph = try paragraphContent(node, properties: properties, initial: prior?.text,
                                              block: builder.id(at: slot), story: story)
         outstandingParagraph = (slot, paragraph.text, prior == nil ? level : prior?.level)

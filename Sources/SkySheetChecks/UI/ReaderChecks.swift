@@ -132,10 +132,9 @@ func readerChecks() async {
             try FileManager.default.copyItem(at: fixture, to: wordURL)
             let word = await tool(.openFile, ["path": .string(wordURL.path)])
             checkEqual(word["kind"]?.stringValue, "docx")
-            checkEqual(word["editable"]?.boolValue, false)
+            checkEqual(word["editable"]?.boolValue, true)
             guard let reader = AIDocumentTools.current as? WordDocument else { fail("Word opened with the wrong document type"); break }
-            checkEqual(reader.wordPreview?.previewItem?.previewItemURL?.standardizedFileURL, wordURL.standardizedFileURL,
-                       "Quick Look is previewing the original file")
+            checkEqual(reader.tab?.mode, .preview, "opens in the system preview")
             let context = await tool(.describeDocument)
             checkEqual(context["user_is_on"]?.isNull, true, "Quick Look has no block position")
             switch name {
@@ -145,7 +144,8 @@ func readerChecks() async {
                 let found = await tool(.findInDocument, ["document": .string(wordURL.path), "query": "Bottom right"])
                 checkEqual(found["matches"]?.arrayValue?.first?["block"]?.stringValue, "t1")
                 let show = await tool(.show, ["block": "t1"])
-                checkEqual(show["navigation_available"]?.boolValue, false)
+                checkEqual(show["navigation_available"]?.boolValue, true)
+                checkEqual(reader.tab?.mode, .edit, "a block can be pointed to on the editing page")
             case "WordFootnotes", "WordComments", "WordRevisions":
                 let extra: JSONValue = ["WordFootnotes": "footnotes", "WordComments": "comments", "WordRevisions": "revisions"][name]!
                 let read = await tool(.readDocument, ["include": .array([extra])])

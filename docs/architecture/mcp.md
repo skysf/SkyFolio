@@ -98,7 +98,9 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skyfolio-mcp ─�
 15. **文档**：`get_status` 的 `documents` 和 `workbooks` 各自记录当前文件。文档用 `describe_document` 查目录和表格，
    `read_document` 按章节或块范围读取，用 `next` 接着读。表格用 `table` 按格子取，`next_row` 从下一页接续。
    Word 的脚注、尾注、批注和修订通过 `include` 请求。Markdown 的已读块在这一轮用紫线标记，`show` 可以定位。
-   Word 保持只读，`show` 将系统预览移到前面。
+   Word 也能改（2026-12-24 起），规矩和 Markdown 一样：`expect` 对的是 `read_document` 给的写法或指纹，一处对不上整批不做；
+   一次调用一步撤销，用户中间改过的不许整轮撤。给 AI 看的是 Markdown 写法（列表带编号），`replace_text` 的 `find` 认的是不带记号的原文。
+   `show` 指到某一段时换到编辑那一页，系统预览里指不到。限制编辑、有数字签名的，`editable` 是 false，`edit_document` 说明原因。
    PDF 只读，用同一套工具，不加新的。每页是一个二级标题 `Page N`（N 是文件里的第几页，不是印在页脚的页码），`read_document` 按页读，
    `show` 翻到那一页。没有文字层的页（扫描件、只有图或空白）写进 `unreadable_types`，正文里那一页也有一个 `unsupported` 块，
    不许让 AI 当成空白页；`find_in_document` 搜不到这些页。写在页面上的字（FreeText）和填了值的表单字段跟着那一页的正文，

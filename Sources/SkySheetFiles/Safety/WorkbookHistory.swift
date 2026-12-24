@@ -93,6 +93,15 @@ public struct WorkbookHistory: Sendable {
                    textFormat: source.format, openedFormat: opened?.format)
     }
 
+    /// Word 这类包：没改过的部件和上一版共用磁盘内容，一份带图的文档改一百次也只存一份图。
+    func recordPackage(id: UUID, title: String, aiRound: UUID?, bytes: Data, opened: Data?, fileName: String) throws {
+        let name = "Version." + (fileName as NSString).pathExtension.lowercased()
+        try record(id: id, title: title, aiRound: aiRound, bytes: bytes, diskBytes: bytes, opened: opened, openedName: fileName, versionName: name)
+    }
+
+    /// 某一版的原字节（Word 文档）。
+    public func loadPackage(_ version: Version) throws -> Data { try loadBytes(version) }
+
     private func record(id: UUID, title: String, aiRound: UUID?, bytes: Data, diskBytes: Data?, opened: Data?,
                         openedName: String, versionName: String, textFormat: OriginalText.Format? = nil,
                         openedFormat: OriginalText.Format? = nil) throws {
@@ -107,8 +116,8 @@ public struct WorkbookHistory: Sendable {
                 var number = existing.first.flatMap { Int($0.lastPathComponent.prefix(16)) } ?? 0
                 func append(_ id: UUID, _ title: String, _ round: UUID?, _ bytes: Data, _ name: String,
                             _ diskHash: String?, _ format: OriginalText.Format?) throws {
-                    let ranges = name.lowercased().hasSuffix(".xlsx")
-                        ? try ZipArchive(data: bytes).storageRanges : [0..<bytes.count]
+                    let isPackage = [".xlsx", ".docx", ".docm", ".dotx"].contains { name.lowercased().hasSuffix($0) }
+                    let ranges = isPackage ? try ZipArchive(data: bytes).storageRanges : [0..<bytes.count]
                     let hashes = try ranges.map { range in
                         let part = bytes.subdata(in: range)
                         let hash = Self.digest(part)

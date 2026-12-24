@@ -1,5 +1,4 @@
 import AppKit
-import Quartz
 import SkyDocs
 import SkyDocumentPreview
 import SkyMarkdown
@@ -15,6 +14,7 @@ class ReadOnlyDocument: NSDocument {
         let markdown: MarkdownDocumentContent?
         var source: OriginalText? = nil
         var pdf: ParsedPDF? = nil
+        var word: WordFile? = nil
     }
 
     // NSDocument 默认同步读；打开以后，快照只在主线程上换。
@@ -24,8 +24,9 @@ class ReadOnlyDocument: NSDocument {
     private(set) var reloadError: String?
     var reportedReload: Date?
     var markdownPreview: MarkdownPreview?
-    private(set) var wordPreview: QLPreviewView?
-    var readBlocks: Set<String> = [] { didSet { markdownPreview?.markRead(readBlocks) } }
+    var readBlocks: Set<String> = [] { didSet { paintReadBlocks() } }
+    /// AI 读过的几块在页面上标出来。
+    func paintReadBlocks() { markdownPreview?.markRead(readBlocks) }
     var kind: DocumentKind { .markdown }
 
     override class var writableTypes: [String] { [] }
@@ -68,11 +69,6 @@ class ReadOnlyDocument: NSDocument {
             markdownPreview = preview
             controller.view = preview.view
             preview.load(markdown, from: url)
-        } else if let preview = QLPreviewView(frame: .zero, style: .normal) {
-            preview.autostarts = true
-            preview.previewItem = url as NSURL
-            wordPreview = preview
-            controller.view = preview
         } else {
             controller.view = NSTextField(labelWithString: String(localized: "The system preview is unavailable."))
         }
@@ -102,10 +98,9 @@ class ReadOnlyDocument: NSDocument {
         super.presentedItemDidMove(to: newURL)
         Task { @MainActor [weak self] in
             guard let self else { return }
-            // Finder 移动后的地址也用于 Quick Look 和 Markdown 的相对链接。
+            // Finder 移动后的地址也用于 Markdown 的相对链接。
             reloadTask?.cancel()
             markdownPreview?.relocate(to: newURL)
-            wordPreview?.previewItem = newURL as NSURL
             self.didRelocate(to: newURL)
             WorkspaceWindowController.shared.refreshTab(for: self)
         }
@@ -128,7 +123,6 @@ class ReadOnlyDocument: NSDocument {
     func didRelocate(to url: URL) {}
     func didReload(_ snapshot: Snapshot, from url: URL) {
         if let markdown = snapshot.markdown { markdownPreview?.load(markdown, from: url) }
-        wordPreview?.refreshPreviewItem()
     }
 
     func scheduleReload() {
@@ -168,15 +162,5 @@ class ReadOnlyDocument: NSDocument {
         reloadedAt = Date()
         readBlocks = []
         didReload(updated, from: url)
-    }
-}
-
-@objc(WordDocument)
-final class WordDocument: ReadOnlyDocument {
-    override var kind: DocumentKind { .word }
-
-    nonisolated override func load(_ url: URL) throws -> Snapshot {
-        let bytes = try DocumentBytes.read(url, limit: DocxReader.byteLimit)
-        return Snapshot(bytes: bytes, model: try DocxReader.read(bytes), markdown: nil)
     }
 }

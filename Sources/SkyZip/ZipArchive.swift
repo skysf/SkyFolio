@@ -34,6 +34,9 @@ public struct ZipArchive: Sendable {
         self.indexByName = index
     }
 
+    /// 整个文件原来的字节。
+    public var data: Data { Data(bytes) }
+
     public func entry(named name: String) -> ZipEntry? {
         indexByName[Array(name.utf8)].map { entries[$0] }
     }

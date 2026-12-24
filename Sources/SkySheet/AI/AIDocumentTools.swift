@@ -55,12 +55,14 @@ enum AIDocumentTools {
 
     static func summary(_ document: ReadOnlyDocument, current: Bool, withPosition: Bool = true) async -> [String: JSONValue] {
         let markdown = document as? MarkdownDocument
+        let word = document as? WordDocument
         let pdf = document as? SkyPDFDocument
         // PDF 的文字可能要读好几秒：概况不等，先开始读，读完之前文字这几项给 null。
         pdf?.startReadingText()
         let model = try? openModel(document)
         let sourcePosition = withPosition ? markdown?.editor?.sourcePosition() : nil
-        let position = withPosition && sourcePosition == nil ? await document.markdownPreview?.position() : sourcePosition
+        let shownPosition = withPosition && sourcePosition == nil ? await word?.position() : nil
+        let position = withPosition && sourcePosition == nil && word == nil ? await document.markdownPreview?.position() : sourcePosition ?? shownPosition
         let selection: JSONValue
         if let position, !position.selectedText.isEmpty {
             selection = [
@@ -75,9 +77,9 @@ enum AIDocumentTools {
             "path": document.fileURL.map { .string($0.path) } ?? .null,
             "kind": .string(document.kind.rawValue),
             "current": .bool(current),
-            "editable": .bool(markdown != nil),
-            "unsaved_changes": .bool(markdown?.isDocumentEdited ?? pdf?.isDocumentEdited ?? false),
-            "save_error": (markdown?.saveErrorDescription ?? pdf?.draftError?.localizedDescription).map(JSONValue.string) ?? .null,
+            "editable": .bool(markdown != nil || word?.session?.file.lock == nil && word != nil),
+            "unsaved_changes": .bool(markdown?.isDocumentEdited ?? word?.isDocumentEdited ?? pdf?.isDocumentEdited ?? false),
+            "save_error": (markdown?.saveErrorDescription ?? word?.saving?.problem ?? pdf?.draftError?.localizedDescription).map(JSONValue.string) ?? .null,
             "title": .string((pdf == nil ? model?.title : nil) ?? label(document)),
             "blocks": .number(Double(model?.blocks.count ?? 0)),
             "tables": .number(Double(model?.blocks.count(where: { $0.table != nil }) ?? 0)),
@@ -153,6 +155,7 @@ enum AIDocumentTools {
         }
         var result: [String: JSONValue] = ["document": .string(label(document))]
         if let source { result["document_fingerprint"] = .string(AIMarkdownTools.fingerprint(source.text)) }
+        let isWord = document is WordDocument
         let includes = try arguments.stringArray("include") ?? []
         guard let kinds = try? Set(includes.map({ name in
             guard let kind = DocumentAnnotation.Kind(rawValue: name) else { throw AIToolError(name) }
@@ -165,12 +168,14 @@ enum AIDocumentTools {
                 throw AIToolError("Pass a table id from describe_document without a section, block range or next cursor.")
             }
             try readTable(table, id: model.blocks[index].id, arguments: arguments, result: &result)
-            if let text = rawBlock(model.blocks[index]) { result["fingerprint"] = .string(AIMarkdownTools.fingerprint(text)) }
+            if let text = rawBlock(model.blocks[index]) ?? (isWord ? model.blocks[index].markdown : nil) { result["fingerprint"] = .string(AIMarkdownTools.fingerprint(text)) }
             mark([model.blocks[index].id], in: document)
         } else {
             guard !arguments.has("start_row") else { throw AIToolError("start_row requires a table id.") }
             let range = try blockRange(arguments, model: model)
-            let page = try readPage(arguments, model: model, range: range, includes: kinds, rawBlock: rawBlock)
+            // Word 的块照 Markdown 写法给，指纹就是这段写法的。
+            let page = try readPage(arguments, model: model, range: range, includes: kinds,
+                                    rawBlock: isWord ? { [.paragraph, .heading, .table].contains($0.kind) ? $0.markdown : nil } : rawBlock)
             result["blocks"] = .array(page.items)
             result["annotations"] = .array(page.annotations)
             result["next"] = page.next.map(JSONValue.string) ?? .null
@@ -267,19 +272,17 @@ enum AIDocumentTools {
         if let page, let session, turnsPage { session.page = min(page, session.pageSizes.count - 1) }
         if let requested {
             if let markdown = document as? MarkdownDocument, let editor = markdown.editor { editor.show(requested) }
+            else if let word = document as? WordDocument { word.show(requested) }
             else { document.markdownPreview?.show(requested) }
         }
         let isInView = AIWorkbookTools.bringForward(document)
         makeCurrent(document)
         var result: [String: JSONValue] = ["shown": isInView ? .string(label(document)) : .null, "block": requested.map(JSONValue.string) ?? .null]
-        result["navigation_available"] = .bool(isInView && (document.markdownPreview != nil || session != nil))
+        result["navigation_available"] = .bool(isInView && (document.markdownPreview != nil || session != nil || document is WordDocument))
         if let page { result["page"] = .number(Double(page + 1)) }
         if page != nil, !turnsPage {
             result["navigation_available"] = false
             result["message"] = "The user is typing on this PDF, so SkyFolio did not turn the page."
-        }
-        if document.kind == .word {
-            result["message"] = "The Word system preview is in front. Block navigation is unavailable in this preview."
         }
         if !isInView { result["message"] = .string(AIWorkbookTools.notInView(label(document))) }
         addReloadNotice(document, to: &result)
@@ -312,6 +315,9 @@ enum AIDocumentTools {
             do { return try markdown.currentContent().model }
             catch { throw AIToolError("The current Markdown cannot be parsed. Open Source in SkyFolio.") }
         }
+        if let word = document as? WordDocument, let session = word.session {
+            do { return try session.model() } catch { throw AIToolError("SkyFolio could not read the current text of \(label(document)).") }
+        }
         guard let model = document.snapshot?.model else { throw AIToolError("This document is still opening.") }
         return model
     }
@@ -324,7 +330,7 @@ enum AIDocumentTools {
     }
 
     private static func mark(_ ids: Set<String>, in document: ReadOnlyDocument) {
-        guard !ids.isEmpty, document.markdownPreview != nil else { return }
+        guard !ids.isEmpty, document.markdownPreview != nil || document is WordDocument else { return }
         document.readBlocks.formUnion(ids)
     }
 }

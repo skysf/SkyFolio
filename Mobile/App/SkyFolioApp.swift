@@ -83,8 +83,8 @@ struct DocumentLibrary: View {
 
     @State private var book: MobileWorkbook?
     @State private var document: MobileDocument?
-    @State private var markdownRecoveries: [RecoveryStore.Entry] = []
-    @State private var showMarkdownRecoveries = false
+    @State private var recoveredDocuments: [RecoveryStore.Entry] = []
+    @State private var showRecoveries = false
     @State private var recentSessionItems: [MobileSessionItem] = []
     /// 按路径缓存当前会话中已打开的工作簿实例，切换标签再切回时保留各自的撤销栈与活动工作表。
     @State private var openWorkbooks: [String: MobileWorkbook] = [:]
@@ -449,8 +449,8 @@ struct DocumentLibrary: View {
                     .accessibilityIdentifier("about")
             }
             ToolbarItem(placement: .primaryAction) {
-                if !markdownRecoveries.isEmpty {
-                    Button(String(localized: "Recovered Markdown"), systemImage: "clock.arrow.circlepath") { showMarkdownRecoveries = true }
+                if !recoveredDocuments.isEmpty {
+                    Button(String(localized: "Recovered Documents"), systemImage: "clock.arrow.circlepath") { showRecoveries = true }
                 }
             }
             ToolbarItem(placement: .primaryAction) {
@@ -461,21 +461,21 @@ struct DocumentLibrary: View {
                 .accessibilityIdentifier("new-file")
             }
         }
-        .sheet(isPresented: $showMarkdownRecoveries) {
+        .sheet(isPresented: $showRecoveries) {
             NavigationStack {
-                List(markdownRecoveries, id: \.id) { entry in
+                List(recoveredDocuments, id: \.id) { entry in
                     Button(entry.displayName) {
                         Task {
                             do {
-                                let restored = try await MobileMarkdown.restoreRecovery(entry)
-                                showMarkdownRecoveries = false
+                                let restored = try await entry.package == nil ? MobileMarkdown.restoreRecovery(entry) : MobileWord.restoreRecovery(entry)
+                                showRecoveries = false
                                 open(restored)
                             } catch { problem = error.localizedDescription }
                         }
                     }
                 }
-                .navigationTitle(String(localized: "Recovered Markdown"))
-                .toolbar { Button(String(localized: "Done")) { showMarkdownRecoveries = false } }
+                .navigationTitle(String(localized: "Recovered Documents"))
+                .toolbar { Button(String(localized: "Done")) { showRecoveries = false } }
             }
         }
     }
@@ -558,25 +558,18 @@ struct DocumentLibrary: View {
                 }, close: { self.document = nil; refresh() })
             case .pdf(let pdf):
                 MobilePDFEditor(pdf: pdf, close: { self.document = nil; refresh() })
-            case .word:
-                WordSystemPreview(access: document.access).accessibilityIdentifier("word-preview")
+            case .word(let word):
+                MobileWordEditor(document: word, open: { url in open(url) }, close: { self.document = nil; refresh() })
+                    .id(ObjectIdentifier(word))
             }
         }
         .navigationTitle(document.access.url.lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                if case .word = document.content {
-                    Button(String(localized: "Close")) { self.document = nil; refresh() }
-                        .accessibilityIdentifier("close-document")
-                }
-            }
-        }
     }
 
     /// 异步刷新目录快照：把文件系统递归扫描放到后台线程，界面搜索与筛选只过滤内存缓存。
     private func refresh() {
-        markdownRecoveries = RecoveryStore().entries().filter { $0.textFormat != nil }
+        recoveredDocuments = RecoveryStore().entries().filter { $0.textFormat != nil || $0.package != nil }
         let snap = store.snapshot
         projects = snap.projects
         defaultStorage = snap.defaultStorage
@@ -698,9 +691,7 @@ struct DocumentLibrary: View {
         open(targetURL, bookmark: entry.bookmark, projectID: entry.projectID, parentScope: parentScope)
     }
 
-    private static let unsavedPDF = String(localized: "Your latest PDF markups aren’t saved. Retry the save or close the PDF before opening another file.")
-
-    private func openSessionItem(_ item: MobileSessionItem, pdfSaved: Bool = false) {
+    private func openSessionItem(_ item: MobileSessionItem, documentSaved: Bool = false) {
         let targetURL = item.bookmark.flatMap(WorkspaceStore.resolveBookmark) ?? item.url
         if let projectID = item.projectID, let project = projects.first(where: { $0.id == projectID }) {
             do {
@@ -717,20 +708,20 @@ struct DocumentLibrary: View {
         // 若该工作簿仍在当前会话缓存中，先核对磁盘是否被其他设备修改：未变则直接恢复原实例（保留撤销栈与活动工作表），
         // 已变化则失效缓存并从磁盘重新加载，避免展示旧值。
         let cacheKey = targetURL.standardizedFileURL.path
-        // PDF 先存好最后的标注，再照常往下走：切回工作簿要沿用原来的实例，撤销栈和活动工作表都在。
-        if !pdfSaved, case .pdf(let pdf) = document?.content, openWorkbooks[cacheKey] != nil {
+        // 正开着的文档先存好最后的改动，再照常往下走：切回工作簿要沿用原来的实例，撤销栈和活动工作表都在。
+        if !documentSaved, document != nil, openWorkbooks[cacheKey] != nil {
             let request = UUID()
             opening = request
             Task {
-                let saved = await pdf.finish()
+                let saved = await finishDocument()
                 guard opening == request else { return }
                 opening = nil
-                if saved { openSessionItem(item, pdfSaved: true) } else { problem = Self.unsavedPDF }
+                if saved { openSessionItem(item, documentSaved: true) }
             }
             return
         }
-        // 文档切换都走 open 的 Markdown、PDF 保存门槛，不能直接用工作簿缓存替换未保存的编辑器。
-        if !pdfSaved, document?.content.needsSaving == true {
+        // 文档切换都走 open 的保存门槛，不能直接用工作簿缓存替换未保存的编辑器。
+        if !documentSaved, document != nil {
             let parent = resolvedParentScope(for: item.projectID) ?? resolvedParentScope(forURL: targetURL)
             open(targetURL, bookmark: item.bookmark, projectID: item.projectID, parentScope: parent)
             return
@@ -888,6 +879,23 @@ struct DocumentLibrary: View {
         }
     }
 
+    /// 换到别的文件之前：正开着的文档最后的改动要先存好。存不了就说是哪一份，人留在原地。
+    private func finishDocument() async -> Bool {
+        switch document?.content {
+        case .markdown(let markdown):
+            if await markdown.finish() { return true }
+            problem = String(localized: "Finish or resolve the current Markdown edits before opening another file.")
+        case .word(let word):
+            if await word.finish() { return true }
+            problem = String(localized: "Finish or resolve the current Word edits before opening another file.")
+        case .pdf(let pdf):
+            if await pdf.finish() { return true }
+            problem = String(localized: "Your latest PDF markups aren’t saved. Retry the save or close the PDF before opening another file.")
+        default: return true
+        }
+        return false
+    }
+
     private func open(_ url: URL, bookmark: Data? = nil, projectID: UUID? = nil,
                       parentScope: URL? = nil, reusingAccess: DocumentFileAccess? = nil,
                       replacingEditor: Bool = false) {
@@ -904,14 +912,7 @@ struct DocumentLibrary: View {
         Task {
             defer { if opening == request { opening = nil } }
             do {
-                if case .markdown(let markdown) = document?.content, !(await markdown.finish()) {
-                    problem = String(localized: "Finish or resolve the current Markdown edits before opening another file.")
-                    return
-                }
-                if case .pdf(let pdf) = document?.content, !(await pdf.finish()) {
-                    problem = Self.unsavedPDF
-                    return
-                }
+                guard await finishDocument() else { return }
                 if kind.isWorkbook {
                     let loaded = try await MobileWorkbook.open(access)
                     if opening == request {
@@ -1101,10 +1102,7 @@ private struct MobileDocument: Sendable {
     enum Content: Sendable {
         case markdown(MobileMarkdown)
         case pdf(MobilePDF)
-        case word
-
-        /// 切到别的文件之前要先把最后的改动存好。
-        var needsSaving: Bool { if case .word = self { false } else { true } }
+        case word(MobileWord)
     }
 
     let access: DocumentFileAccess
@@ -1121,39 +1119,6 @@ private struct MobileDocument: Sendable {
             // 已经开着的那份直接沿用，画面、撤销和滚动位置都不动。
             return MobileDocument(access: content.access, content: .pdf(content), projectID: projectID)
         }
-        try await Task.detached(priority: .userInitiated) {
-            let bytes = try access.read { try DocumentBytes.read($0, limit: DocxReader.byteLimit) }
-            _ = try DocxReader.read(bytes)
-        }.value
-        return MobileDocument(access: access, content: .word, projectID: projectID)
-    }
-}
-
-private struct WordSystemPreview: UIViewControllerRepresentable {
-    let access: DocumentFileAccess
-
-    func makeCoordinator() -> Coordinator { Coordinator(access: access) }
-
-    func makeUIViewController(context: Context) -> QLPreviewController {
-        let controller = QLPreviewController()
-        controller.dataSource = context.coordinator
-        controller.delegate = context.coordinator
-        return controller
-    }
-
-    func updateUIViewController(_ controller: QLPreviewController, context: Context) {}
-
-    final class Coordinator: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
-        // 系统视图在更新正文页时也需要访问授权路径。
-        let access: DocumentFileAccess
-        init(access: DocumentFileAccess) { self.access = access }
-        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
-        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {
-            access.url as NSURL
-        }
-        nonisolated func previewController(_ controller: QLPreviewController,
-                                          editingModeFor previewItem: any QLPreviewItem) -> QLPreviewItemEditingMode {
-            .disabled
-        }
+        return MobileDocument(access: access, content: .word(try await MobileWord.open(access)), projectID: projectID)
     }
 }

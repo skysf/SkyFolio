@@ -28,7 +28,7 @@ public struct DocumentBlock: Sendable {
     public enum Kind: String, Sendable {
         case heading, paragraph, code, rule, metadata, table, image, header, footer, pageBreak, unsupported
 
-        fileprivate var prefix: String {
+        public var prefix: String {
             switch self {
             case .table: "t"
             case .image: "i"
@@ -114,9 +114,10 @@ public struct DocumentBuilder {
 
     public init() {}
 
-    public mutating func reserve(_ kind: DocumentBlock.Kind) -> Int {
+    /// `id` 不给就按先后编号。
+    public mutating func reserve(_ kind: DocumentBlock.Kind, id: String? = nil) -> Int {
         counts[kind.prefix, default: 0] += 1
-        slots.append(("\(kind.prefix)\(counts[kind.prefix, default: 0])", kind, nil))
+        slots.append((id ?? "\(kind.prefix)\(counts[kind.prefix, default: 0])", kind, nil))
         return slots.count - 1
     }
 

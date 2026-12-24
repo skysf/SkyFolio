@@ -297,6 +297,66 @@ final class ReaderUITests: XCTestCase {
         }
     }
 
+    /// 点一段文字，等到能打字：机器慢的时候，第一下会点在还没准备好的页面上。
+    @MainActor private func focus(_ text: XCUIElement, in app: XCUIApplication) {
+        let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+        for _ in 0..<4 {
+            text.tap()
+            if focused.waitForExistence(timeout: 5) { return }
+        }
+        XCTFail("no keyboard focus: " + app.debugDescription)
+    }
+
+    /// 打字、回车、加粗、表格里换格，关掉再开还在；原文件写回原处。
+    @MainActor func testEditWordDocument() throws {
+        continueAfterFailure = false
+        let sample = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/Documents/WordTable.docx")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).docx")
+        let original = try Data(contentsOf: sample)
+        try original.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let app = XCUIApplication()
+        app.open(url)
+        let edit = app.buttons["Edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 25), app.debugDescription)
+        edit.tap()
+        let page = app.webViews["word-page"].exists ? app.webViews["word-page"] : app.webViews.firstMatch
+        let above = page.staticTexts["Above"].firstMatch
+        XCTAssertTrue(above.waitForExistence(timeout: 15), app.debugDescription)
+        focus(above, in: app)
+        app.typeText("Typed ")
+        XCTAssertTrue(page.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Typed'")).firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        app.typeText("\n")
+        app.buttons["word-bold"].tap()
+        app.typeText("Bold")
+        XCTAssertTrue(page.staticTexts["Bold"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        // 系统自己放光标时会越过格子（EditorScript 的 keepTapped）：来回点几次，字都要落在点的那一格里。
+        // 不点光标已经在的地方：那样会弹出「粘贴、选择」的菜单，盖住下面的格子（2026-12-24 CI 的 iPad）。
+        for round in 1...3 {
+            page.staticTexts["Below"].firstMatch.tap()
+            page.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Top' AND label ENDSWITH 'left'")).firstMatch.tap()
+            XCTAssertTrue(app.buttons["word-table"].waitForExistence(timeout: 5), "the table menu follows the caret")
+            app.typeText("Cell")
+            let cell = page.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Top' AND label ENDSWITH 'left' AND label CONTAINS %@", String(repeating: "Cell", count: round)))
+            XCTAssertTrue(cell.firstMatch.waitForExistence(timeout: 5), "round \(round): " + app.debugDescription)
+        }
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "SkyFolio Word editor"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        app.buttons["close-document"].tap()
+        XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertNotEqual(try Data(contentsOf: url), original, "written back to where it was opened from")
+        app.open(url)
+        XCTAssertTrue(edit.waitForExistence(timeout: 25))
+        edit.tap()
+        for text in ["Typed", "Bold", "Cell"] {
+            XCTAssertTrue(page.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.waitForExistence(timeout: 15), text + app.debugDescription)
+        }
+        app.buttons["close-document"].tap()
+    }
+
     @MainActor private func renderedWordTable(in app: XCUIApplication) throws -> XCUIScreenshot {
         // 系统预览异步生成正文。只看到标题栏时截图会得到白页，所以等能读到样例的表格文字。
         let deadline = Date().addingTimeInterval(25)
