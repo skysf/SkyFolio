@@ -118,8 +118,9 @@ SkyFolio — 首次打开必读 / Read Me First
 2. 双击 SkyFolio。第一次打开时 macOS 会提示它是从互联网下载的，点「打开」。
    SkyFolio 经过 Apple 公证，以后就直接打开了。
 
-用 SkyFolio 打开表格：在访达里右键 xlsx / csv 文件 →「打开方式」→ SkyFolio；或者先打开 SkyFolio，
-在「打开」面板里选文件。每次编辑提交后会自动保存，第一次覆盖之前会备份原件。可以用 File → Version History 恢复到某一步。
+能打开：Excel（xlsx）、CSV、Word（docx）、PowerPoint（pptx）、Markdown 和 PDF。在访达里右键文件 →「打开方式」→ SkyFolio；
+或者先打开 SkyFolio，在「打开」面板里选文件。编辑会自动保存，第一次覆盖之前会备份原件。可以用 File → Version History 恢复到某一步。
+PDF 不改原件：加好文字和图片以后导出成新文件。
 连接 Claude Code 或 Claude 桌面版的聊天：SkyFolio 菜单 →「设置…」（⌘,）→ 那一行的 Connect。
 
 运行要求：Apple 芯片（M 系列）Mac，macOS 15 Sequoia 或更新版本。
@@ -132,9 +133,10 @@ SkyFolio — 首次打开必读 / Read Me First
 2. Double-click SkyFolio. The first time, macOS says it was downloaded from the internet; click Open.
    SkyFolio is notarized by Apple, so later launches open directly.
 
-To open a spreadsheet: right-click an .xlsx or .csv file in Finder → Open With → SkyFolio, or start
-SkyFolio and pick a file. Edits save automatically, with a backup before the first overwrite.
-Choose File → Version History to restore an earlier edit. To connect Claude Code or the Claude desktop app's chats, choose SkyFolio menu →
+SkyFolio opens Excel (.xlsx), CSV, Word (.docx), PowerPoint (.pptx), Markdown and PDF files. Right-click a file in
+Finder → Open With → SkyFolio, or start SkyFolio and pick a file. Edits save automatically, with a backup before the
+first overwrite. Choose File → Version History to restore an earlier edit. PDFs are never changed: add text and images,
+then export a new one. To connect Claude Code or the Claude desktop app's chats, choose SkyFolio menu →
 Settings… (Cmd+,) → Connect on that row.
 
 Requirements: an Apple silicon (M-series) Mac running macOS 15 Sequoia or later.

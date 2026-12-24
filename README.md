@@ -9,7 +9,7 @@ Mac 上 AI 在获准的工作表中所做的改动同样自动保存。历史会
 
 CSV 和 TSV 交给其他软件时带第一张表的值。本机历史另外保留公式、样式和其他工作表，需要把这些内容带到另一台设备时可以另存为 xlsx。
 
-Claude Code 通过 MCP（`skyfolio`，21 个工具）读表、跑 SQL、算公式，把结果写进紫色页签的新 sheet，原始 sheet 对它只读。
+Claude Code 通过 MCP（`skyfolio`，24 个工具）读表、跑 SQL、算公式，把结果写进紫色页签的新 sheet，原始 sheet 对它只读。
 它也能按页读 PDF 的文字，读 Word 的表格、脚注、批注和修订，在 Word、PowerPoint 和 Markdown 里改字、加段落、加页、填表格，每一步都能撤销。设置（⌘,）里点「Connect」就连上 Claude Code，
 Claude 桌面版的聊天那一行同样一点（重启一次 Claude）。
 设计见 [docs/plans/2026-10-08-skysheet-design.md](docs/plans/2026-10-08-skysheet-design.md)。
@@ -23,5 +23,5 @@ Claude 桌面版的聊天那一行同样一点（重启一次 Claude）。
 SkyFolio edits Excel (.xlsx), CSV and TSV workbooks, Word documents (.docx), PowerPoint presentations (.pptx) and Markdown, and adds text and images to PDFs (exported as a new file;
 the original never changes), on Mac, iPad and iPhone. Edits autosave with local version history, backups and read-back verification,
 and anything SkyFolio doesn't understand in a Word, PowerPoint or Excel file is kept byte for byte.
-On Mac, AI clients connect through MCP (`skyfolio`, 21 tools; Settings → Connect) to analyze spreadsheets, write
+On Mac, AI clients connect through MCP (`skyfolio`, 24 tools; Settings → Connect) to analyze spreadsheets, write
 results to new sheets, and read, search or edit documents.
