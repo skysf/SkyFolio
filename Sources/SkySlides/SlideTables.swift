@@ -15,6 +15,8 @@ struct SlideTable {
     private(set) var rows: [MarkupElement]
     private(set) var cells: [[MarkupElement]]
     private(set) var widths: [Int]
+    /// 原来的列（带着扩展标记），新加的是 nil。
+    private var columns: [MarkupElement?]
     private(set) var areas: [Area] = []
 
     /// 每行格子数对不上网格的，不认。
@@ -23,7 +25,9 @@ struct SlideTable {
         self.names = names
         rows = element.elements.filter { $0.namespace == .drawing && $0.local == "tr" }
         cells = rows.map { $0.elements.filter { $0.namespace == .drawing && $0.local == "tc" } }
-        widths = (element.find("tblGrid")?.elements ?? []).filter { $0.local == "gridCol" }.map { $0.integer("w", 0...51_206_400) ?? 0 }
+        let grid = (element.find("tblGrid")?.elements ?? []).filter { $0.namespace == .drawing && $0.local == "gridCol" }
+        columns = grid
+        widths = grid.map { $0.integer("w", 0...51_206_400) ?? 0 }
         guard !rows.isEmpty, !widths.isEmpty, cells.allSatisfy({ $0.count == widths.count }) else { return nil }
         for (r, row) in cells.enumerated() {
             for (c, cell) in row.enumerated() where !Self.isMerged(cell) {
@@ -72,6 +76,7 @@ struct SlideTable {
         // 总宽不变，别的列按比例让一点。
         let total = widths.reduce(0, +)
         widths.insert(widths[column], at: index)
+        columns.insert(nil, at: index)
         let wide = max(1, widths.reduce(0, +))
         if total > 0 { widths = widths.map { Int(Double($0) * Double(total) / Double(wide)) } }
         for position in areas.indices {
@@ -108,6 +113,7 @@ struct SlideTable {
             areas[position] = area
         }
         widths.remove(at: index)
+        columns.remove(at: index)
         for row in cells.indices { cells[row].remove(at: index) }
     }
 
@@ -117,7 +123,10 @@ struct SlideTable {
 
     func rebuilt() -> MarkupElement {
         let marks: Set = ["rowSpan", "gridSpan", "hMerge", "vMerge"]
-        let grid = names.a("tblGrid", [], widths.map { names.a("gridCol", [("w", String($0))]) })
+        let grid = (element.find("tblGrid") ?? names.a("tblGrid")).with(children: zip(columns, widths).map { column, width in
+            guard let column else { return .element(names.a("gridCol", [("w", String(width))])) }
+            return .element(column.integer("w") == width ? column : column.setting("w", String(width)))
+        })
         let new = rows.indices.map { r -> MarkupNode in
             let cells = widths.indices.map { c -> MarkupElement in
                 var cell = cells[r][c].without(attributes: marks)
@@ -131,9 +140,7 @@ struct SlideTable {
             return .element(rows[r].with(children: cells.map { .element($0) } + others))
         }
         let kept = element.children.filter { !["tblGrid", "tr"].contains($0.element?.local ?? "") }
-        let old = element.find("tblGrid")
-        let isSame = old?.elements.filter { $0.local == "gridCol" }.map { $0.integer("w") ?? 0 } == widths
-        return element.with(children: kept + [.element(isSame ? old ?? grid : grid)] + new)
+        return element.with(children: kept + [.element(grid)] + new)
     }
 }
 

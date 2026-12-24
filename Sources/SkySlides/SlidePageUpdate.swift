@@ -18,7 +18,7 @@ extension SlidePage {
                     continue
                 }
                 if let notesAfter, let first = old.file.notesBody(notesAfter), let second = file.notesBody(notesAfter), first !== second, let scene = SlideScene(file, part: notesAfter) {
-                    compareText(first, second, shape: nil, scene: scene, oldScene: SlideScene(old.file, part: notesAfter), scale: 1, plain: true, into: &update)
+                    compareText(first, second, shape: nil, scene: scene, oldScene: SlideScene(old.file, part: notesAfter), fit: Fit(), plain: true, into: &update)
                 }
             }
             return update
@@ -37,9 +37,8 @@ extension SlidePage {
 
     /// 版式、母版、主题都没动过。
     private func sharedParts(of old: SlidePage) -> Bool {
-        let own = Set(file.slides.map(\.part) + file.slides.compactMap { file.notes(of: $0.part) })
-        return old.file.draft.loadedParts.allSatisfy { part in
-            own.contains(part) || ["slideLayouts", "slideMasters", "theme"].allSatisfy { !part.contains($0) } || old.file.draft.root(part) === file.draft.root(part)
+        file.draft.changedParts.union(old.file.draft.changedParts).allSatisfy { part in
+            ["/slideLayouts/", "/slideMasters/", "/theme/"].allSatisfy { !part.contains($0) } || old.file.draft.root(part) == nil || old.file.draft.root(part) === file.draft.root(part)
         }
     }
 
@@ -65,7 +64,7 @@ extension SlidePage {
             // 只有里面的字变了：换那几段。别的（位置、填充、表格）换整个形状。
             if shape.local == "sp", let first = was[index].find("txBody"), let second = shape.find("txBody"), first.id == second.id,
                zip(was[index].elements, shape.elements).allSatisfy({ $0 === $1 || $1 === second }), first.find("bodyPr") === second.find("bodyPr"), first.find("lstStyle") === second.find("lstStyle") {
-                compareText(first, second, shape: shape, scene: scene, oldScene: nil, scale: scale(of: shape, scene: scene), plain: false, into: &update)
+                compareText(first, second, shape: shape, scene: scene, oldScene: nil, fit: fit(of: shape, scene: scene), plain: false, into: &update)
             } else {
                 patch(was[index...index], now[index...index], at: index)
             }
@@ -73,11 +72,11 @@ extension SlidePage {
         return true
     }
 
-    private func compareText(_ old: MarkupElement, _ new: MarkupElement, shape: MarkupElement?, scene: SlideScene, oldScene: SlideScene?, scale: Double, plain: Bool, into update: inout PageUpdate) {
+    private func compareText(_ old: MarkupElement, _ new: MarkupElement, shape: MarkupElement?, scene: SlideScene, oldScene: SlideScene?, fit: Fit, plain: Bool, into update: inout PageUpdate) {
         let before = Self.paragraphs(in: old), after = Self.paragraphs(in: new)
         let markers = Self.markers(in: new, shape: shape, scene: scene), was = Self.markers(in: old, shape: shape, scene: oldScene ?? scene)
         func patch(_ removed: ArraySlice<MarkupElement>, _ added: ArraySlice<MarkupElement>, at index: Int) {
-            let html = added.map { paragraph($0, marker: markers[$0.id], shape: shape, scene: scene, scale: scale, plain: plain, isDark: false) }.joined()
+            let html = added.map { paragraph($0, marker: markers[$0.id], shape: shape, scene: scene, fit: fit, plain: plain, isDark: false) }.joined()
             update.patches.append(.init(container: new.id, after: index > 0 ? after[index - 1].id : nil, remove: removed.map(\.id), html: html))
         }
         if before.map(\.id) == after.map(\.id) {
@@ -101,14 +100,14 @@ extension SlidePage {
         let place: SlideFile.Place
         let scene: SlideScene
         let shape: MarkupElement?
-        let scale: Double
+        let fit: Fit
         let isPlain: Bool
     }
 
     private func drawn(_ paragraph: Int) -> Drawn? {
         guard let place = file.place(of: paragraph), SlideFile.isParagraph(place.element), let scene = SlideScene(file, part: place.part) else { return nil }
         let isNotes = !file.slides.contains { $0.part == place.part }
-        return Drawn(place: place, scene: scene, shape: isNotes ? nil : place.textShape, scale: isNotes ? 1 : place.textShape.map { scale(of: $0, scene: scene) } ?? 1, isPlain: isNotes)
+        return Drawn(place: place, scene: scene, shape: isNotes ? nil : place.textShape, fit: isNotes ? Fit() : place.textShape.map { fit(of: $0, scene: scene) } ?? Fit(), isPlain: isNotes)
     }
 
     public func redraw(_ paragraph: Int) -> PageUpdate {
@@ -124,7 +123,7 @@ extension SlidePage {
         // 表头那一行的字是反白的，由整张表来画。
         guard drawn.place.shape?.local != "graphicFrame" else { return nil }
         let markers = Self.markers(in: drawn.place.parent, shape: drawn.shape, scene: drawn.scene)
-        return self.paragraph(drawn.place.element, marker: markers[drawn.place.element.id], shape: drawn.shape, scene: drawn.scene, scale: drawn.scale, plain: drawn.isPlain, isDark: false)
+        return self.paragraph(drawn.place.element, marker: markers[drawn.place.element.id], shape: drawn.shape, scene: drawn.scene, fit: drawn.fit, plain: drawn.isPlain, isDark: false)
     }
 
     public func tidied(_ paragraph: Int) -> String? { drawn(paragraph).flatMap(html) }

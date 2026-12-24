@@ -23,6 +23,8 @@ public struct PackageDraft: Sendable {
     public init(_ package: OPCPackage) { self.package = package }
 
     public var isUntouched: Bool { changed.isEmpty && binaries.isEmpty }
+    /// 和打开时不一样的部件，新加的也算。
+    public var changedParts: Set<String> { changed }
     /// 读进来的部件，关系文件不算。
     public var loadedParts: [String] { trees.keys.filter { !$0.hasSuffix(".rels") }.sorted() }
 

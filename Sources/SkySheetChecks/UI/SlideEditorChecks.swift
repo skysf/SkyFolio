@@ -195,6 +195,12 @@ func slideEditorChecks() async {
         checkEqual(stage.session.file.slides.count, 4)
         checkEqual(await stage.script("return document.querySelectorAll('section.card')[2].querySelector('p').textContent", as: String.self), "Third", "typing goes on in the new slide")
         checkEqual(await stage.script("const box = document.querySelectorAll('section.card')[2].getBoundingClientRect(); return box.top < innerHeight && box.bottom > 0", as: Bool.self), true, "which is in view")
+        let caret = stage.session.selection
+        stage.session.act { _ = try $0.duplicateSlide(second); return EditOutcome("Duplicate Slide") }
+        try await stage.settle()
+        checkEqual(stage.session.selection, caret, "the caret stays where it was")
+        stage.session.undo()
+        try await stage.settle()
         stage.session.act { try $0.moveSlide(second, to: 0); return EditOutcome("Move Slide") }
         try await stage.settle()
         checkEqual(try stage.session.model().blocks.filter { $0.kind == .slide }.map(\.text), ["Slide 1: Goals", "Slide 2: Plan", "Slide 3: Third", "Slide 4: Costs"])

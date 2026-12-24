@@ -200,7 +200,8 @@ extension SlideFile {
         let copy = outer.element.copied().rewritten { element in
             guard element.local == "cNvPr", element.namespace == .presentation else { return element }
             defer { next += 1 }
-            return element.setting("id", String(next))
+            // 扩展里还有一个全文件唯一的编号（creationId），复制出来的不能一样。
+            return element.setting("id", String(next)).without(["extLst"])
         }
         guard let copy, let shape = Self.isShape(copy) ? copy : Self.shapes(in: outer.parent.with(children: [.element(copy)])).first else { throw EditError.unsupportedPlace }
         var children = outer.parent.children

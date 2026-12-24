@@ -14,6 +14,9 @@
 
 ## 怎么做的
 
+> 2026-12-24 做 PPT 时，编辑会话、选区和格式改动、Markdown、AI 工具、窗口和手机宿主都抽成了两种文件共用的（`SkyRichText`、`OfficeEditor`、
+> `OfficeDocument`、`MobileOffice`、`AIOfficeTools`），改包的那一层换成了 `SkyOPC/PackageDraft`。下面说的做法不变。
+
 - **无损的树**（`SkyOPC/MarkupTree`）：每个元素记着自己在原文件里占哪一段字节，没动过的整段照抄。树不可变，改就是重建从它到根的一条路，
   所以撤销、版本历史、后台保存都直接拿着旧的那份，不用拷贝。
 - **段落摊平来改**（`SkyWord/Editing/WordParagraph`）：一段话摊成一小格一小格：字、图和脚注号（各算一个字）、看不见的标记（书签、批注边界、域代码、

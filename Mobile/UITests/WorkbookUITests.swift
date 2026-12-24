@@ -307,6 +307,50 @@ final class ReaderUITests: XCTestCase {
         XCTFail("no keyboard focus: " + app.debugDescription)
     }
 
+    /// 打开 PPT：改标题、换行加一条、加一页，关掉再开还在；原文件写回原处。
+    @MainActor func testEditPresentation() throws {
+        continueAfterFailure = false
+        let sample = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/Documents/Slides.pptx")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).pptx")
+        let original = try Data(contentsOf: sample)
+        try original.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let app = XCUIApplication()
+        app.open(url)
+        let edit = app.buttons["Edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 25), app.debugDescription)
+        edit.tap()
+        let page = app.webViews["slides-page"].exists ? app.webViews["slides-page"] : app.webViews.firstMatch
+        func shows(_ text: String, within seconds: TimeInterval = 10) -> Bool {
+            page.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.waitForExistence(timeout: seconds)
+        }
+        let title = page.staticTexts["Plan"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 15), app.debugDescription)
+        focus(title, in: app)
+        app.typeText("Typed")
+        XCTAssertTrue(shows("Typed"), app.debugDescription)
+        app.typeText("\n")
+        app.buttons["word-bold"].tap()
+        app.typeText("Under")
+        XCTAssertTrue(shows("Under"), app.debugDescription)
+        app.buttons["slides-slide"].tap()
+        app.buttons["Duplicate Slide"].tap()
+        XCTAssertTrue(page.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Under'")).element(boundBy: 1).waitForExistence(timeout: 10), app.debugDescription)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "SkyFolio slide editor"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        app.buttons["close-document"].tap()
+        XCTAssertTrue(app.buttons["new-file"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertNotEqual(try Data(contentsOf: url), original, "written back to where it was opened from")
+        app.open(url)
+        XCTAssertTrue(edit.waitForExistence(timeout: 25))
+        edit.tap()
+        XCTAssertTrue(shows("Typed", within: 15) && shows("Under"), app.debugDescription)
+        app.buttons["close-document"].tap()
+    }
+
     /// 打字、回车、加粗、表格里换格，关掉再开还在；原文件写回原处。
     @MainActor func testEditWordDocument() throws {
         continueAfterFailure = false

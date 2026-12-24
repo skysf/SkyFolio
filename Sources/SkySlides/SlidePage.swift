@@ -28,7 +28,7 @@ public struct SlidePage: EditablePage {
         html += "<div class=\"shapes\" data-c=\"\(tree.id)\">" + SlideFile.shapes(in: tree).map { shape($0, scene: scene) }.joined() + "</div></div></div></div>"
         if let part = file.notes(of: slide.part), let body = file.notesBody(part), let notes = SlideScene(file, part: part) {
             html += "<div class=\"notes\"><div class=\"label\">\(PageText.escaped(String(localized: "Notes")))</div>"
-                + "<div class=\"text\" data-edit data-c=\"\(body.id)\">" + paragraphs(of: body, shape: nil, scene: notes, scale: 1, plain: true) + "</div></div>"
+                + "<div class=\"text\" data-edit data-c=\"\(body.id)\">" + paragraphs(of: body, shape: nil, scene: notes, plain: true) + "</div></div>"
         } else if file.lock == nil {
             html += "<button class=\"add\" data-act=\"notes\">\(PageText.escaped(String(localized: "Add notes")))</button>"
         }
@@ -182,10 +182,17 @@ public struct SlidePage: EditablePage {
         func part(_ name: String) -> Double { min(0.95, max(-5, (crop?[name].flatMap(Double.init) ?? 0) / 100_000)) }
         let (left, top, right, bottom) = (part("l"), part("t"), part("r"), part("b"))
         let width = 1 / max(0.05, 1 - left - right), height = 1 / max(0.05, 1 - top - bottom)
+        var border = ""
         var style = "width:\(PageText.number(width * 100))%;height:\(PageText.number(height * 100))%;left:\(PageText.number(-left * width * 100))%;top:\(PageText.number(-top * height * 100))%;"
         if frame.flipsX || frame.flipsY { style += "transform:scale(\(frame.flipsX ? -1 : 1),\(frame.flipsY ? -1 : 1));" }
+        // 照片常带一圈边。
+        let line = element.find("spPr")?.find("ln")
+        if let color = scene.theme.color(in: line?.find("solidFill")) {
+            let width = PageText.points(max(0.5, Double(line?.integer("w", 0...20_116_800) ?? 9_525) / 12_700))
+            border = "<div class=\"crop\" style=\"border:\(width) solid \(color.css);box-sizing:border-box\"></div>"
+        }
         let radius = element.find("spPr")?.find("prstGeom")?["prst"].map { $0 == "ellipse" ? "border-radius:50%;" : $0 == "roundRect" ? "border-radius:8%;" : "" } ?? ""
-        return "<div class=\"crop\" style=\"\(radius)\"><img src=\"\(PageText.imageSource(picture, part: scene.part))\" alt=\"\(PageText.escaped(description))\" draggable=\"false\" loading=\"lazy\" style=\"\(style)\"></div>"
+        return "<div class=\"crop\" style=\"\(radius)\"><img src=\"\(PageText.imageSource(picture, part: scene.part))\" alt=\"\(PageText.escaped(description))\" draggable=\"false\" loading=\"lazy\" style=\"\(style)\"></div>" + border
     }
 
     private func box(_ label: String) -> String { "<div class=\"box\">\(PageText.escaped(label))</div>" }
@@ -236,7 +243,7 @@ public struct SlidePage: EditablePage {
                 if isDark { css += "--on:#fff;color:#fff;" }
                 let spans = ["gridSpan": "colspan", "rowSpan": "rowspan"].compactMap { name, html in cell[name].flatMap(Int.init).flatMap { $0 > 1 ? " \(html)=\"\(min(100, $0))\"" : nil } }.joined()
                 let body = cell.find("txBody")
-                html += "<td\(spans) style=\"\(css)\">" + (body.map { "<div class=\"text cell\" data-edit data-c=\"\($0.id)\">" + paragraphs(of: $0, shape: nil, scene: scene, scale: 1, isDark: isDark) + "</div>" } ?? "") + "</td>"
+                html += "<td\(spans) style=\"\(css)\">" + (body.map { "<div class=\"text cell\" data-edit data-c=\"\($0.id)\">" + paragraphs(of: $0, shape: nil, scene: scene, isDark: isDark) + "</div>" } ?? "") + "</td>"
             }
             html += "</tr>"
         }
@@ -263,13 +270,19 @@ public struct SlidePage: EditablePage {
         // 占位符空着的时候显示一句提示，网页看着字数开关。
         let hint = SlideFile.placeholder(of: element).map { " data-hint=\"\(PageText.escaped(Self.hint($0.type)))\"" } ?? ""
         return "<div class=\"text\(value("wrap") == "none" ? " nowrap" : "")\"\(isUnder ? "" : " data-edit data-c=\"\(body.id)\"" + hint) style=\"\(css)\">"
-            + paragraphs(of: body, shape: element, scene: scene, scale: scale(of: element, scene: scene)) + "</div>"
+            + paragraphs(of: body, shape: element, scene: scene, fit: fit(of: element, scene: scene)) + "</div>"
     }
 
-    /// 「溢出时缩小文字」：PowerPoint 算好的比例存在文件里。
-    func scale(of shape: MarkupElement, scene: SlideScene) -> Double {
-        let fit = scene.inheritance(shape).lazy.compactMap { $0.find("txBody")?.find("bodyPr")?.find("normAutofit") }.first
-        return min(1, max(0.1, (fit?["fontScale"].flatMap(Double.init) ?? 100_000) / 100_000))
+    /// 「溢出时缩小文字」：字缩到几成、行距减多少，PowerPoint 算好了存在文件里。
+    struct Fit: Equatable {
+        var scale = 1.0, tighter = 0.0
+    }
+
+    func fit(of shape: MarkupElement, scene: SlideScene) -> Fit {
+        // 自己说了怎么办的（不缩、撑大外框）就不看上一层的。
+        let body = scene.inheritance(shape).lazy.compactMap { $0.find("txBody")?.find("bodyPr") }.first { $0.elements.contains { $0.local.hasSuffix("Autofit") } }
+        guard let fit = body?.find("normAutofit") else { return Fit() }
+        return Fit(scale: Double(fit.integer("fontScale", 10_000...100_000) ?? 100_000) / 100_000, tighter: Double(fit.integer("lnSpcReduction", 0...60_000) ?? 0) / 100_000)
     }
 
     private static func hint(_ type: String) -> String {
@@ -283,9 +296,9 @@ public struct SlidePage: EditablePage {
 
     static func paragraphs(in body: MarkupElement) -> [MarkupElement] { body.elements.filter(SlideFile.isParagraph) }
 
-    func paragraphs(of body: MarkupElement, shape: MarkupElement?, scene: SlideScene, scale: Double, plain: Bool = false, isDark: Bool = false) -> String {
+    func paragraphs(of body: MarkupElement, shape: MarkupElement?, scene: SlideScene, fit: Fit = Fit(), plain: Bool = false, isDark: Bool = false) -> String {
         let markers = Self.markers(in: body, shape: shape, scene: scene)
-        return Self.paragraphs(in: body).map { paragraph($0, marker: markers[$0.id], shape: shape, scene: scene, scale: scale, plain: plain, isDark: isDark) }.joined()
+        return Self.paragraphs(in: body).map { paragraph($0, marker: markers[$0.id], shape: shape, scene: scene, fit: fit, plain: plain, isDark: isDark) }.joined()
     }
 
     /// 每段前面的符号或编号。编号按级别数，隔着别的写法就从头来。
@@ -313,7 +326,8 @@ public struct SlidePage: EditablePage {
         return result
     }
 
-    func paragraph(_ element: MarkupElement, marker: String?, shape: MarkupElement?, scene: SlideScene, scale: Double, plain: Bool, isDark: Bool) -> String {
+    func paragraph(_ element: MarkupElement, marker: String?, shape: MarkupElement?, scene: SlideScene, fit: Fit, plain: Bool, isDark: Bool) -> String {
+        let scale = fit.scale
         guard let names = SlideNames(scene.root) else { return "" }
         let content = SlideParagraph(element, names: names)
         let level = SlideScene.level(of: element)
@@ -323,7 +337,7 @@ public struct SlidePage: EditablePage {
         let look = scene.paragraphLook(for: shape, paragraph: element)
         let first = content.items.first { $0.kind == .text }.map { scene.look(base, run: $0.look) } ?? scene.look(base, run: content.end)
         var css = Self.css(base, over: nil, scale: scale)
-        let line = 1.2 * look.lines
+        let line = 1.2 * max(0.5, look.lines - fit.tighter)
         css += look.exactLine.map { "line-height:\(PageText.points($0 * scale));" } ?? "line-height:\(PageText.number(line));"
         css += "margin:\(PageText.points((look.before + look.beforeLines * first.size * 1.2) * scale)) 0 \(PageText.points((look.after + look.afterLines * first.size * 1.2) * scale)) \(PageText.points(look.left));"
         if look.indent != 0 { css += "text-indent:\(PageText.points(look.indent));" }

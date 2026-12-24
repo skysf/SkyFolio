@@ -7,3 +7,4 @@
 - `HarborGuide.pdf` 是为 SkyFolio 自造的港口样例，由 `Sources/SkySheetChecks/PDFSamples.swift` 直接写 PDF 语法生成，不含任何真实数据，也没有内嵌字体。
   四页：普通页（网址链接、跳到第 3 页的链接、填了值的表单字段、一条批注）；转 90 度的泊位表；有裁剪框、原点不在 0 的页；只有一张图、没有文字层的「扫描」页。带五项目录，其中一项是子项。
   要改就改生成它的代码，再跑 `SkySheetChecks --write-pdf-sample Fixtures/Documents/HarborGuide.pdf`；自检逐字节核对两边一致。
+- `Slides.pptx` 是 SkyFolio 自己生成的（`BlankPresentation.data(markdown:)`），内容全是编造的：封面、列表、表格、编号各一页。

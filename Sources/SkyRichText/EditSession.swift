@@ -74,7 +74,9 @@ public final class EditSession<File: EditableFile> {
     }
 
     private func commit(_ next: File, _ outcome: EditOutcome) -> [String: Any] {
-        var update = commit(next, selected: outcome.selection, title: outcome.title, typing: nil)
+        // 没说光标去哪的（复制一页、隐藏一页），字还在就留在原处。
+        let kept = outcome.object == nil ? selection.flatMap { next.text(of: $0.start.paragraph) != nil && next.text(of: $0.end.paragraph) != nil ? $0 : nil } : nil
+        var update = commit(next, selected: outcome.selection ?? kept, title: outcome.title, typing: nil)
         if let object = outcome.object {
             self.object = object
             update["object"] = object

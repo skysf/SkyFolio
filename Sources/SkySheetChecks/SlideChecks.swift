@@ -140,6 +140,11 @@ func slideChecks() {
         checkEqual(try rows(deck), [["wide", "", "tall"], ["", "", ""], ["a", "b", ""]])
         checkEqual(try merged(deck), ["0,0 1x2", "0,2 3x1"], "a row inside a tall cell joins it")
         try deck.verify("table row")
+        // 列上带着扩展标记的，加减列以后还在。
+        deck = try SlideDoc.table(table.replacingOccurrences(of: "<a:gridCol w=\"1000000\"/><a:gridCol w=\"1000000\"/>", with: "<a:gridCol w=\"1000000\"><a:extLst><a:ext uri=\"{9D8B030D-6E8A-4147-A177-3AD203B41FA5}\"><a16:colId xmlns:a16=\"http://schemas.microsoft.com/office/drawing/2014/main\" val=\"77\"/></a:ext></a:extLst></a:gridCol><a:gridCol w=\"1000000\"/>"))
+        try deck.file.changeTable(at: deck.id(of: "b"), .addColumn(before: false))
+        check(deck.file.draft.root(deck.file.slides[0].part)!.xml.contains("val=\"77\""), "a column keeps its own marks")
+        try deck.verify("table marks")
         deck = try fresh()
         let caret = try deck.file.changeTable(at: deck.id(of: "a"), .addColumn(before: false))
         checkEqual(try rows(deck), [["wide", "", "", "tall"], ["a", "", "b", ""]])
@@ -361,11 +366,18 @@ func slideChecks() {
         var deck = SlideDoc(file!)
         let target = deck.ids[deck.ids.count / 2]
         let typing = try clock.measure { for step in 0..<50 { _ = try deck.file.replaceText(in: RichSelection(at: RichPoint(paragraph: target, offset: step)), with: "x") } }
+        // 打一个字从头到尾：改文件、撤销、算出页面上换哪几块、工具栏的状态。
+        let session = EditSession(deck.file)
+        _ = session.handle(["type": "select", "start": [target, 0], "end": [target, 0]])
+        let whole = clock.measure {
+            for step in 0..<50 { _ = session.handle(["type": "insert", "data": "y", "start": [target, step], "end": [target, step]]) }
+        }
+        check(session.file.text(of: target)?.hasPrefix(String(repeating: "y", count: 50)) == true, "typed through the session")
         let drawing = clock.measure { _ = SlidePage(deck.file).html() }
         let reading = try clock.measure { _ = try deck.file.model() }
         let saving = try clock.measure { _ = try deck.file.encoded() }
-        print("slides: 200 pages — make \(making), open \(opening), 50 keystrokes \(typing), draw \(drawing), read \(reading), save \(saving)")
-        check(typing < .seconds(5), "typing: \(typing)")
+        print("slides: 200 pages — make \(making), open \(opening), 50 keystrokes \(typing) (\(whole) with the page), draw \(drawing), read \(reading), save \(saving)")
+        check(whole < .seconds(5), "typing: \(whole)")
     }
 }
 

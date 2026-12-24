@@ -970,6 +970,7 @@ Tools by need:
 | M10 公开发布（计划） | 面向所有人。第一次打开的引导和 README、隐私说明、发版清单、第三方许可（新方案第八节） | 新建一个 macOS 用户，用浏览器从 GitHub Releases 下载，照 README 走到问出一个问题，不用作者帮 | v0.9.0 |
 | M11 PDF | 打开、标注、导出（`docs/plans/2026-12-23-pdf.md`） | 见方案 | v0.10.0（Mac） |
 | M12 Word 编辑 | 三端编辑 .docx，AI 能改；只重写碰过的几段（`docs/plans/2026-12-24-word-editing.md`） | 没碰的部件和段落逐字节一致；随机乱改后存盘读回来一样；拼音输入、撤销、冲突、恢复都有自检 | 下一版 |
+| M13 PPT | 三端打开、编辑 .pptx，AI 能读能改；和 Word 共用编辑会话、界面、保存和 AI 工具（`docs/plans/2026-12-24-pptx.md`） | 没碰的部件逐字节一致；存出来的文件过 ECMA-376 的 XSD、python-pptx 能开；删掉的页和图不留在文件里 | 下一版 |
 
 2026-11-29 作者把文档只读提前，先做 Markdown 的共用文档模型、预览和只读 AI 工具，再接入 Word。开发顺序见 `TODO.md` 第一节，各里程碑的规模估算和依据见新方案第十节。
 
@@ -1143,4 +1144,4 @@ Tools by need:
 - 2026-12-23 作者定把 PDFMark 的功能并进来（M11）：三端打开、标注、导出 PDF，原 PDF 不改，AI 只读。详见 `docs/plans/2026-12-23-pdf.md`。
 - 2026-12-24 作者定 CI 的机器优先给 SkyCut（它在用时只占 1 台，没在用时最多 3 台），并给 CI 提速：草稿 PR 只跑 Mac 自检、移动端可以点名跑、合并后不重跑测过的内容。见第十一节和 `docs/development.md`「CI 怎么跑」。
 - 2026-12-24 表格引用、定义的名称、动态数组和老式数组公式都能算，函数从 86 个加到 226 个；`SUBTOTAL` 分得清筛掉的行和手动藏的行；改 Excel 表格的表头不再弄坏文件。详见 `docs/plans/2026-12-24-excel-formulas.md`。
-- 2026-12-24 作者定 Word 和 PPT 也要能编辑（原来第 5、11、12 条定的是只读、不做）。Word 编辑见 `docs/plans/2026-12-24-word-editing.md`：原始数据的只读规矩仍只管表格，AI 改 Word 和改 Markdown 一套规矩。
+- 2026-12-24 作者定 Word 和 PPT 也要能编辑（原来第 5、11、12 条定的是只读、不做）。Word 编辑见 `docs/plans/2026-12-24-word-editing.md`，PPT 见 `docs/plans/2026-12-24-pptx.md`：原始数据的只读规矩仍只管表格，AI 改 Word、PPT 和改 Markdown 一套规矩。
