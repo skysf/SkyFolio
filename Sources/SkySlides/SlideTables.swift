@@ -128,8 +128,8 @@ struct SlideTable {
             return .element(column.integer("w") == width ? column : column.setting("w", String(width)))
         })
         let new = rows.indices.map { r -> MarkupNode in
-            let cells = widths.indices.map { c -> MarkupElement in
-                var cell = cells[r][c].without(attributes: marks)
+            let row = widths.indices.map { c -> MarkupElement in
+                var cell: MarkupElement = cells[r][c].without(attributes: marks)
                 guard let area = area(at: r, c), area.rows > 1 || area.columns > 1 else { return cell }
                 // 每一格都写清楚自己跨几行几列、是不是被盖住的（ECMA-376 第 1 部分 21.1.3.18）。
                 if c == area.column { if area.columns > 1 { cell = cell.setting("gridSpan", String(area.columns)) } } else { cell = cell.setting("hMerge", "1") }
@@ -137,7 +137,7 @@ struct SlideTable {
                 return cell
             }
             let others = rows[r].children.filter { $0.element.map { $0.local == "tc" && $0.namespace == .drawing } != true }
-            return .element(rows[r].with(children: cells.map { .element($0) } + others))
+            return .element(rows[r].with(children: row.map { MarkupNode.element($0) } + others))
         }
         let kept = element.children.filter { !["tblGrid", "tr"].contains($0.element?.local ?? "") }
         return element.with(children: kept + [.element(grid)] + new)

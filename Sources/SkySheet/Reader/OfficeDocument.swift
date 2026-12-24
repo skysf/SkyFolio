@@ -76,8 +76,8 @@ class OfficeDocument: ReadOnlyDocument {
     /// 建编辑器。整窗截图也走这里，只是不接自动保存。
     func makeTab() -> OfficeTabModel? {
         guard tab == nil, let file = snapshot?.office else { return tab }
-        func content(_ file: some OfficeFile) -> any AnyOfficeContent { OfficeContent(file, openLink: { Self.open($0) }) }
-        let content = content(file)
+        func make(_ file: some OfficeFile) -> any AnyOfficeContent { OfficeContent(file, openLink: { Self.open($0) }) }
+        let content = make(file)
         content.document = self
         let tab = OfficeTabModel(document: self, content: content)
         // 恢复出来的、刚新建的，直接能写。
