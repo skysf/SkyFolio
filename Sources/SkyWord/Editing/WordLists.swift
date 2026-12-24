@@ -1,8 +1,6 @@
 import Foundation
 import SkyOPC
 
-public enum WordListKind: Equatable, Sendable { case bullet, numbered }
-
 /// 列表。Word 里编号的样子（每一级用什么符号、缩进多少）单独放在 numbering.xml，段落只写「第几号列表的第几级」。
 extension WordFile {
     /// 段落属于哪个列表的第几级：自己写的，或者样式里带的。`numId` 是 0 表示明说不要编号。
@@ -37,14 +35,14 @@ extension WordFile {
         return listLevel(id, number.child("ilvl")?["val"].flatMap(Int.init) ?? 0)?.child("pPr")
     }
 
-    func listKind(_ properties: MarkupElement?) -> WordListKind? {
+    func listKind(_ properties: MarkupElement?) -> RichList? {
         guard let list = numbering(of: properties) else { return nil }
         let format = listLevel(list.id, list.level)?.child("numFmt")?["val"]
         return format == "bullet" || format == nil ? .bullet : .numbered
     }
 
     /// 变成列表、换一种列表，或者（`nil`）变回普通段落。
-    public mutating func setList(_ kind: WordListKind?, in selection: WordSelection) throws {
+    public mutating func setList(_ kind: RichList?, in selection: RichSelection) throws {
         let before = self
         guard let kind else {
             try changeProperties(in: selection) { own, names in
@@ -64,7 +62,7 @@ extension WordFile {
     }
 
     /// 紧挨着的上一段是同一种列表就接着它编号，不是就另起一个。
-    mutating func list(_ kind: WordListKind, near paragraph: Int) throws -> String {
+    mutating func list(_ kind: RichList, near paragraph: Int) throws -> String {
         if let place = place(of: paragraph) {
             let siblings = place.parent.elements.filter(\.isParagraph)
             if let index = siblings.firstIndex(where: { $0.id == paragraph }), index > 0,
@@ -74,9 +72,9 @@ extension WordFile {
     }
 
     /// 登记一个新列表。项目符号的可以共用；带编号的每次都要新的一号，不然接着别处的往下数。
-    mutating func newList(_ kind: WordListKind) throws -> String {
+    mutating func newList(_ kind: RichList) throws -> String {
         let part = try numberingPart()
-        guard let root = trees[part]?.root, let names = WordNames(root) else { throw WordEditError.unsupportedPlace }
+        guard let root = draft.root(part), let names = WordNames(root) else { throw EditError.unsupportedPlace }
         func number(_ element: MarkupElement, _ name: String) -> Int? { element[name].flatMap(Int.init).flatMap { $0 < 1_000_000_000 ? $0 : nil } }
         let abstracts = root.elements.filter { $0.local == "abstractNum" }
         let instances = root.elements.filter { $0.local == "num" }
@@ -110,7 +108,7 @@ extension WordFile {
     }
 
     /// 九级，和 Word 自己新建的列表一样的符号、编号和缩进。
-    private static func definition(_ kind: WordListKind, id: Int, names: WordNames) -> MarkupElement {
+    private static func definition(_ kind: RichList, id: Int, names: WordNames) -> MarkupElement {
         let bullets = [("\u{F0B7}", "Symbol"), ("o", "Courier New"), ("\u{F0A7}", "Wingdings")]
         let formats = ["decimal", "lowerLetter", "lowerRoman"]
         let levels = (0..<9).map { level -> MarkupNode in
@@ -131,31 +129,24 @@ extension WordFile {
 
     private mutating func numberingPart() throws -> String {
         if let part = part(of: "numbering") {
-            guard trees[part] != nil else { throw WordEditError.unsupportedPlace }
+            guard draft.root(part) != nil else { throw EditError.unsupportedPlace }
             return part
         }
-        let part = newPartName("numbering", "xml")
+        let part = draft.newPartName(folder + "numbering", "xml")
         let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
             + "<w:numbering xmlns:w=\"\(wordNamespace)\"/>"
-        add(try MarkupTree(Data(xml.utf8)), as: part)
-        _ = try addRelationship(type: "numbering", target: String(part.dropFirst(folder.count)))
-        try declareContentType("application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml", part: part)
+        draft.add(try MarkupTree(Data(xml.utf8)), as: part)
+        _ = try draft.connect(main, to: part, type: "numbering")
+        try draft.declare("application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml", for: part, byExtension: false)
         return part
     }
 
     /// 这份文件用的是过渡版还是严格版的命名空间，新部件要跟着它。
     var wordNamespace: String {
-        trees[main]?.root.attributes.first { $0.name.hasPrefix("xmlns") && OfficeNamespace($0.value) == .word }?.value
+        draft.root(main)?.attributes.first { $0.name.hasPrefix("xmlns") && OfficeNamespace($0.value) == .word }?.value
             ?? "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     }
 
     /// 正文部件所在的目录（`word/`）。
     var folder: String { main.lastIndex(of: "/").map { String(main[...$0]) } ?? "" }
-
-    func newPartName(_ stem: String, _ pathExtension: String) -> String {
-        let taken = Set(added.map { $0.name.lowercased() } + trees.keys.map { $0.lowercased() })
-        func isFree(_ name: String) -> Bool { !package.has(name) && !taken.contains(name.lowercased()) }
-        let first = "\(folder)\(stem).\(pathExtension)"
-        return isFree(first) ? first : (2...).lazy.map { "\(folder)\(stem)\($0).\(pathExtension)" }.first(where: isFree)!
-    }
 }

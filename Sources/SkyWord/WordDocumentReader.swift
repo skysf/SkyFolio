@@ -24,7 +24,7 @@ final class WordDocumentReader {
     }
 
     private let package: any WordParts
-    private let names: WordBlockNames?
+    private let names: BlockNames?
     private let relationships: [Relationship]
     private let styles: WordStyles
     private var numbering: WordNumbering
@@ -34,7 +34,7 @@ final class WordDocumentReader {
     var unreadable: Set<String> = []
     private var outstandingParagraph: (slot: Int, text: Text, level: Int?)?
 
-    init(package: any WordParts, main: String, names: WordBlockNames? = nil) throws {
+    init(package: any WordParts, main: String, names: BlockNames? = nil) throws {
         self.package = package
         self.names = names
         let links = try package.relationships(of: main)
@@ -120,7 +120,7 @@ final class WordDocumentReader {
         }
     }
 
-    /// 占一个块。正在改的文档里，同一段话前后几次读出来是同一个编号（WordBlockNames）。
+    /// 占一个块。正在改的文档里，同一段话前后几次读出来是同一个编号（BlockNames）。
     func reserve(_ kind: DocumentBlock.Kind, for node: WordElement) -> Int {
         guard let names, let source = node.source else { return builder.reserve(kind) }
         return builder.reserve(kind, id: names.name(of: source, kind: kind))

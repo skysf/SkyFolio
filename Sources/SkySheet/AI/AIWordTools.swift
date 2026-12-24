@@ -17,7 +17,7 @@ enum AIWordTools {
         /// 从最外层到要动的那个元素。
         var trail: [Int] = []
         /// 只动一段里的几个字。
-        var range: WordSelection?
+        var range: RichSelection?
         /// 字数会变（只改格式的不会）。
         var movesText = true
         /// 接在后面的倒着加，出来才是给的顺序。
@@ -136,7 +136,7 @@ enum AIWordTools {
         if operation == "append" {
             guard !arguments.has("block") else { throw AIToolError("Omit block for append.") }
             let content = try text()
-            let blocks = WordMarkdown.blocks(content)
+            let blocks = RichMarkdown.blocks(content)
             guard !blocks.isEmpty else { throw AIToolError("There is nothing to append.") }
             return Plan(stage: .append, run: { try $0.insertBlocks(blocks, after: nil) }, block: nil, before: "", after: content)
         }
@@ -159,7 +159,7 @@ enum AIWordTools {
             try check(expect, [block.markdown, block.text], id)
             guard !isTable else { throw AIToolError("\(id) is a table. Use replace_text, set_cell, insert_row, delete_row, insert_after or delete.") }
             let content = withoutMarker(try text(), session.page.marker(of: element))
-            let blocks = WordMarkdown.blocks(content)
+            let blocks = RichMarkdown.blocks(content)
             return Plan(stage: .replace, trail: trail, run: { file in
                 guard !blocks.isEmpty else { try file.replaceText(in: file.whole(element), with: ""); return [element] }
                 return try file.replaceParagraph(element, with: blocks)
@@ -167,7 +167,7 @@ enum AIWordTools {
         case "insert_after":
             try check(expect, [block.markdown, block.text], id)
             let content = try text()
-            let blocks = WordMarkdown.blocks(content)
+            let blocks = RichMarkdown.blocks(content)
             guard !blocks.isEmpty else { throw AIToolError("There is nothing to insert.") }
             return Plan(stage: .insert, trail: trail, isAfter: true, run: { try $0.insertBlocks(blocks, after: element) }, block: id, before: "", after: content)
         case "delete":
@@ -217,7 +217,7 @@ enum AIWordTools {
             let align = try arguments.string("align"), style = try arguments.string("style")
             guard !changes.isEmpty || align != nil || style != nil else { throw AIToolError("format needs bold, italic, underline, strike, color, highlight, size, font, align or style.") }
             if let align, !["left", "center", "right", "justify"].contains(align) { throw AIToolError("align is left, center, right or justify.") }
-            func apply(_ range: WordSelection, _ file: inout WordFile) throws -> Int {
+            func apply(_ range: RichSelection, _ file: inout WordFile) throws -> Int {
                 if let style { try file.setStyle(range, try file.style(style)) }
                 for change in changes { try file.format(range, change) }
                 if let align { try file.align(range, align == "justify" ? "both" : align) }
@@ -245,8 +245,8 @@ enum AIWordTools {
         return rest.isEmpty || rest.first?.isWhitespace == true || marker.last?.isPunctuation == true ? String(rest.drop(while: \.isWhitespace)) : text
     }
 
-    private static func textChanges(_ arguments: AIToolArguments) throws -> [WordTextChange] {
-        var changes: [WordTextChange] = []
+    private static func textChanges(_ arguments: AIToolArguments) throws -> [RichChange] {
+        var changes: [RichChange] = []
         if let on = try arguments.bool("bold") { changes.append(.bold(on)) }
         if let on = try arguments.bool("italic") { changes.append(.italic(on)) }
         if let on = try arguments.bool("underline") { changes.append(.underline(on)) }

@@ -75,7 +75,7 @@ final class WordStage {
         guard ids.indices.contains(paragraph), ids.indices.contains(last.0) else { fail("no paragraph \(paragraph): \(texts)"); throw CancellationError() }
         editor.page.view.window?.makeFirstResponder(editor.page.view)
         await script("document.getElementById('page').focus(); skyfolio.apply({ start: [a, b], end: [c, d] })", ["a": ids[paragraph], "b": offset, "c": ids[last.0], "d": last.1], as: String.self)
-        let wanted = WordSelection(start: WordPoint(paragraph: ids[paragraph], offset: offset), end: WordPoint(paragraph: ids[last.0], offset: last.1))
+        let wanted = RichSelection(start: RichPoint(paragraph: ids[paragraph], offset: offset), end: RichPoint(paragraph: ids[last.0], offset: last.1))
         try await wait("the selection arrives") { self.session.selection == wanted }
     }
 
@@ -297,7 +297,7 @@ func wordEditorChecks() async {
         try await stage.press(#selector(NSResponder.insertTab(_:)))
         try await stage.type("new")
         checkEqual(stage.texts(5...10), ["aA", "B", "1", "2", "new", ""], "Tab in the last cell adds a row")
-        stage.session.edit("Delete Column") { try $0.changeTable(at: $1.start.paragraph, .deleteColumn).map(WordSelection.init(at:)) }
+        stage.session.edit("Delete Column") { try $0.changeTable(at: $1.start.paragraph, .deleteColumn).map(RichSelection.init(at:)) }
         try await stage.settle()
         checkEqual(stage.texts(5...7), ["B", "2", ""])
     }

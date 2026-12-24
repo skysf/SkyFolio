@@ -21,6 +21,8 @@ public struct PackageDraft: Sendable {
     public init(_ package: OPCPackage) { self.package = package }
 
     public var isUntouched: Bool { changed.isEmpty && binaries.isEmpty }
+    /// 读进来的部件，关系文件不算。
+    public var loadedParts: [String] { trees.keys.filter { !$0.hasSuffix(".rels") }.sorted() }
 
     // MARK: - 部件
 
@@ -51,8 +53,10 @@ public struct PackageDraft: Sendable {
         if !addedOrder.contains(part) { addedOrder.append(part) }
     }
 
-    /// 图片这类原样的字节，新加的也找得到。
-    public func data(_ part: String, maxBytes: Int) -> Data? { binaries[part] ?? (try? package.data(part, maxBytes: maxBytes)) }
+    /// 某个部件现在的字节，新加的、改过的也算。
+    public func data(_ part: String, maxBytes: Int = 64 * 1024 * 1024) -> Data? {
+        binaries[part] ?? (changed.contains(part) ? trees[part]?.data() : nil) ?? (try? package.data(part, maxBytes: maxBytes))
+    }
 
     /// `slides/slide` + `xml` → 还没人用的 `slides/slide12.xml`。
     public func newPartName(_ stem: String, _ pathExtension: String) -> String {
@@ -80,7 +84,7 @@ public struct PackageDraft: Sendable {
         let name = OPCPackage.relationshipsPart(for: part)
         if trees[name] == nil {
             if package.has(name) { try load(name) }
-            else { add(try MarkupTree(Data("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"/>".utf8)), as: name) }
+            else { add(try MarkupTree(Self.noRelationships), as: name) }
         }
         guard let root = root(name) else { throw Issue.missingPart(name) }
         let known = relationships(of: part)
@@ -94,6 +98,18 @@ public struct PackageDraft: Sendable {
         setRoot(root.with(children: root.children + [.element(MarkupElement(prefix + "Relationship", root.namespace, attributes))]), of: name)
         return id
     }
+
+    /// 照抄一条关系，编号、种类都不变：复制一整个部件时，里面引用的地方就不用改。
+    public mutating func connect(_ part: String, to target: String, like link: Relationship) throws {
+        let name = OPCPackage.relationshipsPart(for: part)
+        if trees[name] == nil { add(try MarkupTree(Self.noRelationships), as: name) }
+        guard let root = root(name) else { throw Issue.missingPart(name) }
+        var attributes = [MarkupAttribute("Id", link.id), MarkupAttribute("Type", link.type), MarkupAttribute("Target", link.isExternal ? target : Self.relativePath(to: target, from: part))]
+        if link.isExternal { attributes.append(MarkupAttribute("TargetMode", "External")) }
+        setRoot(root.with(children: root.children + [.element(MarkupElement("Relationship", root.namespace, attributes))]), of: name)
+    }
+
+    private static let noRelationships = Data("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"/>".utf8)
 
     public mutating func disconnect(_ part: String, _ id: String) throws {
         let name = OPCPackage.relationshipsPart(for: part)
@@ -187,6 +203,6 @@ public struct PackageDraft: Sendable {
     /// `ppt/slides/_rels/slide1.xml.rels` 是谁的关系。
     private static func owner(ofRelationships name: String) -> String? {
         guard let range = name.range(of: "_rels/", options: .backwards) else { return nil }
-        return name[..<range.lowerBound] + name[range.upperBound...].dropLast(".rels".count)
+        return String(name[..<range.lowerBound]) + String(name[range.upperBound...].dropLast(".rels".count))
     }
 }

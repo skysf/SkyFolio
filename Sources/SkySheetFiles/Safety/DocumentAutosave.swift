@@ -26,7 +26,7 @@ extension OriginalText: AutosaveContent {
 extension WordFile: AutosaveContent {
     public static var byteLimit: Int { DocxReader.byteLimit }
     public func verify(_ readBack: Data, encoded: Data) throws {
-        guard readBack == encoded else { throw WordEditError.verificationFailed }
+        guard readBack == encoded else { throw EditError.verificationFailed }
     }
     public func record(in history: WorkbookHistory, id: UUID, title: String, aiRound: UUID?, encoded: Data, opened: WordFile?, fileName: String) throws {
         try history.recordPackage(id: id, title: title, aiRound: aiRound, bytes: encoded, opened: opened?.encoded(), fileName: fileName)

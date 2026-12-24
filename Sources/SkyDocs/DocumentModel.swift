@@ -27,11 +27,14 @@ public struct DocumentTable: Sendable {
 public struct DocumentBlock: Sendable {
     public enum Kind: String, Sendable {
         case heading, paragraph, code, rule, metadata, table, image, header, footer, pageBreak, unsupported
+        /// PPT 的一页，下面跟着这一页上的内容。
+        case slide
 
         public var prefix: String {
             switch self {
             case .table: "t"
             case .image: "i"
+            case .slide: "s"
             default: "b"
             }
         }
@@ -44,9 +47,11 @@ public struct DocumentBlock: Sendable {
     public let lines: ClosedRange<Int>?
     public let level: Int?
     public let table: DocumentTable?
+    /// PPT 里它在哪个形状上（`x3 title “Title 1”`），挪、删形状时用前面的编号。
+    public let shape: String?
 
     public init(id: String, kind: Kind, text: String, markdown: String? = nil, lines: ClosedRange<Int>? = nil,
-                level: Int? = nil, table: DocumentTable? = nil) {
+                level: Int? = nil, table: DocumentTable? = nil, shape: String? = nil) {
         self.id = id
         self.kind = kind
         self.text = text
@@ -54,12 +59,15 @@ public struct DocumentBlock: Sendable {
         self.lines = lines
         self.level = level
         self.table = table
+        self.shape = shape
     }
 }
 
 public struct DocumentAnnotation: Sendable {
     public enum Kind: String, CaseIterable, Sendable {
         case footnotes, endnotes, comments, revisions
+        /// PPT 每一页的演讲者备注。
+        case notes
     }
 
     public let id: String

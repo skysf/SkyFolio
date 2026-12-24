@@ -6,10 +6,10 @@ import SkyRichText
 enum SlideGeometry {
     /// `isOpen`：线条，没有里面可填。
     static func path(_ properties: MarkupElement?, width w: Double, height h: Double) -> (path: String, isOpen: Bool) {
-        if let custom = properties?.child("custGeom"), let path = custom.child("pathLst").flatMap({ self.custom($0, width: w, height: h) }) { return (path, false) }
-        let preset = properties?.child("prstGeom")
+        if let custom = properties?.find("custGeom"), let path = custom.find("pathLst").flatMap({ self.custom($0, width: w, height: h) }) { return (path, false) }
+        let preset = properties?.find("prstGeom")
         var adjust: [String: Double] = [:]
-        for guide in preset?.child("avLst")?.elements ?? [] {
+        for guide in preset?.find("avLst")?.elements ?? [] {
             if let name = guide["name"], let formula = guide["fmla"], formula.hasPrefix("val "), let value = Double(formula.dropFirst(4)) { adjust[name] = value / 100_000 }
         }
         func adj(_ name: String, _ fallback: Double) -> Double { min(1, max(-1, adjust[name] ?? adjust[name == "adj1" ? "adj" : name] ?? fallback)) }

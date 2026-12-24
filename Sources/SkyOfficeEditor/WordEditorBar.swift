@@ -18,7 +18,7 @@ struct WordEditorBar: View {
     #endif
 
     private var session: WordEditSession { editor.session }
-    private var format: WordFormatState { session.format }
+    private var format: RichFormat { session.format }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -165,7 +165,7 @@ struct WordEditorBar: View {
             Menu(String(localized: "Table")) {
                 ForEach([(2, 2), (3, 3), (4, 3), (4, 4), (6, 5)], id: \.0.description) { rows, columns in
                     Button(String(localized: "\(rows) rows, \(columns) columns")) {
-                        session.edit(String(localized: "Insert Table")) { WordSelection(at: try $0.insertTable(rows: rows, columns: columns, at: $1.end.paragraph)) }
+                        session.edit(String(localized: "Insert Table")) { RichSelection(at: try $0.insertTable(rows: rows, columns: columns, at: $1.end.paragraph)) }
                     }
                 }
             }
@@ -184,7 +184,7 @@ struct WordEditorBar: View {
     // MARK: - 动作
 
     private func setStyle(_ style: String?) { session.edit(String(localized: "Style")) { try $0.setStyle($1, style); return $1 } }
-    private func setList(_ kind: WordListKind) {
+    private func setList(_ kind: RichList) {
         let next = format.list == kind ? nil : kind
         session.edit(String(localized: "List")) { try $0.setList(next, in: $1); return $1 }
     }
@@ -203,14 +203,14 @@ struct WordEditorBar: View {
 struct WordTableMenu: View {
     let session: WordEditSession
 
-    static let items: [(title: String, change: WordTableChange)?] = [
+    static let items: [(title: String, change: RichTableChange)?] = [
         (String(localized: "Add Row Above"), .addRow(above: true)), (String(localized: "Add Row Below"), .addRow(above: false)),
         (String(localized: "Add Column Before"), .addColumn(before: true)), (String(localized: "Add Column After"), .addColumn(before: false)), nil,
         (String(localized: "Delete Row"), .deleteRow), (String(localized: "Delete Column"), .deleteColumn), (String(localized: "Delete Table"), .deleteTable),
     ]
 
-    static func apply(_ change: WordTableChange, title: String, to session: WordEditSession) {
-        session.edit(title) { try $0.changeTable(at: $1.start.paragraph, change).map(WordSelection.init(at:)) }
+    static func apply(_ change: RichTableChange, title: String, to session: WordEditSession) {
+        session.edit(title) { try $0.changeTable(at: $1.start.paragraph, change).map(RichSelection.init(at:)) }
     }
 
     var body: some View {

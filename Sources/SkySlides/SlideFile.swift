@@ -1,7 +1,8 @@
 import Foundation
 import SkyDocs
 import SkyOPC
-import SkyRichText
+// 道理同 SkyWord：选区、格式改动这些共用的类型跟着一起带出去。
+@_exported import SkyRichText
 
 public enum SlideReadError: Error, LocalizedError {
     case invalidDocument, passwordProtected, legacyFormat
@@ -11,26 +12,6 @@ public enum SlideReadError: Error, LocalizedError {
         case .invalidDocument: String(localized: "This file is damaged or isn’t a PowerPoint Open XML presentation.")
         case .passwordProtected: String(localized: "This presentation is password-protected. SkyFolio can’t open protected files yet.")
         case .legacyFormat: String(localized: "This is an old-style PowerPoint file. Save it as .pptx in PowerPoint first.")
-        }
-    }
-}
-
-public enum SlideEditError: Error, Equatable, LocalizedError {
-    case locked(SlideFile.Lock)
-    case missing
-    case unsupportedPlace
-    case unsupportedImage
-    case lastSlide
-    case verificationFailed
-
-    public var errorDescription: String? {
-        switch self {
-        case .locked(let lock): lock.message
-        case .missing: String(localized: "That part of the presentation has changed. Try again.")
-        case .unsupportedPlace: String(localized: "SkyFolio can’t change this part of the presentation. Nothing was changed.")
-        case .unsupportedImage: String(localized: "Presentations take PNG, JPEG, GIF, BMP or TIFF pictures.")
-        case .lastSlide: String(localized: "A presentation needs at least one slide.")
-        case .verificationFailed: String(localized: "The saved presentation didn’t match your edits, so the original file was left as it was.")
         }
     }
 }
@@ -112,33 +93,27 @@ public struct SlideFile: Sendable {
                 if seen.insert(next.target).inserted { waiting.append(next.target) }
             }
         }
+        // 同名条目的包写回去会丢掉一个；前缀没声明的部件我们拼不出新元素。
         let names = package.zip.entries.map { Array($0.name.utf8) }
         var lock: Lock?
-        if isBroken || Set(names).count != names.count { lock = .unsupported }
-        if root.child("modifyVerifier") != nil { lock = .protected }
+        let slides = Self.slides(in: draft, main: main)
+        if isBroken || Set(names).count != names.count || SlideNames(root) == nil || slides.contains(where: { SlideNames(draft.root($0.part)) == nil }) { lock = .unsupported }
+        if root.find("modifyVerifier") != nil { lock = .protected }
         if package.zip.entries.contains(where: { $0.name.lowercased().hasPrefix("_xmlsignatures/") && !$0.isDirectory }) { lock = .signed }
-        let extent = root.child("sldSz")
+        let extent = root.find("sldSz")
         func points(_ name: String, _ fallback: Double) -> Double { extent?[name].flatMap(Double.init).map { min(5_000, max(20, $0 / 12_700)) } ?? fallback }
         size = (points("cx", 720), points("cy", 540))
         self.draft = draft
         self.main = main
         self.lock = lock
-        if self.slides.contains(where: { SlideNames(self.draft.root($0.part)) == nil }) {
-            self.init(self, lock: lock ?? .unsupported)
-        }
-    }
-
-    private init(_ other: SlideFile, lock: Lock) {
-        self.lock = lock
-        draft = other.draft
-        main = other.main
-        size = other.size
     }
 
     // MARK: - 页
 
-    public var slides: [Slide] {
-        guard let list = draft.root(main)?.child("sldIdLst") else { return [] }
+    public var slides: [Slide] { Self.slides(in: draft, main: main) }
+
+    private static func slides(in draft: PackageDraft, main: String) -> [Slide] {
+        guard let list = draft.root(main)?.find("sldIdLst") else { return [] }
         let targets = Dictionary(draft.relationships(of: main).map { ($0.id, $0.target) }, uniquingKeysWith: { first, _ in first })
         return list.elements.compactMap { entry in
             guard entry.local == "sldId", let part = entry.attribute("id", .relationships).flatMap({ targets[$0] }), let root = draft.root(part) else { return nil }
@@ -153,9 +128,9 @@ public struct SlideFile: Sendable {
 
     /// 备注页上写备注的那个文本框。
     func notesBody(_ part: String) -> MarkupElement? {
-        guard let tree = draft.root(part)?.child("cSld")?.child("spTree") else { return nil }
+        guard let tree = draft.root(part)?.find("cSld")?.find("spTree") else { return nil }
         let shape = Self.shapes(in: tree).first { Self.placeholder(of: $0)?.type == "body" }
-        return shape?.child("txBody")
+        return shape?.find("txBody")
     }
 
     // MARK: - 找
@@ -168,6 +143,8 @@ public struct SlideFile: Sendable {
         /// 它在哪个文本框（或表格的格子）里。
         var body: MarkupElement? { path.last { $0.local == "txBody" } }
         var shape: MarkupElement? { path.last { SlideFile.isShape($0) } }
+        /// 字的样子照哪个形状继承。表格里的字不跟占位符走。
+        var textShape: MarkupElement? { shape.flatMap { $0.local == "graphicFrame" ? nil : $0 } }
     }
 
     static func isParagraph(_ element: MarkupElement) -> Bool { element.namespace == .drawing && element.local == "p" }
@@ -198,13 +175,14 @@ public struct SlideFile: Sendable {
 
     // MARK: - 形状
 
-    /// 一层里的形状。`mc:AlternateContent` 是新版画法和退路二选一，编辑的是新版那支里的，退路那支照抄。
+    /// 一层里的形状。`mc:AlternateContent` 是新版画法和退路二选一：新版那支里是普通形状（带公式的文本框）就用它，
+    /// 是我们画不出的（新式图表）就用退路那支，多半是一张图。
     static func shapes(in tree: MarkupElement) -> [MarkupElement] {
         tree.elements.flatMap { element -> [MarkupElement] in
             if isShape(element) { return [element] }
             guard element.namespace == .compatibility, element.local == "AlternateContent" else { return [] }
-            let branch = element.elements.first { $0.local == "Fallback" } ?? element.elements.first { $0.local == "Choice" }
-            return branch.map(shapes) ?? []
+            let branches = ["Choice", "Fallback"].compactMap { name in element.elements.first { $0.local == name } }.map(shapes)
+            return branches.first { $0.contains { ["sp", "pic", "grpSp", "cxnSp"].contains($0.local) } } ?? branches.last { !$0.isEmpty } ?? []
         }
     }
 
@@ -214,12 +192,38 @@ public struct SlideFile: Sendable {
     }
 
     static func placeholder(of shape: MarkupElement) -> Placeholder? {
-        let holder = shape.elements.first { ["nvSpPr", "nvPicPr", "nvGraphicFramePr"].contains($0.local) }?.child("nvPr")?.child("ph")
+        let holder = shape.elements.first { ["nvSpPr", "nvPicPr", "nvGraphicFramePr"].contains($0.local) }?.find("nvPr")?.find("ph")
         return holder.map { Placeholder(type: $0["type"] ?? "obj", index: $0["idx"]) }
     }
 
     static func properties(of shape: MarkupElement) -> MarkupElement? {
-        shape.elements.first { $0.namespace == .presentation && $0.local.hasPrefix("nv") }?.child("cNvPr")
+        shape.elements.first { $0.namespace == .presentation && $0.local.hasPrefix("nv") }?.find("cNvPr")
+    }
+
+    // MARK: - 写回去
+
+    /// 核对过才给（设计第十节第 3 条）：没动的部件逐字节不变，动过的用系统解析器重读、逐个元素比；
+    /// 最后再当成一份新文件打开，页数、每页的内容都得对得上。
+    public func encoded() throws -> Data {
+        let data: Data
+        do { data = try draft.encoded() } catch is PackageDraft.Issue { throw EditError.verificationFailed }
+        guard !draft.isUntouched else { return data }
+        let saved = try SlideFile(data)
+        guard saved.lock == nil, saved.slides.count == slides.count, saved.slides.map(\.part) == slides.map(\.part) else { throw EditError.verificationFailed }
+        return data
+    }
+}
+
+extension SlideFile: EditableFile {
+    public typealias Page = SlidePage
+
+    public var lockMessage: String? { lock?.message }
+    /// 刚新建的：只有一页，什么都没写。
+    public var isBlank: Bool {
+        guard lock == nil, slides.count == 1, let tree = SlideScene.tree(draft.root(slides[0].part)) else { return false }
+        return Self.shapes(in: tree).allSatisfy { shape in
+            Self.placeholder(of: shape) != nil && Self.paragraphs(in: shape).allSatisfy { text(of: $0.id)?.isEmpty != false }
+        }
     }
 
     /// 图片的字节：正文里引用的、版式和母版里引用的，都按各自部件的关系找。
@@ -228,39 +232,60 @@ public struct SlideFile: Sendable {
         return draft.data(target, maxBytes: 48 * 1024 * 1024)
     }
 
-    // MARK: - 写回去
-
-    /// 核对过才给（设计第十节第 3 条）：没动的部件逐字节不变，动过的用系统解析器重读、逐个元素比。
-    public func encoded() throws -> Data {
-        do { return try draft.encoded() } catch is PackageDraft.Issue { throw SlideEditError.verificationFailed }
+    public func trail(to element: Int) -> [Int] {
+        slides.contains { $0.id == element } ? [element] : place(of: element)?.path.map(\.id) ?? []
     }
-}
 
-/// 新做的元素用这份文件自己的前缀：多半是 `a:`、`p:`。
-struct SlideNames: Sendable {
-    let drawing: String
-    let presentation: String
-    let relationships: String
+    public func wholeParagraphs(in block: Int) -> [RichSelection] {
+        guard let element = place(of: block)?.element else { return [] }
+        return Self.paragraphs(in: element).map { whole($0.id) }
+    }
 
-    init?(_ root: MarkupElement?) {
-        guard let root else { return nil }
-        func prefix(_ namespace: OfficeNamespace) -> String? {
-            root.attributes.first { $0.name.hasPrefix("xmlns:") && OfficeNamespace($0.value) == namespace }.map { $0.local + ":" }
+    /// 加在一段后面的是几段字；加在一页后面、整份最后的，是新的几页。
+    @discardableResult
+    public mutating func insertBlocks(_ blocks: [RichBlock], after anchor: Int?) throws -> [Int] {
+        guard let anchor else { return try addSlides(blocks, after: nil) }
+        if slides.contains(where: { $0.id == anchor }) { return try addSlides(blocks, after: .some(anchor)) }
+        guard let place = place(of: anchor), Self.isParagraph(place.element) else { throw EditError.unsupportedPlace }
+        return try insertParagraphs(blocks, after: anchor)
+    }
+
+    /// 删几段字、几个形状、几页。文本框里至少留一段空的。
+    public mutating func deleteBlocks(_ blocks: [Int]) throws {
+        for id in blocks {
+            if slides.contains(where: { $0.id == id }) { try deleteSlide(id); continue }
+            guard let place = place(of: id) else { throw EditError.missingParagraph }
+            if Self.isShape(place.element) { try deleteShape(id); continue }
+            var (_, content) = try editable(id)
+            if Self.paragraphs(in: place.parent).count > 1 { replace(place, with: []) } else {
+                content.delete(0..<content.length)
+                replace(place, with: [.element(content.rebuilt())])
+            }
         }
-        guard let drawing = prefix(.drawing), let relationships = prefix(.relationships) else { return nil }
-        self.drawing = drawing
-        self.relationships = relationships
-        presentation = root.name.contains(":") ? String(root.name[...root.name.lastIndex(of: ":")!]) : ""
     }
 
-    /// DrawingML（`a:`）的属性都不带前缀。
-    func a(_ local: String, _ attributes: [(String, String)] = [], _ children: [MarkupNode] = []) -> MarkupElement {
-        MarkupElement(drawing + local, .drawing, attributes.map { MarkupAttribute($0.0, $0.1) }, children)
+    /// 插到选中的字所在的那一页上。PPT 的图是单独的形状，不夹在字里。
+    public mutating func insertImage(_ data: Data, description: String, in selection: RichSelection) throws -> RichPoint {
+        guard let slide = slide(containing: selection.start.paragraph) else { throw EditError.missingParagraph }
+        try addPicture(data, description: description, to: slide.id)
+        return selection.end
     }
 
-    func p(_ local: String, _ attributes: [(String, String)] = [], _ children: [MarkupNode] = []) -> MarkupElement {
-        MarkupElement(presentation + local, .presentation, attributes.map { MarkupAttribute($0.0, $0.1) }, children)
+    /// 页面上拖动、按键：`{action, object, x, y, width, height}`，长度是磅。
+    public mutating func act(_ message: [String: Any]) throws -> String? {
+        func number(_ name: String) -> Double? { (message[name] as? NSNumber)?.doubleValue }
+        switch message["action"] as? String {
+        case "place":
+            guard let object = message["object"] as? Int, var frame = frame(of: object), let x = number("x"), let y = number("y"), let width = number("width"), let height = number("height") else { return nil }
+            let isMove = abs(width - frame.width) < 0.01 && abs(height - frame.height) < 0.01
+            (frame.x, frame.y, frame.width, frame.height) = (x, y, width, height)
+            try setFrame(object, frame)
+            return isMove ? String(localized: "Move") : String(localized: "Resize")
+        case "remove":
+            guard let object = message["object"] as? Int else { return nil }
+            try deleteShape(object)
+            return String(localized: "Delete")
+        default: return nil
+        }
     }
-
-    func r(_ local: String, _ value: String) -> MarkupAttribute { MarkupAttribute(relationships + local, value, namespace: .relationships) }
 }

@@ -149,8 +149,8 @@ final class WordDocument: OfficeDocument {
     }
 
     /// AI 的一步改动：进同一条撤销，标出改了哪里。
-    func applyAI(_ title: String, round: UUID, _ edit: (inout WordFile) throws -> WordSelection?) throws {
-        guard let session else { throw WordEditError.missingParagraph }
+    func applyAI(_ title: String, round: UUID, _ edit: (inout WordFile) throws -> RichSelection?) throws {
+        guard let session else { throw EditError.missingParagraph }
         savingRound = round
         defer { savingRound = nil }
         let update = try session.perform(title, edit)
@@ -190,10 +190,10 @@ final class WordDocument: OfficeDocument {
         panel.beginSheetModal(for: window) { answer in
             guard answer == .OK, let url = panel.url else { return }
             guard let data = EditorPicture.data(contentsOf: url) else {
-                self.presentError(WordEditError.unsupportedImage)
+                self.presentError(EditError.unsupportedImage)
                 return
             }
-            session.edit(String(localized: "Insert Picture")) { WordSelection(at: try $0.insertImage(data, description: "", in: $1)) }
+            session.edit(String(localized: "Insert Picture")) { RichSelection(at: try $0.insertImage(data, description: "", in: $1)) }
         }
     }
 }

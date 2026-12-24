@@ -177,8 +177,8 @@ struct MobileWordEditor: View {
     }
 
     private func insert(_ data: Data?) {
-        guard let data else { failure = WordEditError.unsupportedImage.localizedDescription; return }
-        document.session.edit(String(localized: "Insert Picture")) { WordSelection(at: try $0.insertImage(data, description: "", in: $1)) }
+        guard let data else { failure = EditError.unsupportedImage.localizedDescription; return }
+        document.session.edit(String(localized: "Insert Picture")) { RichSelection(at: try $0.insertImage(data, description: "", in: $1)) }
     }
 
     private func saveCopy() {

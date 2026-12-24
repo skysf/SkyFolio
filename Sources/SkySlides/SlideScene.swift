@@ -31,11 +31,19 @@ struct SlideParagraphLook: Equatable {
     var isRightToLeft = false
 }
 
-struct SlideFrame: Equatable {
-    var x = 0.0, y = 0.0, width = 0.0, height = 0.0
+/// 位置和大小，磅，左上角是原点。
+public struct SlideFrame: Equatable, Sendable {
+    public var x = 0.0, y = 0.0, width = 0.0, height = 0.0
     /// 顺时针几度。
-    var rotation = 0.0
-    var flipsX = false, flipsY = false
+    public var rotation = 0.0
+    public var flipsX = false, flipsY = false
+
+    public init(x: Double = 0, y: Double = 0, width: Double = 0, height: Double = 0, rotation: Double = 0, flipsX: Bool = false, flipsY: Bool = false) {
+        (self.x, self.y, self.width, self.height) = (x, y, width, height)
+        self.rotation = rotation
+        self.flipsX = flipsX
+        self.flipsY = flipsY
+    }
 }
 
 /// 看一页时要一起看的几样：版式、母版、主题。占位符自己没写的（位置、字号、项目符号）都从这几层里来。
@@ -45,7 +53,7 @@ struct SlideScene {
     let root: MarkupElement
     let layout: (part: String, root: MarkupElement)?
     let master: (part: String, root: MarkupElement)?
-    let theme: SlideTheme
+    private(set) var theme: SlideTheme
     private let defaults: MarkupElement?
 
     init?(_ file: SlideFile, part: String) {
@@ -59,13 +67,20 @@ struct SlideScene {
         layout = linked(part, "slideLayout")
         // 备注页直接连母版，没有版式。
         master = layout.flatMap { linked($0.part, "slideMaster") } ?? linked(part, "notesMaster")
-        func override(_ root: MarkupElement?) -> MarkupElement? { root?.child("clrMapOvr")?.elements.first { $0.local == "overrideClrMapping" } }
+        func override(_ root: MarkupElement?) -> MarkupElement? { root?.find("clrMapOvr")?.elements.first { $0.local == "overrideClrMapping" } }
         let themeRoot = (master.flatMap { file.linked($0.part, "theme") } ?? file.linked(file.main, "theme")).flatMap { file.draft.root($0) }
-        theme = SlideTheme(theme: themeRoot, map: master?.root.child("clrMap"), override: override(root) ?? override(layout?.root))
-        defaults = file.draft.root(file.main)?.child("defaultTextStyle")
+        theme = SlideTheme(theme: themeRoot, map: master?.root.find("clrMap"), override: override(root) ?? override(layout?.root))
+        defaults = file.draft.root(file.main)?.find("defaultTextStyle")
     }
 
-    static func tree(_ root: MarkupElement?) -> MarkupElement? { root?.child("cSld")?.child("spTree") }
+    /// 画版式、母版上的东西时，颜色按正在看的这一页的配色来。
+    func themed(like other: SlideScene) -> SlideScene {
+        var scene = self
+        scene.theme = other.theme
+        return scene
+    }
+
+    static func tree(_ root: MarkupElement?) -> MarkupElement? { root?.find("cSld")?.find("spTree") }
 
     // MARK: - 占位符
 
@@ -92,9 +107,9 @@ struct SlideScene {
 
     static func transform(of shape: MarkupElement) -> MarkupElement? {
         switch shape.local {
-        case "graphicFrame": shape.child("xfrm")
-        case "grpSp": shape.child("grpSpPr")?.child("xfrm")
-        default: shape.child("spPr")?.child("xfrm")
+        case "graphicFrame": shape.find("xfrm")
+        case "grpSp": shape.find("grpSpPr")?.find("xfrm")
+        default: shape.find("spPr")?.find("xfrm")
         }
     }
 
@@ -103,7 +118,7 @@ struct SlideScene {
     }
 
     static func frame(_ transform: MarkupElement) -> SlideFrame? {
-        guard let offset = transform.child("off"), let extent = transform.child("ext") else { return nil }
+        guard let offset = transform.find("off"), let extent = transform.find("ext") else { return nil }
         func points(_ element: MarkupElement, _ name: String) -> Double { (element[name].flatMap(Double.init) ?? 0) / 12_700 }
         return SlideFrame(x: points(offset, "x"), y: points(offset, "y"), width: max(0, points(extent, "cx")), height: max(0, points(extent, "cy")),
                           rotation: (transform["rot"].flatMap(Double.init) ?? 0) / 60_000,
@@ -121,16 +136,16 @@ struct SlideScene {
         if let shape {
             let chain = inheritance(shape)
             let type = SlideFile.placeholder(of: chain.count > 1 ? chain[1] : shape)?.type ?? SlideFile.placeholder(of: shape)?.type
-            let texts = master?.root.child("txStyles")
-            if let type { styles.append(texts?.child(Self.isTitle(type) ? "titleStyle" : ["dt", "ftr", "sldNum"].contains(type) ? "otherStyle" : "bodyStyle") ?? master?.root.child("notesStyle")) }
-            for item in chain.reversed() { styles.append(item.child("txBody")?.child("lstStyle")) }
+            let texts = master?.root.find("txStyles")
+            if let type { styles.append(texts?.find(Self.isTitle(type) ? "titleStyle" : ["dt", "ftr", "sldNum"].contains(type) ? "otherStyle" : "bodyStyle") ?? master?.root.find("notesStyle")) }
+            for item in chain.reversed() { styles.append(item.find("txBody")?.find("lstStyle")) }
         }
-        return styles.compactMap { $0?.child(name) }
+        return styles.compactMap { $0?.find(name) }
     }
 
     /// 形状自带的样式里给字定的颜色（深底色的形状配白字）。
     private func fontReference(_ shape: MarkupElement?) -> SlideColor? {
-        theme.color(in: shape?.child("style")?.child("fontRef"))
+        theme.color(in: shape?.find("style")?.find("fontRef"))
     }
 
     func base(for shape: MarkupElement?, level: Int) -> SlideTextLook {
@@ -142,7 +157,7 @@ struct SlideScene {
         for (index, item) in levels.enumerated() {
             // 形状样式的字色比文档默认高、比形状自己写的低。
             if index == 1 || levels.count == 1, let color = fontReference(shape) { look.color = color }
-            apply(item.child("defRPr"), to: &look)
+            apply(item.find("defRPr"), to: &look)
         }
         if levels.isEmpty, let color = fontReference(shape) { look.color = color }
         return look
@@ -167,12 +182,12 @@ struct SlideScene {
         if let baseline = properties["baseline"].flatMap(Double.init) { look.baseline = baseline / 1_000 }
         if let spacing = properties["spc"].flatMap(Double.init) { look.spacing = spacing / 100 }
         if let caps = properties["cap"] { look.caps = caps == "none" ? nil : caps }
-        if let color = theme.color(in: properties.child("solidFill")) { look.color = color }
-        else if let stop = properties.child("gradFill")?.child("gsLst")?.elements.first, let color = theme.color(in: stop) { look.color = color }
-        if let highlight = theme.color(in: properties.child("highlight")) { look.highlight = highlight }
-        if let font = theme.font(properties.child("latin")?["typeface"]) { look.latin = font }
-        if let font = theme.font(properties.child("ea")?["typeface"]) { look.eastAsian = font }
-        if properties.child("hlinkClick") != nil, let color = theme.color(MarkupElement("a:schemeClr", .drawing, [MarkupAttribute("val", "hlink")])) {
+        if let color = theme.color(in: properties.find("solidFill")) { look.color = color }
+        else if let stop = properties.find("gradFill")?.find("gsLst")?.elements.first, let color = theme.color(in: stop) { look.color = color }
+        if let highlight = theme.color(in: properties.find("highlight")) { look.highlight = highlight }
+        if let font = theme.font(properties.find("latin")?["typeface"]) { look.latin = font }
+        if let font = theme.font(properties.find("ea")?["typeface"]) { look.eastAsian = font }
+        if properties.find("hlinkClick") != nil, let color = theme.color(MarkupElement("a:schemeClr", .drawing, [MarkupAttribute("val", "hlink")])) {
             look.color = color
             look.underline = true
         }
@@ -180,11 +195,11 @@ struct SlideScene {
 
     // MARK: - 段落的样子
 
-    static func level(of paragraph: MarkupElement) -> Int { min(8, max(0, paragraph.child("pPr")?["lvl"].flatMap(Int.init) ?? 0)) }
+    static func level(of paragraph: MarkupElement) -> Int { min(8, max(0, paragraph.find("pPr")?["lvl"].flatMap(Int.init) ?? 0)) }
 
     func paragraphLook(for shape: MarkupElement?, paragraph: MarkupElement) -> SlideParagraphLook {
         var look = SlideParagraphLook()
-        for item in levels(for: shape, level: Self.level(of: paragraph)) + [paragraph.child("pPr")].compactMap({ $0 }) { apply(item, to: &look) }
+        for item in levels(for: shape, level: Self.level(of: paragraph)) + [paragraph.find("pPr")].compactMap({ $0 }) { apply(item, to: &look) }
         return look
     }
 
@@ -195,8 +210,8 @@ struct SlideScene {
         if let indent = points("indent") { look.indent = indent }
         if let direction = properties["rtl"] { look.isRightToLeft = Self.isOn(direction) }
         func spacing(_ name: String) -> (points: Double?, lines: Double?)? {
-            guard let holder = properties.child(name) else { return nil }
-            return (holder.child("spcPts")?["val"].flatMap(Double.init).map { $0 / 100 }, holder.child("spcPct")?["val"].flatMap(Double.init).map { $0 / 100_000 })
+            guard let holder = properties.find(name) else { return nil }
+            return (holder.find("spcPts")?["val"].flatMap(Double.init).map { $0 / 100 }, holder.find("spcPct")?["val"].flatMap(Double.init).map { $0 / 100_000 })
         }
         if let value = spacing("lnSpc") {
             look.exactLine = value.points

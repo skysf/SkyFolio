@@ -75,21 +75,21 @@ struct SlideTheme {
     let formats: MarkupElement?
 
     init(theme: MarkupElement?, map: MarkupElement?, override: MarkupElement?) {
-        let elements = theme?.child("themeElements")
-        for entry in elements?.child("clrScheme")?.elements ?? [] {
+        let elements = theme?.find("themeElements")
+        for entry in elements?.find("clrScheme")?.elements ?? [] {
             guard let value = entry.elements.first else { continue }
             colors[entry.local] = value.local == "sysClr" ? value["lastClr"].flatMap(SlideColor.init(hex:)) : value["val"].flatMap(SlideColor.init(hex:))
         }
         for attribute in (override ?? map)?.attributes ?? [] where attribute.namespace == .none { self.map[attribute.name] = attribute.value }
         var fonts: [String: String] = [:]
         for (name, prefix) in [("majorFont", "+mj"), ("minorFont", "+mn")] {
-            guard let font = elements?.child("fontScheme")?.child(name) else { continue }
-            fonts[prefix + "-lt"] = font.child("latin")?["typeface"]
-            let named = font.child("ea")?["typeface"] ?? ""
+            guard let font = elements?.find("fontScheme")?.find(name) else { continue }
+            fonts[prefix + "-lt"] = font.find("latin")?["typeface"]
+            let named = font.find("ea")?["typeface"] ?? ""
             fonts[prefix + "-ea"] = named.isEmpty ? font.elements.first { $0.local == "font" && $0["script"] == "Hans" }?["typeface"] : named
         }
         self.fonts = fonts
-        formats = elements?.child("fmtScheme")
+        formats = elements?.find("fmtScheme")
     }
 
     /// 主题字体的代号（`+mn-lt`）换成真名；空的是「没指定」。

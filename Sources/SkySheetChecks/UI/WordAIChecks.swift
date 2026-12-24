@@ -97,8 +97,8 @@ func wordAIChecks() async {
 
         // 用户插进来改过：整轮不许撤，免得把用户的也撤了。
         _ = await edit([["op": "append", "text": "AI line"]])
-        session.select(WordSelection(at: WordPoint(paragraph: session.file.bodyParagraphs[0], offset: 0)))
-        session.edit("Typing") { WordSelection(at: try $0.replaceText(in: $1, with: "My ")) }
+        session.select(RichSelection(at: RichPoint(paragraph: session.file.bodyParagraphs[0], offset: 0)))
+        session.edit("Typing") { RichSelection(at: try $0.replaceText(in: $1, with: "My ")) }
         checkEqual(document.tab?.canUndoRound, false, "the banner's button goes grey")
         let protected = await call(.undo, ["document": "Plan.docx", "round": true], error: true)
         check(protected.stringValue?.contains("user edited") == true, "protected")

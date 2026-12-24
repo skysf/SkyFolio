@@ -22,20 +22,20 @@ struct SlideParagraph {
     let element: MarkupElement
     private let names: SlideNames
     private(set) var items: [Item]
-    var properties: MarkupElement? { element.child("pPr") }
+    var properties: MarkupElement? { element.find("pPr") }
     /// 段落标记的格式：空段落接着打字用它。
     private(set) var end: MarkupElement?
 
     init(_ element: MarkupElement, names: SlideNames) {
         self.element = element
         self.names = names
-        end = element.child("endParaRPr")
+        end = element.find("endParaRPr")
         items = element.elements.compactMap { child in
             guard child.namespace == .drawing else { return Item(kind: .object, text: Self.object, origin: child) }
             switch child.local {
-            case "r": return Item(kind: .text, text: child.child("t")?.text ?? "", look: child.child("rPr"), origin: child)
-            case "br": return Item(kind: .lineBreak, text: "\n", look: child.child("rPr"), origin: child)
-            case "fld": return Item(kind: .object, text: Self.object, look: child.child("rPr"), origin: child)
+            case "r": return Item(kind: .text, text: child.find("t")?.text ?? "", look: child.find("rPr"), origin: child)
+            case "br": return Item(kind: .lineBreak, text: "\n", look: child.find("rPr"), origin: child)
+            case "fld": return Item(kind: .object, text: Self.object, look: child.find("rPr"), origin: child)
             case "pPr", "endParaRPr": return nil
             default: return Item(kind: .object, text: Self.object, origin: child)
             }
@@ -51,15 +51,15 @@ struct SlideParagraph {
         element.with(children: children(properties ?? self.properties))
     }
 
-    func rebuiltAsNew(properties: MarkupElement?) -> MarkupElement { names.a("p", [], children(properties)) }
+    func rebuiltAsNew(properties: MarkupElement?) -> MarkupElement { MarkupElement(names.drawing + "p", .drawing, [], children(properties)) }
 
     private func children(_ properties: MarkupElement?) -> [MarkupNode] {
         var result: [MarkupNode] = properties.map { [.element($0)] } ?? []
         for item in joined() {
             if let origin = item.origin { result.append(.element(origin)); continue }
-            let look: [MarkupNode] = item.look.map { [.element($0)] } ?? []
+            let look = item.look.map { [$0] } ?? []
             switch item.kind {
-            case .text: result.append(.element(names.a("r", [], look + [.element(names.a("t", [], item.text.isEmpty ? [] : [.text(item.text)]))])))
+            case .text: result.append(.element(names.a("r", [], look + [MarkupElement(names.drawing + "t", .drawing, [], [.text(item.text)])])))
             case .lineBreak: result.append(.element(names.a("br", [], look)))
             case .object: break
             }
@@ -123,7 +123,7 @@ struct SlideParagraph {
     /// 接着左边的字写；左边是链接的末尾就不接着是链接。
     @discardableResult
     mutating func insert(_ string: String, at offset: Int, look change: ((MarkupElement?) -> MarkupElement?)? = nil) -> Int {
-        let string = Self.cleaned(string)
+        let string = RichText.cleaned(string)
         let (index, offset) = cut(at: offset)
         guard !string.isEmpty else { return offset }
         let own = look(before: index)
@@ -141,7 +141,7 @@ struct SlideParagraph {
     private func look(before index: Int) -> MarkupElement? {
         let left = items[..<index].last { $0.kind != .object }, right = index < items.count ? items[index] : nil
         guard let source = left ?? items[index...].first(where: { $0.kind != .object }) else { return end.map { renamed($0, "rPr") } }
-        guard let look = source.look, look.child("hlinkClick") != nil else { return source.look }
+        guard let look = source.look, look.find("hlinkClick") != nil else { return source.look }
         if let right, right.look?.xml == look.xml, left != nil { return look }   // 在一个链接的中间
         return look.with(children: look.children.filter { $0.element?.local != "hlinkClick" })
     }
@@ -190,22 +190,14 @@ struct SlideParagraph {
         if items.isEmpty { end = other.end ?? end }
     }
 
-    mutating func append(_ runs: [Item]) { items += runs }
-    mutating func removeAll() { items = [] }
-
-    /// 文件里不能有的字符去掉，各种换行统一成 \n。
-    static func cleaned(_ string: String) -> String {
-        var result = String.UnicodeScalarView()
-        var previous: Unicode.Scalar?
-        for scalar in string.unicodeScalars {
-            defer { previous = scalar }
-            switch scalar {
-            case "\n" where previous == "\r": continue
-            case "\r", "\u{2028}", "\u{2029}", "\u{B}", "\u{C}", "\u{85}": result.append("\n")
-            case "\u{FFFC}", "\u{FEFF}": continue
-            default: if MarkupEscaping.allows(scalar) { result.append(scalar) }
-            }
+    /// 加在最后，格式由外面定。
+    mutating func append(_ string: String, look: MarkupElement?) {
+        for (position, line) in RichText.cleaned(string).components(separatedBy: "\n").enumerated() {
+            if position > 0 { items.append(Item(kind: .lineBreak, text: "\n", look: look)) }
+            if !line.isEmpty { items.append(Item(kind: .text, text: line, look: look)) }
         }
-        return String(result)
     }
+
+    /// 空着的时候接着打字用什么格式。
+    mutating func setEnd(_ look: MarkupElement?) { end = look.map { renamed($0, "endParaRPr") } }
 }
