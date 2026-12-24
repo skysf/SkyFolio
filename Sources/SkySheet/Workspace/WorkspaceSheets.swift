@@ -71,7 +71,7 @@ struct NewFileSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 520)
+        .frame(width: 660)
         .background(FolioTheme.paper.color)
     }
 

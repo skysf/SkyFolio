@@ -329,6 +329,8 @@ extension SlideFile {
 
     /// 整个换掉一页的备注；空的就是清空。
     public mutating func setNotes(of slide: Int, to text: String) throws {
+        // 本来就没有备注，又要清空：什么都不用加。
+        if text.isEmpty, notesText(of: slide) == nil { return }
         let first = try openNotes(of: slide)
         guard let place = place(of: first) else { throw EditError.missingParagraph }
         let others = Self.paragraphs(in: place.parent).map(\.id).filter { $0 != first }
@@ -344,11 +346,7 @@ extension SlideFile {
               let colors = draft.root(theme) else { throw EditError.unsupportedPlace }
         let (root, _, names) = try editableDeck()
         // 两个母版不能共用一份主题。
-        let ownTheme = draft.newPartName(folder + "theme/theme", "xml")
-        var tree = try MarkupTree(Data("<x/>".utf8))
-        tree.root = colors.copied()
-        draft.add(tree, as: ownTheme)
-        try draft.declare("application/vnd.openxmlformats-officedocument.theme+xml", for: ownTheme, byExtension: false)
+        let ownTheme = try copyPart(theme, colors, named: folder + "theme/theme", type: "application/vnd.openxmlformats-officedocument.theme+xml", skipping: []) { _ in nil }
         let master = try addPart(BlankPresentation.notesMaster(like: root, names: names), named: folder + "notesMasters/notesMaster", type: "application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml")
         _ = try draft.connect(master, to: ownTheme, type: "theme")
         let relationship = try draft.connect(main, to: master, type: "notesMaster")

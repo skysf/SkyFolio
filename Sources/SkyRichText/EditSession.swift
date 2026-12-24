@@ -362,6 +362,12 @@ public final class EditSession<File: EditableFile> {
         }
     }
 
+    /// 加减行列。只在光标所在的那一格做一次。
+    public func changeTable(_ change: RichTableChange, title: String) {
+        guard let selection else { return }
+        self.change(title) { try $0.changeTable(at: selection.start.paragraph, change).map(RichSelection.init(at:)) }
+    }
+
     /// 选中一个形状，页面上也跟着。
     public func pick(_ element: Int?) {
         object = element
@@ -379,7 +385,9 @@ public final class EditSession<File: EditableFile> {
     private func refreshFormat() { refreshFormat(pending: pending) }
 
     private func refreshFormat(pending: [RichChange]) {
-        let new = targets.first.flatMap { file.format(at: $0, pending: pending) } ?? RichFormat()
+        var new = targets.first.flatMap { file.format(at: $0, pending: pending) } ?? RichFormat()
+        // 加减行列要知道是哪一格：选中的是整张表时没有。
+        if selection == nil { new.isInTable = false }
         if new != format { format = new }
     }
 

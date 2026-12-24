@@ -74,10 +74,10 @@ extension WordFile {
               let added = try changeTable(at: anchor, .addRow(above: above)), let new = place(of: added.paragraph)?.path.last(where: { $0.local == "tr" }) else {
             throw EditError.unsupportedPlace
         }
-        let targets = cells.enumerated().compactMap { column, text -> ([Int], String)? in
-            // 竖着合并的格子伸进这一行的那几列没有自己的内容，跳过。
-            guard !text.isEmpty, let cell = Self.cell(in: new, column: column),
-                  cell.child("tcPr")?.child("vMerge").map({ $0["val"] == "restart" }) ?? true else { return nil }
+        let targets = try cells.enumerated().compactMap { column, text -> ([Int], String)? in
+            guard !text.isEmpty else { return nil }
+            // 合并的格子盖着的那几列没有自己的内容：字没地方放，不能不声不响丢了。
+            guard let cell = Self.cell(in: new, column: column), cell.child("tcPr")?.child("vMerge").map({ $0["val"] == "restart" }) ?? true else { throw EditError.mergedCell(column) }
             return (Self.paragraphs(in: cell).map(\.id), text)
         }
         for (paragraphs, text) in targets { _ = try setCell(paragraphs, to: text) }

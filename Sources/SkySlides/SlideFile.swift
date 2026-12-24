@@ -237,7 +237,11 @@ extension SlideFile: EditableFile {
     }
 
     public func trail(to element: Int) -> [Int] {
-        slides.contains { $0.id == element } ? [element] : place(of: element)?.path.map(\.id) ?? []
+        if slides.contains(where: { $0.id == element }) { return [element] }
+        guard let place = place(of: element) else { return [] }
+        // 最外面是它在的那一页：删一页和改这一页上的字是同一处。
+        let slide = slides.first { $0.part == place.part || notes(of: $0.part) == place.part }
+        return (slide.map { [$0.id] } ?? []) + place.path.map(\.id)
     }
 
     public func wholeParagraphs(in block: Int) -> [RichSelection] {

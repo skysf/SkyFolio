@@ -93,13 +93,25 @@ func slideAIChecks() async {
             let answer = await edit([bad], error: true)
             check(answer.stringValue?.contains(reason) == true, "\(reason): \(answer)")
         }
-        let overlap = await edit([["op": "delete", "block": "s2", "expect": .string(try session.model().blocks.first { $0.id == "s2" }?.text ?? "")],
-                                  ["op": "hide_slide", "block": "s2", "hidden": false]], error: true)
+        /// 整页的指纹。
+        func fingerprint(_ slide: String) async -> JSONValue {
+            await call(.readDocument, ["document": "Deck.pptx", "section": .string(slide)])["blocks"]?.arrayValue?.first?["fingerprint"] ?? .null
+        }
+        let old = await fingerprint("s2")
+        let titleOnly = await edit([["op": "delete", "block": "s2", "expect": .string(try session.model().blocks.first { $0.id == "s2" }?.text ?? "")]], error: true)
+        check(titleOnly.stringValue?.contains("covers everything on the slide") == true, "the title alone is not enough: \(titleOnly)")
+        for inside in [["op": "hide_slide", "block": "s2", "hidden": false], ["op": "replace_text", "block": "b3", "expect": "Goals", "find": "Goals", "text": "x"], ["op": "set_notes", "block": "s2", "text": "x"]] as [JSONValue] {
+            let both = await edit([["op": "delete", "block": "s2", "expect": old], inside], error: true)
+            check(both.stringValue?.contains("touch the same place") == true, "\(both)")
+        }
+        let emptied = await edit([["op": "set_notes", "block": "s2", "expect": "Mention the budget.", "text": "x"]], error: true)
+        check(emptied.stringValue?.contains("changed since you read") == true, "notes the user has cleared: \(emptied)")
+        let overlap = await edit([["op": "move_slide", "block": "s2"], ["op": "delete", "block": "s2", "expect": old]], error: true)
         check(overlap.stringValue?.contains("touch the same place") == true, "\(overlap)")
 
         // 删形状要对得上里面的字；删一页要对得上它的标题。
         let team = try session.model().blocks.first { $0.text.hasSuffix(": Team") }!
-        _ = await edit([["op": "delete", "block": "x4", "expect": "grow 45%\nhire two\ntrain"], ["op": "delete", "block": .string(team.id), "expect": .string(team.text)]])
+        _ = await edit([["op": "delete", "block": "x4", "expect": "grow 45%\nhire two\ntrain"], ["op": "delete", "block": .string(team.id), "expect": await fingerprint(team.id)]])
         check(!outline().contains("• train") && !outline().contains("Everyone"), "both are gone")
         _ = await call(.undo, ["document": "Deck.pptx"])
         check(outline().contains("• train") && outline().contains("Everyone"), "one step back")
@@ -108,12 +120,39 @@ func slideAIChecks() async {
         document.saving?.flush()
         checkEqual(try Data(contentsOf: url), original, "back to the original bytes")
 
+        // 图表这类画不出来的，也能挪、能删；组里的一块单独挪不动。
+        let odd = root.appendingPathComponent("Odd.pptx")
+        try rewriting(original, "ppt/slides/slide2.xml", "</p:spTree>", with: """
+            <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="40" name="Chart 1"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></p:xfrm>\
+            <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"/></a:graphic></p:graphicFrame>\
+            <p:grpSp><p:nvGrpSpPr><p:cNvPr id="41" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/><a:chOff x="0" y="0"/><a:chExt cx="1270000" cy="1270000"/></a:xfrm></p:grpSpPr>\
+            <p:sp><p:nvSpPr><p:cNvPr id="42" name="Inner"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="9" cy="9"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:p><a:r><a:t>inner</a:t></a:r></a:p></p:txBody></p:sp></p:grpSp></p:spTree>
+            """).write(to: odd)
+        _ = await call(.openFile, ["path": .string(odd.path)])
+        let blocks = await call(.readDocument, ["document": "Odd.pptx", "section": "s2"])["blocks"]?.arrayValue ?? []
+        guard let chart = blocks.first(where: { $0["text"]?.stringValue == "[Chart: Chart 1]" })?["id"], let inner = blocks.first(where: { $0["text"]?.stringValue == "inner" })?["id"] else { return fail("no chart: \(blocks)") }
+        func editOdd(_ edits: [JSONValue], error: Bool = false) async -> JSONValue { await call(.editDocument, ["document": "Odd.pptx", "edits": .array(edits)], error: error) }
+        let group = await editOdd([["op": "place", "block": inner, "x": 5]], error: true)
+        check(group.stringValue?.contains("part of a group") == true, "\(group)")
+        _ = await editOdd([["op": "place", "block": chart, "x": 50]])
+        _ = await editOdd([["op": "delete", "block": chart, "expect": "[Chart: Chart 1]"]])
+        let left = await call(.readDocument, ["document": "Odd.pptx", "section": "s2"])["blocks"]?.arrayValue ?? []
+        check(!left.contains { $0["text"]?.stringValue == "[Chart: Chart 1]" }, "the chart is gone")
+        for case let other as SlideDocument in AIDocumentTools.open where other.fileURL == odd { other.close() }
+
         // 用户插进来改过：整轮不许撤。
         _ = await edit([["op": "append", "text": "# AI page"]])
         session.act { try $0.setHidden($0.slides[0].id, true); return EditOutcome("Hide Slide") }
         checkEqual(document.tab?.canUndoRound, false)
         let protected = await call(.undo, ["document": "Deck.pptx", "round": true], error: true)
         check(protected.stringValue?.contains("user edited") == true, "protected")
+
+        // 用户在这一页上又写了东西：旧的指纹不管用了。
+        let before = await fingerprint("s2")
+        session.act { try $0.setNotes(of: $0.slides[1].id, to: "mine"); return EditOutcome("Notes") }
+        let stale = await edit([["op": "delete", "block": "s2", "expect": before]], error: true)
+        check(stale.stringValue?.contains("changed since you read") == true, "\(stale)")
+        _ = await edit([["op": "set_notes", "block": "s2", "expect": "older", "text": "x"]], error: true)
 
         let found = await call(.findInDocument, ["document": "Deck.pptx", "query": "desk"])
         checkEqual(found["matches"]?.arrayValue?.first?["block"]?.stringValue, "t1")

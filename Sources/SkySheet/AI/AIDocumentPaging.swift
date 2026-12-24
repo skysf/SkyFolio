@@ -76,7 +76,8 @@ extension AIDocumentTools {
                 "id": .string(id), "text": .string(excerpt), "offset": .number(Double(offset))
             ]
             if let block {
-                if let raw { item["fingerprint"] = .string(AIMarkdownTools.fingerprint(raw)) }
+                // 整页的指纹管着这一页上所有的东西，删一页就对它。
+                if let raw { item["fingerprint"] = .string(AIMarkdownTools.fingerprint(block.kind == .slide ? AISlideTools.contents(of: block.id, in: model) : raw)) }
                 item["kind"] = .string(block.kind.rawValue)
                 if let shape = block.shape { item["shape"] = .string(shape) }
                 if let lines = block.lines {

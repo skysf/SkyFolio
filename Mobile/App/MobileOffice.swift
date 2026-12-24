@@ -63,7 +63,7 @@ final class MobileOffice<File: OfficeFile> {
     private static func read(_ access: DocumentFileAccess) async throws -> (File, Data) {
         try await Task.detached(priority: .userInitiated) {
             let bytes = try access.read { try DocumentBytes.read($0, limit: File.byteLimit) }
-            return (try File(bytes), bytes)
+            return (try File.opened(bytes).file, bytes)
         }.value
     }
 
@@ -81,9 +81,12 @@ final class MobileOffice<File: OfficeFile> {
 
     /// 关掉、切到别的文件之前：最后敲的几个字也要存好。
     func finish() async -> Bool {
-        guard await editor.page.flush() else { return false }
+        guard await takeInput() else { return false }
         return await saver.finish()
     }
+
+    /// 等网页把敲过的字都交过来。没等到就还不能关：恢复副本里也没有那几个字。
+    func takeInput() async -> Bool { await editor.page.flush() }
 
     func saveInBackground() {
         guard saver.hasPendingEdits, backgroundTask == .invalid else { return }

@@ -60,8 +60,11 @@ class OfficeDocument: ReadOnlyDocument {
     }
 
     nonisolated private static func snapshot(of bytes: Data) throws -> Snapshot {
-        let file = try Self.file.init(bytes)
-        return Snapshot(bytes: bytes, model: try file.model(names: nil), markdown: nil, office: file)
+        func open<File: OfficeFile>(_ type: File.Type) throws -> Snapshot {
+            let (file, model) = try type.opened(bytes)
+            return Snapshot(bytes: bytes, model: model, markdown: nil, office: file)
+        }
+        return try open(Self.file)
     }
 
     override func makeWindowControllers() {

@@ -84,7 +84,7 @@ enum MCPDocumentTools {
                                                                                                       "set_cell", "insert_row", "delete_row", "format", "move_slide", "duplicate_slide",
                                                                                                       "hide_slide", "set_notes", "add_text_box", "place"]),
                         "block": MCPSchema.string("Block id from read_document. Omit for append."),
-                        "expect": MCPSchema.string("Exact text or fingerprint of the target. set_cell: the cell's current text. delete_row: its cells joined with \" | \". set_notes: the current notes, if any. Not needed for insert_row, a Word or PowerPoint append, or the other slide ops."),
+                        "expect": MCPSchema.string("Exact text or fingerprint of the target. set_cell: the cell's current text. delete_row: its cells joined with \" | \". Deleting a slide: the fingerprint of its s block. set_notes: the current notes, if any. Not needed for insert_row, a Word or PowerPoint append, or the other slide ops."),
                         "text": MCPSchema.string("Replacement or insertion. Required for replace, insert_after, replace_text, append, set_cell, set_notes and add_text_box."),
                         "find": MCPSchema.string("Exact text that occurs once in the block. Required for replace_text."),
                         "row": MCPSchema.integer("Table row, from 0. insert_row adds after it; -1 adds at the top.", minimum: -1),

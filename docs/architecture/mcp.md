@@ -104,7 +104,7 @@ Claude Code ──MCP（stdio，一行一条 JSON）──▶ skyfolio-mcp ─�
    PPT 也用这套工具（2026-12-24 起），和 Word 一套规矩。每一页是一级标题 `s2`，`section="s2"` 读一页；`include` 多了 `notes`（备注）和
    `layout`（这几页上每个形状在哪，磅，左上角是原点）。改字、表格的操作和 Word 一样；`append` 和加在一页后面的 `insert_after` 是加新的几页，
    一级、二级标题各开一页。另有 `move_slide`、`duplicate_slide`、`hide_slide`、`set_notes`、`add_text_box`、`place`；
-   `delete` 认页、形状、图片和表格的编号。
+   `delete` 认页、形状、图片和表格的编号；删一整页的 `expect` 只认 `s2` 那一块的指纹，它管着这一页上所有的东西，标题对上了不算。
    一次调用里的几处改动，Word 和 PPT 都先按读到的样子换成元素编号，再排先后（先改字，再加，再换，最后删）；两处碰到一起整批不做。
    PDF 只读，用同一套工具，不加新的。每页是一个二级标题 `Page N`（N 是文件里的第几页，不是印在页脚的页码），`read_document` 按页读，
    `show` 翻到那一页。没有文字层的页（扫描件、只有图或空白）写进 `unreadable_types`，正文里那一页也有一个 `unsupported` 块，

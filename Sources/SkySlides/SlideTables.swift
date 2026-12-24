@@ -234,12 +234,20 @@ extension SlideFile {
 
     @discardableResult
     public mutating func insertRow(beside row: Int, above: Bool, cells: [String]) throws -> Int {
+        // 就插在说的那一行旁边，和有没有竖着合并的格子无关（界面上的「加一行」是加在整个合并格子的外面）。
         guard let host = place(of: row)?.element, let anchor = host.elements.lazy.compactMap(Self.firstParagraph).first,
-              let added = try changeTable(at: anchor, .addRow(above: above)), let place = tablePlace(of: added.paragraph) else { throw EditError.unsupportedPlace }
-        let targets = zip(place.table.cells[place.row], cells).compactMap { cell, text -> ([Int], String)? in
-            text.isEmpty || SlideTable.isMerged(cell) ? nil : (Self.paragraphs(in: cell).map(\.id), text)
+              case (let place, var table, let index, _)? = tablePlace(of: anchor) else { throw EditError.unsupportedPlace }
+        _ = try editable(anchor)
+        let new = above ? index : index + 1
+        table.addRow(new, like: index)
+        let targets = try zip(table.cells[new].indices, cells).compactMap { column, text -> ([Int], String)? in
+            guard !text.isEmpty else { return nil }
+            if let area = table.area(at: new, column), (area.row, area.column) != (new, column) { throw EditError.mergedCell(column) }
+            return (Self.paragraphs(in: table.cells[new][column]).map(\.id), text)
         }
-        let id = place.table.rows[place.row].id
+        let id = table.rows[new].id
+        replace(place, with: [.element(table.rebuilt())])
+        try fitTable(place)
         for (paragraphs, text) in targets { try setCell(paragraphs, to: text) }
         return id
     }

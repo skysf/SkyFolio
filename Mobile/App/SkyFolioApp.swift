@@ -1003,7 +1003,6 @@ private struct MobileNewFileSheet: View {
                         Text(item.title).tag(item)
                     }
                 }
-                .pickerStyle(.segmented)
 
                 TextField(kind.defaultBaseName, text: $name)
 

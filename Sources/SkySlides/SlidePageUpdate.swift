@@ -30,7 +30,11 @@ extension SlidePage {
         while last < was.count - first, last < now.count - first, was[was.count - 1 - last].id == now[now.count - 1 - last].id { last += 1 }
         // 留着的那几页要是内容也变了（删一页会清掉别的页上连到它的链接），就整个重画。
         let kept = Array(was[..<first]) + was[(was.count - last)...]
-        guard kept.allSatisfy({ root(old.file, $0) === root(file, $0) }) else { return .everything }
+        guard kept.allSatisfy({ slide in
+            let (one, two) = (old.file.notes(of: slide.part), file.notes(of: slide.part))
+            return root(old.file, slide) === root(file, slide) && one == two && one.map { old.file.draft.root($0) === file.draft.root($0) } ?? true
+                && slide.isHidden == now.first { $0.id == slide.id }?.isHidden
+        }) else { return .everything }
         update.patches.append(.init(container: Self.deck, after: first > 0 ? now[first - 1].id : nil, remove: was[first..<(was.count - last)].map(\.id), html: now[first..<(now.count - last)].map(slide).joined()))
         return update
     }

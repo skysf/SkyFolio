@@ -48,7 +48,12 @@ enum AISlideTools {
             let content = try blocks()
             return Plan(stage: .insert, trail: [element], isAfter: true, run: { try $0.addSlides(content, after: .some(element)) }, block: id, before: "", after: try text())
         case "delete":
-            try check(expected, id)
+            // 只对标题不够：读完以后用户可能在这一页上又写了东西。指纹算的是整页的内容和备注。
+            guard let expect = raw["expect"]?.stringValue else { throw AIToolError("delete needs expect: the fingerprint of \(id) from read_document.") }
+            guard expect == AIMarkdownTools.fingerprint(contents(of: id, in: model)) else {
+                throw AIToolError(expected.contains(expect) ? "To delete a whole slide, pass the fingerprint of \(id) from read_document; it covers everything on the slide."
+                                  : "\(id) changed since you read it. Call read_document again; nothing was edited.")
+            }
             return Plan(stage: .remove, trail: [element], run: { try $0.deleteSlide(element); return [] }, block: id, before: expected.first ?? "", after: "")
         case "move_slide":
             // 挪到哪一页后面；不给就是最前面。
@@ -69,7 +74,7 @@ enum AISlideTools {
             return Plan(stage: .look, trail: [element], run: { try $0.setHidden(element, isHidden); return [element] }, block: id, before: "", after: isHidden ? "hidden" : "shown")
         case "set_notes":
             let now = file.notesText(of: element) ?? "", new = try text()
-            if !now.isEmpty { try check([now], "The notes of \(id)") }
+            if !now.isEmpty || arguments.has("expect") { try check([now], "The notes of \(id)") }
             return Plan(stage: .replace, trail: [element, -element], run: { try $0.setNotes(of: element, to: new); return [element] }, block: id, before: now, after: new)
         case "add_text_box":
             let content = try blocks(), frame = try frame(arguments, on: file, from: nil)
@@ -82,6 +87,13 @@ enum AISlideTools {
         }
     }
 
+    /// 一整页的内容，算指纹用：每一块写的什么、在哪个形状上，还有备注。
+    static func contents(of slide: String, in model: DocumentModel) -> String {
+        guard let index = model.index(of: slide) else { return "" }
+        let blocks = model.blocks[model.section(at: index)].map { [$0.id, $0.shape ?? "", $0.markdown].joined(separator: "\t") }
+        return (blocks + model.annotations.filter { $0.anchors.contains(model.blocks[index].id) }.map(\.text)).joined(separator: "\n")
+    }
+
     /// 形状上的：摆在哪、删掉。编号可以是形状的（x3），也可以是它里面的一段、一张图、一张表。
     private static func shape(_ operation: String, _ arguments: AIToolArguments, id: String, element: Int, session: EditSession<SlideFile>,
                               check: ([String], String) throws -> Void, isOwn: Bool) throws -> Plan? {
@@ -89,15 +101,21 @@ enum AISlideTools {
         switch operation {
         case "place":
             guard let shape = file.topShape(of: element), let old = file.frame(of: shape) else { throw AIToolError("\(id) has no position of its own.") }
+            // 组里的东西按组自己的坐标摆，单独挪不动；挪的是整个组就得说清楚。
+            if element != shape, file.innerShape(of: element) != shape {
+                throw AIToolError("\(id) is part of a group. Use \(session.names.shapeName(of: shape)) to move the whole group.")
+            }
             guard let frame = try frame(arguments, on: file, from: old) else { throw AIToolError("place needs x, y, width or height, in points from the top left of the slide.") }
             func shown(_ frame: SlideFrame) -> String { [frame.x, frame.y, frame.width, frame.height].map { String(Int($0.rounded())) }.joined(separator: ", ") }
             return Plan(stage: .look, trail: file.trail(to: shape), run: { try $0.setFrame(shape, frame); return [shape] }, block: id, before: shown(old), after: shown(frame))
-        case "delete" where id.hasPrefix("x") || id.hasPrefix("i"):
-            guard let shape = file.shape(element) else { throw AIToolError("\(id) is not a shape.") }
-            let text = file.wholeParagraphs(in: shape).map { file.text(of: $0.start.paragraph) ?? "" }.joined(separator: "\n")
-            let picture = (try? session.model()).flatMap { model in model.index(of: id).map { model.blocks[$0].text } }
-            try check([text, picture].compactMap { $0 }, id)
-            return Plan(stage: .remove, trail: file.trail(to: shape), run: { try $0.deleteShape(shape); return [] }, block: id, before: picture ?? text, after: "")
+        // 整个形状：文本框、图片、表格、图表。编号是一段字的，走删一段那条路。
+        case "delete" where file.shape(element) != nil:
+            let paragraphs = file.wholeParagraphs(in: element)
+            let text = paragraphs.map { file.text(of: $0.start.paragraph) ?? "" }.joined(separator: "\n")
+            let block = (try? session.model()).flatMap { model in model.index(of: id).map { model.blocks[$0] } }
+            // 图片里没有字：不能拿空的对上「没有字」。
+            try check(block.map { [$0.text, $0.markdown] } ?? (paragraphs.isEmpty ? [] : [text]), id)
+            return Plan(stage: .remove, trail: file.trail(to: element), run: { try $0.deleteShape(element); return [] }, block: id, before: block?.text ?? text, after: "")
         case _ where isOwn: throw AIToolError("\(operation) needs a slide id such as s2.")
         case _ where id.hasPrefix("x"): throw AIToolError("\(id) is a whole shape. Use place or delete, or edit its paragraphs by their own ids.")
         default: return nil

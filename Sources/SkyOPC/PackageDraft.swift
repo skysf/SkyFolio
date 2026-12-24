@@ -74,12 +74,18 @@ public struct PackageDraft: Sendable {
 
     public func relationships(of part: String) -> [Relationship] {
         let name = OPCPackage.relationshipsPart(for: part)
-        guard let tree = trees[name] else { return (try? package.relationships(of: part)) ?? [] }
+        guard let tree = trees[name] else { return ((try? package.relationships(of: part)) ?? []).map(actual) }
         return tree.root.elements.compactMap { element in
             guard element.local == "Relationship", let id = element["Id"], let target = element["Target"] else { return nil }
             let external = element["TargetMode"] == "External"
-            return Relationship(id: id, type: element["Type"] ?? "", target: external ? target : OPCPackage.resolve(target, from: part), isExternal: external)
+            return actual(Relationship(id: id, type: element["Type"] ?? "", target: external ? target : OPCPackage.resolve(target, from: part), isExternal: external))
         }
+    }
+
+    /// 部件名不分大小写：同一张图，有的页写 `Image1.png`、有的写 `image1.png`。一律换成包里真正的那个名字，才认得出是同一个。
+    private func actual(_ link: Relationship) -> Relationship {
+        guard !link.isExternal, let name = package.entry(link.target)?.name, name != link.target else { return link }
+        return Relationship(id: link.id, type: link.type, target: name, isExternal: false)
     }
 
     /// 严格版的文件关系类型用另一套网址。
@@ -156,7 +162,9 @@ public struct PackageDraft: Sendable {
             setRoot(root.with(children: [.element(element)] + root.children), of: Self.types)
         } else {
             let element = MarkupElement(prefix + "Override", root.namespace, [MarkupAttribute("PartName", "/" + part), MarkupAttribute("ContentType", type)])
-            setRoot(root.with(children: root.children + [.element(element)]), of: Self.types)
+            // 一个部件只能登记一次。
+            let others = root.children.filter { $0.element.map { $0.local == "Override" && $0["PartName"]?.lowercased() == "/" + part.lowercased() } != true }
+            setRoot(root.with(children: others + [.element(element)]), of: Self.types)
         }
     }
 
@@ -199,14 +207,16 @@ public struct PackageDraft: Sendable {
         var draft = self
         try draft.dropUnusedRelationships()
         // 删掉一页、一张图，它的内容不能还留在文件里：原来连得上、现在谁也不连的部件一起拿掉。原来就没人连的不动。
-        let before = reachable { (try? package.relationships(of: $0)) ?? [] }, after = reachable { draft.relationships(of: $0) }
+        let before = reachable { ((try? package.relationships(of: $0)) ?? []).map(actual) }, after = reachable { draft.relationships(of: $0) }
         let orphans = before.subtracting(after).filter { package.has($0) }
         var removed = Set(orphans)
         for part in orphans where package.has(OPCPackage.relationshipsPart(for: part)) { removed.insert(OPCPackage.relationshipsPart(for: part)) }
-        if !orphans.isEmpty {
+        // 加了又撤掉的（没人连着）不写，类型登记里也不能留着。
+        let unused = draft.addedOrder.filter { !after.contains(Self.owner(ofRelationships: $0) ?? $0) }
+        if !orphans.isEmpty || !unused.isEmpty {
             try draft.load(Self.types)
             if let root = draft.root(Self.types) {
-                let gone = Set(orphans.map { "/" + $0.lowercased() })
+                let gone = Set((orphans + unused).map { "/" + $0.lowercased() })
                 draft.setRoot(root.with(children: root.children.filter { node in
                     guard let element = node.element, element.local == "Override", let name = element["PartName"] else { return true }
                     return !gone.contains(name.lowercased())
@@ -216,8 +226,7 @@ public struct PackageDraft: Sendable {
         var replacing: [String: Data] = [:]
         for part in draft.changed where package.has(part) && !removed.contains(part) { replacing[part] = draft.trees[part]?.data() }
         let adding = draft.addedOrder.compactMap { part -> OPCPackage.NewPart? in
-            // 加了又撤掉的（没人连着）不写。
-            guard after.contains(Self.owner(ofRelationships: part) ?? part) else { return nil }
+            guard !unused.contains(part) else { return nil }
             return (draft.binaries[part] ?? draft.trees[part]?.data()).map { OPCPackage.NewPart(name: part, data: $0) }
         }
         let data = try package.rewritten(replacing: replacing, adding: adding, removing: removed)
@@ -226,6 +235,8 @@ public struct PackageDraft: Sendable {
         for part in draft.changed where !removed.contains(part) && (replacing[part] != nil || adding.contains { $0.name == part }) {
             guard let root = draft.root(part), SystemMarkup.matches(try saved.data(part), root) else { throw Issue.mismatch(part) }
         }
+        // 还连着的部件一个都不能少：清理的时候算错了，宁可不存。
+        for part in after where (package.has(part) || draft.addedOrder.contains(part)) && !saved.has(part) { throw Issue.mismatch(part) }
         return data
     }
 

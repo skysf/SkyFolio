@@ -172,6 +172,11 @@ public struct WordFile: Sendable {
 extension WordFile: EditableFile {
     public typealias Page = WordPage
 
+    public static func opened(_ data: Data) throws -> (file: WordFile, model: DocumentModel) {
+        let model = try DocxReader.read(data)
+        return (try WordFile(data), model)
+    }
+
     public var lockMessage: String? { lock?.message }
     public var notice: String? {
         tracksChanges ? String(localized: "This document tracks changes in Word. Edits made here are saved without being marked as changes.") : nil

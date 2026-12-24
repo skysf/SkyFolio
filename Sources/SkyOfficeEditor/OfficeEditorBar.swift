@@ -295,7 +295,7 @@ struct TableMenu<File: OfficeFile>: View {
     }
 
     static func apply(_ change: RichTableChange, title: String, to session: EditSession<File>) {
-        session.edit(title) { try $0.changeTable(at: $1.start.paragraph, change).map(RichSelection.init(at:)) }
+        session.changeTable(change, title: title)
     }
 
     var body: some View {

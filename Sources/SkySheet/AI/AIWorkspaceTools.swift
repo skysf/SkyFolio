@@ -649,7 +649,7 @@ enum AIWorkspaceTools {
             } else if let markdown = document as? MarkdownDocument, markdown.editor?.textView.hasMarkedText() == true {
                 throw AIToolError("Refused: Finish the Markdown input before deleting this file.")
             } else if let office = document as? OfficeDocument {
-                guard !office.isComposing else { throw AIToolError("Refused: Finish the Word input before deleting this file.") }
+                guard !office.isComposing else { throw AIToolError("Refused: Finish typing in this document before deleting it.") }
                 if flushPendingAutosave { office.saving?.flush() }
                 guard !office.isDocumentEdited || (!flushPendingAutosave && office.saving?.problem == nil) else {
                     throw AIToolError("Refused: \"\(office.fileURL?.lastPathComponent ?? "document")\" has unsaved changes that have not been written to disk. Save or close it in SkyFolio before deleting.")

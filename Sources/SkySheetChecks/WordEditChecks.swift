@@ -353,6 +353,14 @@ func wordEditChecks() {
         }
     }
 
+    group("word editing: what can't be saved isn't opened") {
+        // 编辑用的树装得下，存盘核对的读取器装不下：打开时就得说，不能改完了才发现存不了。
+        let runs = String(repeating: "<w:r><w:t>a</w:t></w:r>", count: 160_000)
+        let data = try wordPackage("<w:p>\(runs)</w:p>")
+        check((try? WordFile(data)) != nil && (try? DocxReader.read(data)) == nil, "the two readers disagree about this one")
+        check((try? WordFile.opened(data)) == nil, "so it isn't opened for editing")
+    }
+
     group("word editing: large pastes") {
         let session = EditSession(try WordDoc("<w:p><w:r><w:t>selected</w:t></w:r></w:p>").file)
         let paragraph = session.file.bodyParagraphs[0]

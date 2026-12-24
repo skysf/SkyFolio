@@ -119,9 +119,14 @@ struct SlideScene {
 
     static func frame(_ transform: MarkupElement) -> SlideFrame? {
         guard let offset = transform.find("off"), let extent = transform.find("ext") else { return nil }
-        func points(_ element: MarkupElement, _ name: String) -> Double { (element[name].flatMap(Double.init) ?? 0) / 12_700 }
+        // 坏文件里什么数都有：位置夹在正负一万英寸里，角度只留一圈以内。
+        func points(_ element: MarkupElement, _ name: String) -> Double {
+            guard let value = element[name].flatMap(Double.init), value.isFinite else { return 0 }
+            return min(720_000, max(-720_000, value / 12_700))
+        }
+        let turn = transform["rot"].flatMap(Double.init).flatMap { $0.isFinite ? ($0 / 60_000).truncatingRemainder(dividingBy: 360) : nil } ?? 0
         return SlideFrame(x: points(offset, "x"), y: points(offset, "y"), width: max(0, points(extent, "cx")), height: max(0, points(extent, "cy")),
-                          rotation: (transform["rot"].flatMap(Double.init) ?? 0) / 60_000,
+                          rotation: turn,
                           flipsX: transform["flipH"].map(Self.isOn) ?? false, flipsY: transform["flipV"].map(Self.isOn) ?? false)
     }
 
@@ -166,7 +171,7 @@ struct SlideScene {
 
     private func apply(_ properties: MarkupElement?, to look: inout SlideTextLook) {
         guard let properties else { return }
-        if let size = properties["sz"].flatMap(Double.init), size > 0 { look.size = size / 100 }
+        if let size = properties["sz"].flatMap(Double.init), size > 0 { look.size = min(4_000, size / 100) }
         if let bold = properties["b"] { look.bold = Self.isOn(bold) }
         if let italic = properties["i"] { look.italic = Self.isOn(italic) }
         if let line = properties["u"] { look.underline = line != "none" }
@@ -216,7 +221,7 @@ struct SlideScene {
             switch element.local {
             case "buNone": look.bullet = .none
             case "buChar": look.bullet = .character(Self.bullet(element["char"] ?? "•"))
-            case "buAutoNum": look.bullet = .number(element["type"] ?? "arabicPeriod", element["startAt"].flatMap(Int.init) ?? 1)
+            case "buAutoNum": look.bullet = .number(element["type"] ?? "arabicPeriod", element.integer("startAt", 1...32_767) ?? 1)
             case "buBlip": look.bullet = .picture
             case "buClr": look.bulletColor = theme.color(in: element)
             case "buClrTx": look.bulletColor = nil

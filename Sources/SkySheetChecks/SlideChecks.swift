@@ -173,6 +173,14 @@ func slideChecks() {
         try deck.file.deleteRow(deck.file.rowElement(in: shape, row: 0)!)
         checkEqual(try rows(deck), [["a", "x\ny", "tall"], ["1", "2", "3"]])
         checkEqual(deck.file.cells(around: deck.id(of: "1")).map { "\($0.first.count) \($0.index)" }, "6 3")
+        // 按行号插：就在那一行后面，合并的格子跟着变高；字没地方放就不做。
+        deck = try fresh()
+        let merged3 = deck.file.place(of: deck.id(of: "a"))!.shape!.id
+        var refused = deck.file
+        do { _ = try refused.insertRow(beside: refused.rowElement(in: merged3, row: 0)!, above: false, cells: ["1", "2", "3"]); fail("text for a covered cell was dropped") } catch { checkEqual(error as? EditError, .mergedCell(2)) }
+        try deck.file.insertRow(beside: deck.file.rowElement(in: merged3, row: 0)!, above: false, cells: ["1", "2"])
+        checkEqual(try rows(deck), [["wide", "", "tall"], ["1", "2", ""], ["a", "b", ""]])
+        checkEqual(try merged(deck), ["0,0 1x2", "0,2 3x1"])
         try deck.verify("table by number")
     }
 
@@ -229,6 +237,102 @@ func slideChecks() {
         try deck.file.deleteShape(deck.shapes(0)[0])
         check(!root().contains("timing"), "nothing left to animate: \(root())")
         try deck.verify("animation gone")
+    }
+
+    group("slides: conditions in animations") {
+        func shape(_ id: Int) -> String { "<p:sp><p:nvSpPr><p:cNvPr id=\"\(id)\" name=\"S\(id)\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"90000\" cy=\"90000\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:sp>" }
+        func step(_ id: Int, _ target: Int, start: String, end: String = "") -> String {
+            "<p:par><p:cTn id=\"\(id)\" fill=\"hold\"><p:stCondLst>\(start)</p:stCondLst>\(end)<p:childTnLst><p:set><p:cBhvr><p:cTn id=\"\(id + 1)\" dur=\"1\"/><p:tgtEl><p:spTgt spid=\"\(target)\"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val=\"visible\"/></p:to></p:set></p:childTnLst></p:cTn></p:par>"
+        }
+        // 2 号的动画靠点 3 号结束；4 号的跟在 3 号那一步后面开始；5 号的靠点 3 号开始。
+        let click = "<p:cond evt=\"onClick\" delay=\"0\"><p:tgtEl><p:spTgt spid=\"3\"/></p:tgtEl></p:cond>"
+        let timing = "<p:timing><p:tnLst><p:par><p:cTn id=\"1\" dur=\"indefinite\" nodeType=\"tmRoot\"><p:childTnLst>\(step(2, 2, start: "<p:cond delay=\"0\"/>", end: "<p:endCondLst>\(click)</p:endCondLst>"))\(step(4, 3, start: "<p:cond delay=\"0\"/>"))"
+            + "\(step(6, 4, start: "<p:cond evt=\"onEnd\" delay=\"0\"><p:tn val=\"4\"/></p:cond>"))\(step(8, 5, start: click))</p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"
+        var deck = try SlideDoc.shapes([2, 3, 4, 5].map(shape).joined(), after: timing)
+        try deck.verify("conditions before")
+        try deck.file.deleteShape(deck.shapes(0)[1])
+        let xml = deck.file.draft.root(deck.file.slides[0].part)!.xml
+        check(!xml.contains("spid=\"3\"") && !xml.contains("endCondLst") && !xml.contains("<p:tn val=\"4\"/>"), "nothing points at the deleted shape or its steps: \(xml)")
+        check(xml.contains("spid=\"2\"") && xml.contains("spid=\"4\"") && !xml.contains("spid=\"5\""), "the other steps stay; the one it started goes: \(xml)")
+        try deck.verify("conditions")
+    }
+
+    group("slides: copying connected shapes") {
+        func shape(_ id: Int, _ x: Int) -> String { "<p:sp><p:nvSpPr><p:cNvPr id=\"\(id)\" name=\"S\(id)\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"\(x)\" y=\"0\"/><a:ext cx=\"90000\" cy=\"90000\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:sp>" }
+        func line(_ id: Int, _ from: Int, _ to: Int) -> String { "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"\(id)\" name=\"L\"/><p:cNvCxnSpPr><a:stCxn id=\"\(from)\" idx=\"3\"/><a:endCxn id=\"\(to)\" idx=\"1\"/></p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"9\" cy=\"9\"/></a:xfrm><a:prstGeom prst=\"line\"><a:avLst/></a:prstGeom></p:spPr></p:cxnSp>" }
+        let transform = "<p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"900000\" cy=\"900000\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"900000\" cy=\"900000\"/></a:xfrm></p:grpSpPr>"
+        var deck = try SlideDoc.shapes("<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"5\" name=\"G\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>\(transform)\(shape(6, 0))\(shape(7, 400_000))\(line(8, 6, 7))\(line(9, 6, 20))</p:grpSp>\(shape(20, 800_000))")
+        let copy = try deck.file.duplicateShape(deck.shapes(0)[0])
+        let own = deck.file.place(of: copy)!.element.family.filter { $0.local == "cNvPr" }.map { $0["id"]! }
+        checkEqual(own, ["21", "22", "23", "24", "25"])
+        checkEqual(deck.file.place(of: copy)!.element.family.filter { $0.local.hasSuffix("Cxn") }.map { "\($0.local) \($0["id"]!)" }, ["stCxn 22", "endCxn 23", "stCxn 22"], "lines join the copies; the end that leaves the group is let go")
+        try deck.verify("connected copy")
+    }
+
+    group("slides: one drawing for new programs, one for old") {
+        func shape(_ id: Int) -> String { "<p:sp><p:nvSpPr><p:cNvPr id=\"\(id)\" name=\"S\(id)\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"1270000\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:sp>" }
+        func either(_ new: String, _ old: String) -> String { "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\"><mc:Choice xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\" Requires=\"a14\">\(new)</mc:Choice><mc:Fallback>\(old)</mc:Fallback></mc:AlternateContent>" }
+        var deck = try SlideDoc.shapes(either(shape(2), shape(3)) + either(shape(4) + shape(5), shape(6)))
+        checkEqual(deck.shapes(0).count, 3)
+        try deck.file.setFrame(deck.shapes(0)[0], SlideFrame(x: 10, y: 20, width: 30, height: 40))
+        checkEqual(deck.file.draft.root(deck.file.slides[0].part)!.xml.components(separatedBy: "<a:off x=\"127000\" y=\"254000\"/>").count, 3, "both versions move")
+        for index in [1, 2] {
+            check((try? deck.file.deleteShape(deck.shapes(0)[index])) == nil, "one of several can't be told apart in the other version")
+            check((try? deck.file.setFrame(deck.shapes(0)[index], SlideFrame())) == nil, "nor moved")
+        }
+        checkEqual(deck.shapes(0).count, 3, "nothing else was taken along")
+        try deck.file.deleteShape(deck.shapes(0)[0])
+        checkEqual(deck.shapes(0).count, 2)
+        check(!deck.file.draft.root(deck.file.slides[0].part)!.xml.contains("name=\"S3\""), "the old version goes with it")
+        try deck.verify("alternates")
+    }
+
+    group("slides: parts that are shared, left over or named twice") {
+        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")!
+        // 两页引用同一张图，一页大写一页小写：删掉一页，图还得在。
+        var deck = SlideDoc(try SlideFile(BlankPresentation.data(markdown: "# A\n\n## B\n\n## C")))
+        for slide in deck.file.slides.prefix(2) { try deck.file.addPicture(png, description: "", to: slide.id) }
+        let zip = try ZipArchive(data: deck.file.encoded())
+        var writer = ZipWriter()
+        for entry in zip.entries where entry.name != "ppt/media/image-skyfolio2.png" {
+            var bytes = try zip.contents(of: entry)
+            if entry.name == "ppt/slides/_rels/slide2.xml.rels" { bytes = Data(String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "image-skyfolio2.png", with: "Image-SkyFolio1.PNG").utf8) }
+            try writer.addFile(entry.name, contents: bytes)
+        }
+        deck = SlideDoc(try SlideFile(writer.finished()))
+        let picture = deck.file.slides[1]
+        try deck.file.deleteSlide(deck.file.slides[0].id)
+        let saved = try SlideFile(deck.verify("shared picture"))
+        checkEqual(saved.image(saved.draft.relationships(of: saved.slides[0].part).first { $0.hasType("image") }!.id, in: picture.part), png, "the picture the other page uses is still there")
+        // 加一页又删掉：类型登记里不留它，重开以后再加也不会登记两次。
+        func registered(_ data: Data) throws -> [String] {
+            String(decoding: try ZipArchive(data: data).contents(ofEntryNamed: "[Content_Types].xml")!, as: UTF8.self).components(separatedBy: "PartName=\"").dropFirst().map { String($0.prefix { $0 != "\"" }) }
+        }
+        deck = SlideDoc(try SlideFile(BlankPresentation.data()))
+        let new = try deck.file.addSlide(after: nil)
+        try deck.file.setNotes(of: new, to: "gone")
+        try deck.file.deleteSlide(new)
+        var data = try deck.verify("added and removed")
+        let names = Set(try ZipArchive(data: data).entries.map { "/" + $0.name })
+        checkEqual(try registered(data).filter { !names.contains($0) }, [], "nothing is registered that isn't there")
+        deck = SlideDoc(try SlideFile(data))
+        try deck.file.addSlide(after: nil)
+        data = try deck.verify("added again")
+        checkEqual(Set(try registered(data)).count, try registered(data).count, "and nothing twice")
+        // 主题里带着图片：备注母版自己的那份主题也得连得上它。
+        deck = SlideDoc(try SlideFile(BlankPresentation.data()))
+        let theme = "ppt/theme/theme1.xml"
+        deck.file.draft.add(png, as: "ppt/media/texture.png")
+        try deck.file.draft.declare("image/png", for: "ppt/media/texture.png", byExtension: true)
+        let link = try deck.file.draft.connect(theme, to: "ppt/media/texture.png", type: "image")
+        let root = deck.file.draft.root(theme)!, list = root.family.first { $0.local == "bgFillStyleLst" }!, last = list.elements.last!
+        let fill = try MarkupTree(Data("<a:blipFill xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><a:blip r:embed=\"\(link)\"/><a:tile/></a:blipFill>".utf8)).root
+        deck.file.draft.setRoot(root.replacing(last.id, with: [.element(fill)])!, of: theme)
+        try deck.file.setNotes(of: deck.file.slides[0].id, to: "note")
+        let written = try SlideFile(deck.verify("theme with a picture"))
+        let themes = written.draft.loadedParts.filter { $0.contains("/theme/") }
+        checkEqual(themes.count, 2)
+        check(themes.allSatisfy { written.image(link, in: $0) == png }, "both themes find their picture")
     }
 
     group("slides: pages") {
@@ -320,6 +424,8 @@ func slideChecks() {
         let page = SlidePage(added.file).update(from: SlidePage(deck.file))
         checkEqual(page.patches.map { "\($0.container) \($0.remove)" }, ["0 []"], "a new page goes in between")
         check(SlidePage(deck.file).update(from: SlidePage(try SlideFile(deck.file.encoded()))).redrawsAll, "another file is drawn from scratch")
+        try added.file.setNotes(of: added.file.slides[0].id, to: "note")
+        check(SlidePage(added.file).update(from: SlidePage(deck.file)).redrawsAll, "a new page and new notes on another in one step")
     }
 
     group("slides: what can't be edited") {
@@ -340,6 +446,12 @@ func slideChecks() {
         check((try? locked.addSlide(after: nil)) == nil, "locked means locked")
         check((try? SlideFile(Data("PK".utf8))) == nil && (try? SlideFile(BlankWordBytes.data)) == nil, "not a presentation")
         for huge in ["9223372036854775807", "-9223372036854775808", "1e100", "nan"] {
+            let counted = try with("ppt/slideMasters/slideMaster1.xml", "<a:buChar char=\"•\"/>", "<a:buAutoNum type=\"arabicPeriod\" startAt=\"\(huge)\"/>")
+            var filled = counted
+            _ = try filled.addSlides(RichMarkdown.blocks("## a\n- b\n- c"), after: nil)
+            check(try filled.model().blocks.count > 3, "numbered somehow: \(huge)")
+            var turned = SlideDoc(try with("ppt/slides/slide1.xml", "<p:spPr/>", "<p:spPr><a:xfrm rot=\"\(huge)\"><a:off x=\"\(huge)\" y=\"0\"/><a:ext cx=\"\(huge)\" cy=\"9\"/></a:xfrm></p:spPr>"))
+            try turned.file.setFrame(turned.shapes(0)[0], SlideFrame(x: 1, y: 1, width: 10, height: 10))
             let odd = try with("ppt/slideMasters/slideMaster1.xml", "sz=\"4400\"", "sz=\"\(huge)\"")
             check(SlidePage(odd).html().contains("<p "), "drawn somehow: \(huge)")
             let far = try with("ppt/slideLayouts/slideLayout1.xml", "x=\"1524000\"", "x=\"\(huge)\"")

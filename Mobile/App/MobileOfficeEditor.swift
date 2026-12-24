@@ -190,7 +190,13 @@ struct MobileOfficeEditor<File: OfficeFile>: View {
 
     private func requestClose() {
         hideKeyboard()
-        Task { if await document.finish() { close() } else { showClose = true } }
+        Task {
+            guard await document.takeInput() else {
+                failure = String(localized: "Your last edit is still being processed. Wait a moment, then close the document again.")
+                return
+            }
+            if await document.finish() { close() } else { showClose = true }
+        }
     }
 }
 

@@ -180,6 +180,12 @@ func slideEditorChecks() async {
         try await stage.pressTab()
         try await stage.type("new")
         checkEqual(stage.texts(6...11), ["aA", "B", "1", "2", "new", ""], "Tab in the last cell adds a row")
+        // 选中的是整张表：加减行列不知道是哪一格，不做。
+        try await stage.key("Escape")
+        checkEqual(stage.session.object, stage.shape(of: stage.paragraphs[6]))
+        check(!stage.session.format.isInTable, "no table menu without a cell")
+        stage.session.changeTable(.deleteRow, title: "Delete Row")
+        checkEqual(stage.texts(6...11), ["aA", "B", "1", "2", "new", ""])
         await stage.script("document.querySelectorAll('button.add')[1].click(); return 1", as: Int.self)
         try await stage.settle()
         try await stage.type("Say this")

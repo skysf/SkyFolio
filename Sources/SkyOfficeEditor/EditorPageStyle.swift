@@ -45,7 +45,7 @@ enum EditorPageStyle {
         .text p{width:100%;box-sizing:border-box} .text.nowrap{width:max-content;min-width:100%} .text.nowrap p{white-space:pre} .text .number::before{content:counter(slide)}
         .text.blank::before{content:attr(data-hint);position:absolute;left:0;right:0;padding:inherit;text-align:center;color:rgba(110,110,115,.75);font:20pt -apple-system;pointer-events:none;inset-block:0;display:flex;align-items:center;justify-content:center}
         .text.blank::after{content:"";position:absolute;inset:0;border:calc(1px*var(--back)) dashed rgba(110,110,115,.55);pointer-events:none}
-        .crop{position:absolute;inset:0;overflow:hidden} .crop img{position:absolute;max-width:none}
+        .crop{position:absolute;inset:0;overflow:hidden} .crop img{position:absolute;max-width:none;pointer-events:none;-webkit-touch-callout:none}
         .shape>.box{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:14pt -apple-system}
         .shape table{width:100%;border-collapse:collapse;table-layout:fixed} .shape td{overflow-wrap:break-word} .cell{min-height:0}
         .notes{margin-top:6px;padding:7px 10px;border-radius:5px;background:rgba(127,127,132,.13);color-scheme:light dark} .notes .text{min-height:1.4em;caret-color:auto} .notes p{font-size:13px!important}

@@ -9,11 +9,22 @@ extension SlideFile {
         if let lock { throw EditError.locked(lock.message) }
         guard let place = place(of: id), Self.isShape(place.element) else { throw EditError.missingParagraph }
         let index = place.path.dropLast().lastIndex { $0.namespace == .presentation && ["spTree", "grpSp"].contains($0.local) } ?? place.path.count - 2
-        return (place, Place(part: place.part, path: Array(place.path[...(index + 1)])))
+        let outer = Place(part: place.part, path: Array(place.path[...(index + 1)]))
+        // 一支里装着好几个形状的，对不上另一支里哪个是哪个：只动一个会连累别的，不做。
+        if outer.element !== place.element, Self.branches(of: outer.element).contains(where: { $0.count > 1 }) { throw EditError.unsupportedPlace }
+        return (place, outer)
+    }
+
+    /// `mc:AlternateContent` 每一支里的形状。
+    private static func branches(of element: MarkupElement) -> [[MarkupElement]] {
+        element.elements.filter { ["Choice", "Fallback"].contains($0.local) }.map { $0.elements.filter(isShape) }
     }
 
     /// 页面上点中的：在组里的，动的是整个组。
     public func topShape(of element: Int) -> Int? { place(of: element)?.path.first { Self.isShape($0) }?.id }
+
+    /// 装着它的最里面那个形状。
+    public func innerShape(of element: Int) -> Int? { place(of: element)?.shape?.id }
 
     /// 这个编号本身就是一个形状（组里的也算）。
     public func shape(_ element: Int) -> Int? { place(of: element).flatMap { Self.isShape($0.element) ? element : nil } }
@@ -25,14 +36,23 @@ extension SlideFile {
 
     /// 新的位置和大小（磅）。没写过位置的占位符从这里起有自己的位置。
     public mutating func setFrame(_ id: Int, _ frame: SlideFrame) throws {
-        let (place, _) = try shapePlace(id)
-        guard let names = SlideNames(draft.root(place.part)), let old = self.frame(of: id) else { throw EditError.unsupportedPlace }
+        let (place, outer) = try shapePlace(id)
+        // 退路那一支里的同一个形状也挪过去：别的软件看的可能是它。
+        if outer.element !== place.element {
+            for twin in Self.branches(of: outer.element).flatMap({ $0 }) where twin.id != id { try move(twin.id, to: frame) }
+        }
+        try move(id, to: frame)
+    }
+
+    private mutating func move(_ id: Int, to frame: SlideFrame) throws {
+        guard let place = place(of: id), let names = SlideNames(draft.root(place.part)), let old = self.frame(of: id) else { throw EditError.unsupportedPlace }
         func units(_ points: Double) -> String { String(Int((min(10_000, max(-10_000, points)) * 12_700).rounded())) }
         let transform = SlideScene.transform(of: place.element)
+        let turn = String(Int((old.rotation * 60_000).rounded()))
         let offset = names.a("off", [("x", units(frame.x)), ("y", units(frame.y))])
         let extent = names.a("ext", [("cx", units(max(0, frame.width))), ("cy", units(max(0, frame.height)))])
         let order = ["off", "ext", "chOff", "chExt"]
-        let name = place.element.local == "graphicFrame" ? names.p("xfrm") : names.a("xfrm", old.rotation == 0 ? [] : [("rot", String(Int(old.rotation * 60_000)))])
+        let name = place.element.local == "graphicFrame" ? names.p("xfrm") : names.a("xfrm", old.rotation == 0 ? [] : [("rot", turn)])
         let new = (transform ?? name).replacingProperty("off", with: offset, order: order, in: .drawing).replacingProperty("ext", with: extent, order: order, in: .drawing)
         var shape = place.element
         if let transform {
@@ -69,19 +89,38 @@ extension SlideFile {
         if let clean { draft.setRoot(clean, of: place.part) }
     }
 
-    /// 动画里提到这些形状的那几步一起拿掉；一组空了，组也不留；全空了，整段都不要。
+    /// 动画里提到这些形状的地方都清掉：对它做的动作、靠点它触发的步骤、拿它当条件的，还有指着被清掉那几步的条件。
     private static func timing(_ element: MarkupElement, without gone: Set<String>) -> MarkupElement? {
-        func mentions(_ element: MarkupElement) -> Bool { element.family.contains { $0.local == "spTgt" && gone.contains($0["spid"] ?? "") } }
+        guard let kept = pruned(element, gone) else { return nil }
+        let steps = Set(kept.family.compactMap { $0.local == "cTn" ? $0["id"] : nil })
+        return kept.rewritten { element in
+            guard element.namespace == .presentation else { return element }
+            if element.local == "cond", let step = element.find("tn")?["val"], !steps.contains(step) { return nil }
+            return conditions.contains(element.local) && element.elements.isEmpty ? nil : element
+        }
+    }
+
+    private static let conditions: Set = ["stCondLst", "endCondLst", "prevCondLst", "nextCondLst"]
+
+    private static func pruned(_ element: MarkupElement, _ gone: Set<String>) -> MarkupElement? {
+        func mentions(_ element: MarkupElement) -> Bool { element.family.contains { ["spTgt", "inkTgt"].contains($0.local) && gone.contains($0["spid"] ?? "") } }
         guard element.namespace == .presentation else { return element }
+        func inside(_ element: MarkupElement) -> MarkupElement {
+            element.with(children: element.children.compactMap { node in node.element.map { pruned($0, gone).map { .element($0) } } ?? node })
+        }
         switch element.local {
         // 最里面的一个个动作，和「这个形状有动画」的登记。
         case "set", "anim", "animClr", "animEffect", "animMotion", "animRot", "animScale", "cmd", "audio", "video": return mentions(element) ? nil : element
         case "bldP", "bldDgm", "bldOleChart", "bldGraphic": return gone.contains(element["spid"] ?? "") ? nil : element
+        case "cond", "endSync": return mentions(element) ? nil : element
+        case let name where conditions.contains(name):
+            let kept = inside(element)
+            return kept.elements.isEmpty ? nil : kept
         // 靠点那个形状触发的一整步。
         case "cTn" where element.find("stCondLst").map(mentions) == true: return nil
         case "timing", "tnLst", "par", "seq", "excl", "cTn", "childTnLst", "subTnLst", "bldLst":
             // 里面原来有东西、现在空了的，这一层也没了。
-            let kept = element.with(children: element.children.compactMap { node in node.element.map { timing($0, without: gone).map { .element($0) } } ?? node })
+            let kept = inside(element)
             let needs = ["timing": "tnLst", "par": "cTn", "seq": "cTn", "excl": "cTn", "cTn": "childTnLst"][element.local]
             if let needs { return element.find(needs) != nil && kept.find(needs) == nil ? nil : kept }
             return kept.elements.isEmpty ? nil : kept
@@ -196,12 +235,17 @@ extension SlideFile {
     public mutating func duplicateShape(_ id: Int) throws -> Int {
         let (place, outer) = try shapePlace(id)
         guard let root = draft.root(place.part), let index = outer.path.count > 1 ? outer.parent.children.firstIndex(where: { $0.element === outer.element }) : nil else { throw EditError.unsupportedPlace }
-        var next = Self.nextShapeID(in: root)
+        let first = Self.nextShapeID(in: root)
+        var numbers: [String: String] = [:]
+        for (index, element) in outer.element.family.filter({ $0.local == "cNvPr" && $0.namespace == .presentation }).enumerated() {
+            numbers[element["id"] ?? ""] = String(first + index)
+        }
         let copy = outer.element.copied().rewritten { element in
-            guard element.local == "cNvPr", element.namespace == .presentation else { return element }
-            defer { next += 1 }
             // 扩展里还有一个全文件唯一的编号（creationId），复制出来的不能一样。
-            return element.setting("id", String(next)).without(["extLst"])
+            if element.local == "cNvPr", element.namespace == .presentation { return element.setting("id", numbers[element["id"] ?? ""]).without(["extLst"]) }
+            // 连接线连着一起复制的那几个；连到外面的断开，和 PowerPoint 一样。
+            if element.local == "stCxn" || element.local == "endCxn", element.namespace == .drawing { return numbers[element["id"] ?? ""].map { element.setting("id", $0) } }
+            return element
         }
         guard let copy, let shape = Self.isShape(copy) ? copy : Self.shapes(in: outer.parent.with(children: [.element(copy)])).first else { throw EditError.unsupportedPlace }
         var children = outer.parent.children

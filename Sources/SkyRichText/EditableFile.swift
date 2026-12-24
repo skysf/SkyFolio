@@ -10,6 +10,8 @@ public protocol EditableFile: Sendable {
 
     init(_ data: Data) throws
     static var byteLimit: Int { get }
+    /// 打开时用：连内容一起给。存盘核对用哪一套读取器，这里就先用它读一遍，存不回去的当场就打不开，不会改完了才发现。
+    static func opened(_ data: Data) throws -> (file: Self, model: DocumentModel)
     /// 核对过的字节（设计第十节第 3 条）。
     func encoded() throws -> Data
     /// AI 读到的内容。`names` 让同一段话前后几次的编号不变。
@@ -81,6 +83,11 @@ public protocol EditableFile: Sendable {
 }
 
 extension EditableFile {
+    public static func opened(_ data: Data) throws -> (file: Self, model: DocumentModel) {
+        let file = try Self(data)
+        return (file, try file.model(names: nil))
+    }
+
     public var notice: String? { nil }
     public func joinsNext(_ paragraph: Int) -> Bool { false }
     public mutating func setStyle(_ selection: RichSelection, named name: String) throws { throw EditError.unsupportedPlace }
@@ -155,6 +162,8 @@ public enum EditError: Error, Equatable, LocalizedError {
     case unsupportedImage
     /// 一次贴太多。
     case tooMuch
+    /// 要写字的那一格被合并的格子盖着（第几列，从 0 数）。
+    case mergedCell(Int)
     /// PPT 至少要有一页。
     case lastSlide
     case verificationFailed
@@ -166,6 +175,7 @@ public enum EditError: Error, Equatable, LocalizedError {
         case .unsupportedPlace: String(localized: "SkyFolio can’t change this part of the file. Nothing was changed.")
         case .unsupportedImage: String(localized: "Use a PNG, JPEG, GIF, BMP or TIFF picture.")
         case .tooMuch: String(localized: "That’s too much to paste at once. Nothing was changed. Paste it in smaller parts, or open the file it came from.")
+        case .mergedCell(let column): String(localized: "Column \(column + 1) of that row is inside a merged cell. Leave it empty.")
         case .lastSlide: String(localized: "A presentation needs at least one slide.")
         case .verificationFailed: String(localized: "The saved file didn’t match your edits, so the original was left as it was.")
         }
