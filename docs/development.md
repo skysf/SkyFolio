@@ -60,6 +60,8 @@
   从不上屏的窗口，和用户打字走同一条路，也有拼音输入。改了 `SkyOfficeEditor/EditorScript.swift` 必须跑它。
 - PPT：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --slide-editing`，覆盖打字、列表、表格、形状、加删页、备注、随机乱改和 200 页的速度；
   编辑页和 AI 改 PPT 用 `nice -n 10 scripts/check-ui.sh slides`。要拿外面的工具查存出来的文件，见 `docs/plans/2026-12-24-pptx.md`「怎么验的」。
+- 界面自检卡住时：5 分钟没有一项做完，它会打印卡在哪一组、各线程停在哪，然后失败退出（`Harness.swift` 的 `startWatchdog`）。
+  2026-12-24 有一轮 CI 就卡了 45 分钟才超时，本机连跑 6 遍没重现，原因还没找到；再出现时看这份输出。
 - 文档预览：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --readers`，覆盖 Markdown、Word、
   MCP、共用 OPC/XML 影响的工作簿读写。Mac 离屏预览和实际 MCP 分派用 `nice -n 10 scripts/check-ui.sh reader`。
 - PDF：编译后运行 `nice -n 10 .build/debug/SkySheetChecks --pdf`，覆盖导出（旋转、裁剪框、图片方向、链接、表单、目录、只导出部分页、数字签名）、
