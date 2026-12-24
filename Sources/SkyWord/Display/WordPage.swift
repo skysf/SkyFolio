@@ -6,18 +6,17 @@ import SkyOPC
 ///
 /// 只照着大意画：不分页，浮动的图放在文字中间，文本框、图表、公式画成一个框。要看一模一样的版面，切到系统预览。
 public struct WordPage {
-    private let file: WordFile
-    private let sheet: WordStyleSheet
+    let file: WordFile
+    let sheet: WordStyleSheet
     private let markers: [Int: String]
     private let gridLine: Double?
-    private let notes: [String: Int]
-    /// 选不中、改不了的（锁着的内容控件里的段落）。
-    private let isLocked: Bool
+    let notes: [String: Int]
+    /// 脚注里的段落是第几条的。
+    private let ownNotes: [Int: Int]
 
     public init(_ file: WordFile) {
         self.file = file
         sheet = file.styleSheet
-        isLocked = file.lock != nil
         let section = file.body?.child("sectPr") ?? file.body.map(WordFile.paragraphs)?.compactMap { $0.child("pPr")?.child("sectPr") }.last
         // 中文文档常用「对齐到网格」：一行至少占一格高。
         let grid = section?.child("docGrid")
@@ -41,6 +40,14 @@ public struct WordPage {
         }
         self.markers = markers
         self.notes = notes
+        var own: [Int: Int] = [:]
+        for story in file.stories where story.kind == .footnotes || story.kind == .endnotes {
+            for note in file.trees[story.part]?.root.elements ?? [] {
+                guard let number = notes[(story.kind == .footnotes ? "f" : "e") + (note["id"] ?? "")] else { continue }
+                for paragraph in WordFile.paragraphs(in: note) { own[paragraph.id] = number }
+            }
+        }
+        ownNotes = own
     }
 
     private static func forEachReference(in element: MarkupElement, _ body: (String, String) -> Void) {
@@ -73,7 +80,7 @@ public struct WordPage {
             let items = root.elements.filter { $0["id"].map { notes[prefix + $0] != nil } == true }
             guard !items.isEmpty else { continue }
             html += "<section class=\"notes\">" + items.sorted { notes[prefix + $0["id"]!]! < notes[prefix + $1["id"]!]! }.map { note in
-                "<div data-c=\"\(note.id)\" data-n=\"\(notes[prefix + note["id"]!]!)\">" + blocks(in: note, part: part) + "</div>"
+                "<div data-c=\"\(note.id)\">" + blocks(in: note, part: part) + "</div>"
             }.joined() + "</section>"
         }
         for part in shown.footers { html += story(part, tag: "footer") }
@@ -159,11 +166,11 @@ public struct WordPage {
             html += "<span data-r\(link)\(run.css.isEmpty ? "" : " style=\"\(run.css)\"")>\(Self.escaped(run.text))</span>"
             open = nil
         }
-        for (index, item) in content.items.enumerated() where item.length > 0 {
+        for item in content.items where item.length > 0 {
             let runLook = sheet.look(base, run: item.run?.child("rPr"))
             if item.kind == .object {
                 close()
-                html += object(item, part: part, look: runLook, index: index)
+                html += object(item, part: part, look: runLook, paragraph: element.id)
                 continue
             }
             let link = item.chain.first { $0.namespace == .word && $0.local == "hyperlink" }.map { destination($0, part: part) }
@@ -192,7 +199,7 @@ public struct WordPage {
 
     // MARK: - 整体算一个字的
 
-    private func object(_ item: WordParagraph.Item, part: String, look: WordTextLook, index: Int) -> String {
+    private func object(_ item: WordParagraph.Item, part: String, look: WordTextLook, paragraph: Int) -> String {
         guard let element = item.element else { return "" }
         func wrap(_ body: String, _ name: String = "", _ style: String = "") -> String {
             "<span data-a contenteditable=\"false\"\(name.isEmpty ? "" : " class=\"\(name)\"")\(style.isEmpty ? "" : " style=\"\(style)\"")>\(body)</span>"
@@ -202,7 +209,7 @@ public struct WordPage {
         case (.word, "footnoteReference"), (.word, "endnoteReference"):
             let prefix = element.local == "footnoteReference" ? "f" : "e"
             return wrap(notes[prefix + (element["id"] ?? "")].map(String.init) ?? "*", "note")
-        case (.word, "footnoteRef"), (.word, "endnoteRef"): return wrap("", "own-note")
+        case (.word, "footnoteRef"), (.word, "endnoteRef"): return wrap(ownNotes[paragraph].map(String.init) ?? "*", "note")
         case (.word, "sym"):
             let code = element["char"].flatMap { UInt32($0, radix: 16) } ?? 0
             let known: [UInt32: String] = [0xF0B7: "•", 0xF0A7: "▪", 0xF0FC: "✓", 0xF0FB: "✗", 0xF0FE: "☑", 0xF0A8: "◻", 0xF06F: "☐", 0xF0D8: "➢", 0xF0E0: "→"]
@@ -361,6 +368,11 @@ public struct WordPage {
 
     static func cells(in row: MarkupElement) -> [MarkupElement] {
         row.elements.flatMap { $0.namespace == .word && $0.local == "tc" ? [$0] : ["sdtContent", "sdt", "customXml", "ins"].contains($0.local) ? cells(in: $0) : [] }
+    }
+
+    /// 一张表里能写字的格子，从左到右、从上到下。竖着合并的只算最上面那一格。
+    static func tableCells(of table: MarkupElement) -> [MarkupElement] {
+        rows(in: table).flatMap(cells).filter { $0.child("tcPr")?.child("vMerge").map { $0["val"] == "restart" } ?? true }
     }
 
     // MARK: - CSS
