@@ -13,6 +13,7 @@ Claude Code、Codex 等通过 Mac 的 MCP（`skyfolio`）读表和文档、改 W
 - **现在在哪**：M9 Markdown 编辑、M11 PDF、M12 Word 编辑、M13 PPT（三端手动编辑，Mac 的 MCP 也能改）已实现，还没在真机上验过的见 TODO.md。M5 仍在打磨，里程碑见设计第十三节。本机装的 Mac 版在 `/Applications/SkyFolio.app`
   （`ai.skylu.skyfolio`，Developer ID 签名、已公证），版本看它的 Info.plist，这里不记（记过的 0.3.12 早过时了），打新版从那个号往上加，Codex 通过 `skyfolio-mcp` 连接。
 - **本机和 CI 的分工**（作者 2026-11-26 定）：默认在本机编译，只跑和改动相关的小测试；完整自检、UI 套件、模拟器这些重的放 CI。
+  本机有空时，重的也可以在本机跑，不用排 CI 的队（作者 2026-12-24 定）。
   推代码用 `scripts/ci.py push`，机器优先给 SkyCut（2026-12-24 定）。细节见 `docs/development.md`。
 - 和作者沟通用中文；注释和文档用中文，写「为什么」；界面文字只用英文。
 
