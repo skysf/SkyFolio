@@ -3,14 +3,14 @@
 所有 AI（Claude、Codex 或别的）共用这一份说明；CLAUDE.md 只有一句话，把这份引进来。
 这一页只放每次都得看的几条和一张文档目录，细节按需去对应的文档里找。要改哪方面，就改那份文档，别把细节写回这里，免得它越来越长。
 
-SkyFolio 是给 AI 用的轻量文件 App，读写 xlsx / csv 和 Markdown，给 PDF 加文字和图片、导出成新文件，只读预览 Word。Mac、iPhone、iPad 共用文档核心。
-Claude Code、Codex 等通过 Mac 的 MCP（`skyfolio`）读表和文档，把计算结果写进新 sheet。原始工作表、PDF 和只读文档保持原样。
+SkyFolio 是给 AI 用的轻量文件 App，读写 xlsx / csv、Word 和 Markdown，给 PDF 加文字和图片、导出成新文件。Mac、iPhone、iPad 共用文档核心。
+Claude Code、Codex 等通过 Mac 的 MCP（`skyfolio`）读表和文档、改 Word 和 Markdown，把计算结果写进新 sheet。原始工作表和 PDF 保持原样。
 
 ## 开工前
 
 - **待办只记在 `TODO.md`**（作者 2026-11-26 定，别处不另列）：开工前先读；第一次回复作者时，用两三句话提醒他还剩什么没做；
   做完一项就从那里删掉，新发现、暂时不修的问题也记进去。
-- **现在在哪**：M7、M8 只读文档，M9 Markdown 编辑（三端手动编辑，Mac 的 MCP 也能改）和 M11 PDF 已实现，还没在真机上验过的见 TODO.md。M5 仍在打磨，里程碑见设计第十三节。本机装的 Mac 版在 `/Applications/SkyFolio.app`
+- **现在在哪**：M9 Markdown 编辑、M11 PDF、M12 Word 编辑（三端手动编辑，Mac 的 MCP 也能改）已实现，还没在真机上验过的见 TODO.md。M5 仍在打磨，里程碑见设计第十三节。本机装的 Mac 版在 `/Applications/SkyFolio.app`
   （`ai.skylu.skyfolio`，Developer ID 签名、已公证），版本看它的 Info.plist，这里不记（记过的 0.3.12 早过时了），打新版从那个号往上加，Codex 通过 `skyfolio-mcp` 连接。
 - **本机和 CI 的分工**（作者 2026-11-26 定）：默认在本机编译，只跑和改动相关的小测试；完整自检、UI 套件、模拟器这些重的放 CI。
   推代码用 `scripts/ci.py push`，机器优先给 SkyCut（2026-12-24 定）。细节见 `docs/development.md`。
@@ -55,6 +55,7 @@ Claude Code、Codex 等通过 Mac 的 MCP（`skyfolio`）读表和文档，把�
 | 每条决定和理由（下称「设计」） | `docs/plans/2026-10-08-skysheet-design.md` |
 | 2026-11-15、11-16 定的计划：同一个 App 还开 Word 和 Markdown、改名 SkyFolio、以后给别人用（下称「新方案」）。按设计第十三节的里程碑一步步做，还没做的别当成已经有了 | `docs/plans/2026-11-15-skyfolio-word-markdown.md` |
 | 2026-12-23 定的 PDF 方案（M11） | `docs/plans/2026-12-23-pdf.md` |
+| Word 编辑怎么做的（M12），还差什么 | `docs/plans/2026-12-24-word-editing.md` |
 | Excel 公式怎么兼容（表格引用、数组公式），还差什么 | `docs/plans/2026-12-24-excel-formulas.md` |
 | 编译、自检、CI、截图、测速、试 MCP；写代码的规矩；多个 AI 怎么分工 | `docs/development.md` |
 | 打包、签名、公证；Apple 开发者账号；发布渠道 | `docs/release.md` |

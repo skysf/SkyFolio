@@ -444,6 +444,29 @@ struct WordDoc {
         checkEqual(WordDoc(file: try WordFile(data)).texts, texts, "read back")
         return data
     }
+
+    /// 让系统自带的 textutil 也读一遍：它和我们的代码没有关系，读得出同样的字，说明不只是自己看得懂。
+    /// 只比字母、数字和汉字：编号、表格的分隔、图片它有自己的写法。
+    @MainActor func verifyWithSystemReader(_ what: String) throws {
+        let url = try makeTemporaryDirectory().appendingPathComponent("check.docx")
+        try file.encoded().write(to: url)
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/textutil")
+        process.arguments = ["-convert", "txt", "-stdout", url.path]
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let bytes = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        func plain(_ text: String) -> String { String(String.UnicodeScalarView(text.unicodeScalars.filter { $0.properties.isAlphabetic })) }
+        let read = plain(String(decoding: bytes, as: UTF8.self)), mine = plain(texts.joined())
+        check(process.terminationStatus == 0 && !read.isEmpty == !mine.isEmpty, "\(what): macOS can open it")
+        var rest = Substring(read)
+        for paragraph in texts.map(plain) where !paragraph.isEmpty {
+            guard let found = rest.range(of: paragraph) else { return fail("\(what): macOS does not show “\(paragraph)” in \(read.prefix(300))") }
+            rest = rest[found.upperBound...]
+        }
+    }
 }
 
 /// 拼一个最小的 .docx。
@@ -557,6 +580,7 @@ private func randomEdits(_ doc: inout WordDoc, count: Int, random: inout WordEdi
             do { try doc.verify() } catch { return fail("\(label()) could not be saved: \(error)") }
         }
     }
-    // 撤销靠的就是旧的那份还完整。
     _ = try doc.verify()
+    // textutil 连没改过的严格版也读不出来。
+    if name != "Strict" { try doc.verifyWithSystemReader(name) }
 }
